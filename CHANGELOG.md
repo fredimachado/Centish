@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/fredimachado/Centish/compare/v0.1.0...v0.2.0) (2026-12-19)
+
+
+### Features
+
+* add a low-latency guitar input to the browser version ([1859b78](https://github.com/fredimachado/Centish/commit/1859b78cf1cd91c385370f1240be14946d193088))
+
 ## [0.1.0](https://github.com/fredimachado/Centish/compare/v0.1.0...v0.1.0) (2026-12-19)
 
 
