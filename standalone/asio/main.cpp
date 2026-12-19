@@ -113,6 +113,7 @@ public:
     String connect (int requestedSize)
     {
         disconnect();
+        lastCallbacks = callbacks.load();
         if (! backend)
             return "Audio is unavailable.";
         const auto installed = drivers();
@@ -191,6 +192,25 @@ public:
         return info;
     }
 
+    // What the audio thread did since the last call, for the panel: whether
+    // blocks still arrive, and the loudest input and output in them.
+    String activity()
+    {
+        if (badLayout.load())
+            return "Live cannot use this interface: it offers " + String (seenIn.load()) + " inputs and "
+                   + String (seenOut.load()) + " outputs.";
+        const auto count = callbacks.load();
+        const auto stalled = count == lastCallbacks;
+        lastCallbacks = count;
+        if (stalled)
+            return "No audio is arriving from " + driver + ". Try another buffer size or reconnect it.";
+        auto db = [] (float gain)
+        {
+            return gain > 0.00003f ? String (Decibels::gainToDecibels (gain), 0) + " dB" : String ("silent");
+        };
+        return "In " + db (inPeak.exchange (0)) + "   Out " + db (outPeak.exchange (0));
+    }
+
     // Exercise the actual VST3 in memory. No ASIO device, recording or playback.
     String check()
     {
@@ -233,6 +253,10 @@ public:
 
     std::atomic<int> input { 1 }; // zero-based
     std::atomic<bool> muted { false };
+    std::atomic<uint64_t> callbacks { 0 };
+    std::atomic<float> inPeak { 0 }, outPeak { 0 };
+    std::atomic<bool> badLayout { false };
+    std::atomic<int> seenIn { 0 }, seenOut { 0 };
     int bufferSize = 0; // Last working buffer size. Zero selects the driver's preference.
     String driver;      // The audio interface in use or last used. Empty: not chosen yet.
     VST3PluginFormat format;
@@ -243,6 +267,7 @@ public:
 private:
     MidiBuffer midi;
     float level = 0;
+    uint64_t lastCallbacks = 0;
 
     void prepare (double rate, int n)
     {
@@ -264,6 +289,7 @@ private:
         AudioBuffer<float> block (out, 2, n);
         // A single-input interface has only input 1, whichever one is chosen.
         block.copyFrom (0, 0, in[jmin (input.load(), numIn - 1)], n);
+        inPeak.store (jmax (inPeak.load(), block.getMagnitude (0, 0, n)));
         block.clear (1, 0, n);
         midi.clear();
         amp->processBlock (block, midi);
@@ -272,18 +298,25 @@ private:
         const float target = muted.load() ? 0.0f : 0.55f;
         block.applyGainRamp (0, n, level, target);
         level = target;
+        outPeak.store (jmax (outPeak.load(), block.getMagnitude (0, 0, n)));
     }
 
     void audioDeviceIOCallbackWithContext (const float* const* in, int ni,
                                            float* const* out, int no, int n,
                                            const AudioIODeviceCallbackContext&) override
     {
-        if (ni >= 1 && no == 2 && in[0] && (ni < 2 || in[1]) && out[0] && out[1])
+        ++callbacks;
+        // Some interfaces (ALSA's fixed-channel USB ones) hand over every channel they
+        // have. The amp uses the first two inputs and outputs and silences the rest.
+        const auto usable = ni >= 1 && no >= 2 && in[0] && (ni < 2 || in[1]) && out[0] && out[1];
+        badLayout = ! usable;
+        seenIn = ni;
+        seenOut = no;
+        if (usable)
             process (in, jmin (ni, 2), out, n);
-        else
-            for (int i = 0; i < no; ++i)
-                if (out[i])
-                    FloatVectorOperations::clear (out[i], n);
+        for (int i = usable ? 2 : 0; i < no; ++i)
+            if (out[i])
+                FloatVectorOperations::clear (out[i], n);
     }
 };
 
@@ -366,7 +399,8 @@ public:
         setOpaque (true);
         for (auto* c : { static_cast<Component*> (&info), static_cast<Component*> (&input),
                          static_cast<Component*> (&buffer), static_cast<Component*> (&action),
-                         static_cast<Component*> (&driverLabel), static_cast<Component*> (&driver) })
+                         static_cast<Component*> (&driverLabel), static_cast<Component*> (&driver),
+                         static_cast<Component*> (&levels) })
             addAndMakeVisible (*c);
         driverLabel.setText ("Audio interface", dontSendNotification);
         driverLabel.setColour (Label::textColourId, Colour (0xffbdc4bb));
@@ -376,6 +410,8 @@ public:
         driver.onChange = [this] { player.driver = driver.getText(); open (0); };
         info.setColour (Label::textColourId, Colour (0xffebefe5));
         info.setFont (FontOptions (14.0f));
+        levels.setColour (Label::textColourId, Colour (0xffbdc4bb));
+        levels.setFont (FontOptions (14.0f));
         input.addItem ("Input 1", 1);
         input.addItem ("Input 2", 2);
         input.setSelectedId (player.input.load() + 1, dontSendNotification);
@@ -411,6 +447,7 @@ public:
         if (failed)
         {
             player.disconnect();
+            levels.setText ({}, dontSendNotification);
             info.setText (error, dontSendNotification);
             action.setButtonText ("Retry");
         }
@@ -426,6 +463,7 @@ public:
             buffer.setSelectedId (actual, dontSendNotification);
             action.setButtonText (player.muted ? "Unmute" : "Mute");
             info.setText (player.status(), dontSendNotification);
+            levels.setText ({}, dontSendNotification);
             startTimerHz (2);
         }
         buffer.setEnabled (! failed);
@@ -440,6 +478,7 @@ public:
         auto driverRow = area.removeFromBottom (40).reduced (16, 6);
         driverLabel.setBounds (driverRow.removeFromLeft (112));
         driver.setBounds (driverRow.removeFromLeft (360));
+        levels.setBounds (driverRow.reduced (12, 0));
         action.setBounds (row.removeFromRight (84));
         row.removeFromRight (10);
         buffer.setBounds (row.removeFromRight (134));
@@ -466,6 +505,7 @@ private:
     void timerCallback() override
     {
         info.setText (player.status(), dontSendNotification);
+        levels.setText (player.activity(), dontSendNotification);
         if (! player.device->isPlaying())
         {
             failed = true;
@@ -479,6 +519,7 @@ private:
     std::unique_ptr<AudioProcessorEditor> editor;
     Label info;
     Label driverLabel;
+    Label levels;
     ComboBox input, buffer, driver;
     TextButton action;
     bool failed = false;
