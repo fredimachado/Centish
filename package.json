@@ -1,0 +1,41 @@
+{
+  "name": "centish",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "soundor build",
+    "dev": "soundor dev vst3",
+    "doctor": "soundor doctor",
+    "gen": "soundor gen",
+    "test": "vitest run",
+    "test:rust": "soundor gen && cargo test --manifest-path lib/Cargo.toml",
+    "test:vst3": "soundor build vst3 --debug && vitest run --config vitest.vst3.config.ts",
+    "test:watch": "vitest watch",
+    "typecheck": "soundor gen && tsc -b",
+    "package:win": "npm run build && powershell.exe -NoProfile -File standalone/package.ps1",
+    "start": "release\\Centish.exe",
+    "test:release": "node tools/check-host.mjs"
+  },
+  "dependencies": {
+    "@soundor/components": "0.9.0",
+    "@soundor/icons": "0.5.0",
+    "@soundor/react": "0.23.0",
+    "@soundor/vst3-runtime": "0.4.0",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@soundor/config": "0.23.0",
+    "@soundor/driver": "0.23.0",
+    "@soundor/testing-library": "0.23.0",
+    "@soundor/vitest": "0.23.0",
+    "@soundor/vitest-e2e": "0.23.0",
+    "@soundor/vst3-host": "0.3.3",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "soundor": "0.23.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "vitest-environment-soundor": "0.23.0"
+  }
+}

@@ -1,0 +1,32 @@
+CENTISH    /    STUDIO AMP                                    Windows x64
+
+Keep Centish.exe, Centish.vst3 and the host folder together.
+
+PLAY A RECORDING
+Drop a dry guitar WAV, FLAC or MP3 onto Centish.exe, then press Play.
+The file loops. Leave Input and Output at 0 dB for the supplied DI.
+Reset restores the matched settings, including Gain at 4 and Double off.
+Switch on Double to hear two voices across the stereo field.
+
+PLAY GUITAR
+In Windows Volume mixer, choose your interface for Centish. If the app is
+missing, click Start audio in the host settings to show it in the mixer.
+Use the instrument input. Start with headphones and low monitor volume.
+If you hear clean DI, turn the AXE I/O MONITOR blend fully toward DAW.
+Use PHONES to set headphone level. Keep it low while changing the blend.
+Use Microphone and press Play at the bottom. Start audio alone leaves the
+transport paused. Both IN and OUT should light up when you strum.
+If only one side of a stereo interface carries guitar, try +6 dB of Input.
+The host follows Windows audio routing and processes at 48 kHz.
+For ASIO or specific input routing, use the included VST3 in your DAW.
+
+USE IN A DAW
+Copy the whole Centish.vst3 folder into a path your DAW scans and rescan.
+On Windows the standard system folder is C:\Program Files\Common Files\VST3.
+A mono-in, stereo-out track lets you engage Double while playing.
+A mono-out track folds the two voices together. With two real takes, put
+Centish on each track, switch Double off and pan the tracks apart.
+
+The amp includes a cabinet response. Start without an external cab IR.
+The processed signal can be quieter than the dry DI. Watch your levels
+when switching Bypass on.
