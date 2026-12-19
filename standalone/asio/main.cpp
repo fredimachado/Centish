@@ -27,6 +27,15 @@ static int chooseBuffer (int requested, const Array<int>& available, int preferr
     return requested > 0 && available.contains (requested) ? requested : preferred;
 }
 
+// The ASIO driver to open: the saved one if it is installed, else the only one
+// there is. With several and none chosen yet it is empty: the player picks.
+static String chooseDriver (const StringArray& installed, const String& saved)
+{
+    if (saved.isNotEmpty() && installed.contains (saved))
+        return saved;
+    return installed.size() == 1 ? installed[0] : String();
+}
+
 class Player final : private AudioIODeviceCallback
 {
 public:
@@ -63,6 +72,7 @@ public:
         input = xml->getIntAttribute ("input") == 1 ? 0 : 1;
         muted = xml->getBoolAttribute ("muted", false);
         bufferSize = jmax (0, xml->getIntAttribute ("buffer"));
+        driver = xml->getStringAttribute ("driver");
         MemoryBlock state;
         if (state.fromBase64Encoding (xml->getStringAttribute ("amp")) && ! state.isEmpty())
             amp->setStateInformation (state.getData(), (int) state.getSize());
@@ -80,6 +90,7 @@ public:
         xml.setAttribute ("input", input.load() + 1);
         xml.setAttribute ("muted", (int) muted.load());
         xml.setAttribute ("buffer", bufferSize);
+        xml.setAttribute ("driver", driver);
         xml.setAttribute ("amp", state.toBase64Encoding());
         // writeTo uses a temporary file, preserving the last save if writing fails.
         return file.getParentDirectory().createDirectory().wasOk() && xml.writeTo (file);
@@ -90,18 +101,21 @@ public:
         disconnect();
         if (! asio)
             return "ASIO is unavailable.";
-        asio->scanForDevices();
-        String driver;
-        for (auto name : asio->getDeviceNames())
-            if (name.containsIgnoreCase ("AXE") && name.containsIgnoreCase ("IO"))
-                driver = name;
-        if (driver.isEmpty())
-            return "AXE IO ASIO not found. Connect the interface and install the IK driver.";
+        const auto installed = drivers();
+        if (installed.isEmpty())
+            return "No ASIO driver found. Install your audio interface's ASIO driver and connect it.";
+        const auto chosen = chooseDriver (installed, driver);
+        if (chosen.isEmpty())
+            return driver.isEmpty() ? "Choose your audio interface in the Driver list."
+                                    : driver + " is not installed or connected. Choose another driver.";
+        // Remembered only once it is chosen: a missing saved driver is kept for the next connection.
+        driver = chosen;
 
         device.reset (asio->createDevice (driver, driver));
-        if (! device || device->getInputChannelNames().size() < 2
-                     || device->getOutputChannelNames().size() < 2)
-            return "AXE I/O unavailable. Check the USB cable and close other audio hosts.";
+        if (! device)
+            return driver + " is unavailable. Check the connection and close other audio hosts.";
+        if (device->getInputChannelNames().size() < 2 || device->getOutputChannelNames().size() < 2)
+            return driver + " needs two inputs and two outputs. Choose another driver.";
 
         const auto rate = device->getCurrentSampleRate();
         const auto size = chooseBuffer (requestedSize, device->getAvailableBufferSizes(),
@@ -112,9 +126,18 @@ public:
             return error;
         device->start (this);
         if (! device->isPlaying())
-            return "ASIO did not start. Close any other app using the AXE I/O and retry.";
+            return "ASIO did not start. Close any other app using " + driver + " and retry.";
         bufferSize = device->getCurrentBufferSizeSamples();
         return {};
+    }
+
+    // The installed ASIO drivers, scanned afresh so a newly connected interface appears.
+    StringArray drivers()
+    {
+        if (! asio)
+            return {};
+        asio->scanForDevices();
+        return asio->getDeviceNames();
     }
 
     void disconnect()
@@ -135,7 +158,7 @@ public:
             return "Audio stopped";
         const auto sr = device->getCurrentSampleRate();
         const auto latency = device->getInputLatencyInSamples() + device->getOutputLatencyInSamples();
-        auto info = device->getName() + "   /   " + String (sr / 1000, 1) + " kHz   /   Out 1-2";
+        auto info = String (sr / 1000, 1) + " kHz   /   Out 1-2";
         if (sr > 0 && latency > 0)
             info += "   /   " + String (1000.0 * latency / sr, 1) + " ms reported I/O";
         return info;
@@ -184,6 +207,7 @@ public:
     std::atomic<int> input { 1 }; // zero-based
     std::atomic<bool> muted { false };
     int bufferSize = 0; // Last working ASIO size. Zero selects the driver's preference.
+    String driver;      // The ASIO driver in use or last used. Empty: not chosen yet.
     VST3PluginFormat format;
     std::unique_ptr<AudioPluginInstance> amp;
     std::unique_ptr<AudioIODeviceType> asio { AudioIODeviceType::createAudioIODeviceType_ASIO() };
@@ -244,6 +268,10 @@ static String checkRecall (Player& first)
         || chooseBuffer (256, { 64, 128 }, 128) != 128
         || chooseBuffer (0, { 64, 128 }, 128) != 128)
         return "FAIL: ASIO buffer selection";
+    if (chooseDriver ({ "A", "B" }, "B") != "B" || chooseDriver ({ "A" }, String()) != "A"
+        || chooseDriver ({ "A" }, "Z") != "A" || chooseDriver ({ "A", "B" }, String()).isNotEmpty()
+        || chooseDriver ({ "A", "B" }, "Z").isNotEmpty() || chooseDriver ({}, "A").isNotEmpty())
+        return "FAIL: ASIO driver selection";
 
     auto find = [] (Player& p, const String& name) -> AudioProcessorParameter*
     {
@@ -261,11 +289,12 @@ static String checkRecall (Player& first)
     if (! file.replaceWithText ("<incomplete"))
         return "FAIL: cannot create test settings";
     first.restore (file);
-    if (first.input != 1 || first.bufferSize != 0 || first.muted)
+    if (first.input != 1 || first.bufferSize != 0 || first.muted || first.driver.isNotEmpty())
         return "FAIL: corrupt settings changed startup defaults";
     first.input = 0;
     first.bufferSize = 256;
     first.muted = true;
+    first.driver = "Test ASIO Driver";
     for (const auto& [name, value] : settings)
     {
         auto* parameter = find (first, name);
@@ -287,8 +316,8 @@ static String checkRecall (Player& first)
         return "FAIL: " + error;
     second.restore (file);
     if (second.input != first.input.load() || second.bufferSize != first.bufferSize
-        || second.muted != first.muted.load())
-        return "FAIL: routing or mute changed on restore";
+        || second.muted != first.muted.load() || second.driver != first.driver)
+        return "FAIL: routing, driver or mute changed on restore";
     for (const auto& [name, value] : settings)
     {
         auto* parameter = find (second, name);
@@ -296,7 +325,7 @@ static String checkRecall (Player& first)
             return String ("FAIL: ") + name + " did not restore, got "
                    + String (parameter ? parameter->getValue() : -1.0f);
     }
-    return "All amp parameters, input, mute, buffer and fallback checks passed.\n";
+    return "All amp parameters, input, mute, buffer, driver and fallback checks passed.\n";
 }
 
 class Panel final : public Component, private Timer
@@ -308,8 +337,15 @@ public:
             addAndMakeVisible (*editor);
         setOpaque (true);
         for (auto* c : { static_cast<Component*> (&info), static_cast<Component*> (&input),
-                         static_cast<Component*> (&buffer), static_cast<Component*> (&action) })
+                         static_cast<Component*> (&buffer), static_cast<Component*> (&action),
+                         static_cast<Component*> (&driverLabel), static_cast<Component*> (&driver) })
             addAndMakeVisible (*c);
+        driverLabel.setText ("Audio interface", dontSendNotification);
+        driverLabel.setColour (Label::textColourId, Colour (0xffbdc4bb));
+        driverLabel.setFont (FontOptions (14.0f));
+        driver.setTextWhenNothingSelected ("Choose an ASIO driver");
+        // A new driver starts at its own preferred buffer: sizes differ between drivers.
+        driver.onChange = [this] { player.driver = driver.getText(); open (0); };
         info.setColour (Label::textColourId, Colour (0xffebefe5));
         info.setFont (FontOptions (14.0f));
         input.addItem ("Input 1", 1);
@@ -328,7 +364,7 @@ public:
             }
         };
         action.setColour (TextButton::buttonColourId, Colour (0xff47544c));
-        setSize (editor ? jmax (824, editor->getWidth()) : 824, editor ? editor->getHeight() + 52 : 52);
+        setSize (editor ? jmax (824, editor->getWidth()) : 824, editor ? editor->getHeight() + 92 : 92);
     }
 
     ~Panel() override
@@ -342,6 +378,7 @@ public:
         stopTimer();
         auto error = player.connect (requestedSize);
         failed = error.isNotEmpty();
+        showDrivers();
         buffer.clear (dontSendNotification);
         if (failed)
         {
@@ -372,6 +409,9 @@ public:
     {
         auto area = getLocalBounds();
         auto row = area.removeFromBottom (52).reduced (16, 10);
+        auto driverRow = area.removeFromBottom (40).reduced (16, 6);
+        driverLabel.setBounds (driverRow.removeFromLeft (112));
+        driver.setBounds (driverRow.removeFromLeft (360));
         action.setBounds (row.removeFromRight (84));
         row.removeFromRight (10);
         buffer.setBounds (row.removeFromRight (134));
@@ -383,6 +423,18 @@ public:
     }
 
 private:
+    // The installed drivers, with the one in use selected, without reopening anything.
+    void showDrivers()
+    {
+        driver.clear (dontSendNotification);
+        const auto installed = player.drivers();
+        for (int i = 0; i < installed.size(); ++i)
+            driver.addItem (installed[i], i + 1);
+        const auto at = installed.indexOf (player.driver);
+        if (at >= 0)
+            driver.setSelectedId (at + 1, dontSendNotification);
+    }
+
     void timerCallback() override
     {
         info.setText (player.status(), dontSendNotification);
@@ -398,7 +450,8 @@ private:
     Player& player;
     std::unique_ptr<AudioProcessorEditor> editor;
     Label info;
-    ComboBox input, buffer;
+    Label driverLabel;
+    ComboBox input, buffer, driver;
     TextButton action;
     bool failed = false;
 };

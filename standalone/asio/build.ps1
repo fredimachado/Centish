@@ -44,4 +44,4 @@ if (Test-Path -LiteralPath $target) {
 if ($install) {
     Copy-Item -LiteralPath $exe -Destination $target -Force
 }
-Write-Output 'Open release/Centish Live.exe with the AXE I/O connected.'
+Write-Output 'Open release/Centish Live.exe with your audio interface connected.'
