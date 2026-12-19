@@ -1,0 +1,24 @@
+CENTISH    /    STUDIO AMP                                    Linux x86_64
+
+Run ./Centish. Keep Centish, the host folder and Centish.vst3 together.
+Optional: ./Centish song.wav starts with a WAV, FLAC or MP3 instead of the
+microphone. Needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39),
+an X11 or XWayland display and a working OpenGL driver.
+
+PLAY GUITAR
+Choose Microphone in the host's settings and press Play. Your sound system
+(PipeWire, PulseAudio or ALSA) decides which input that is; set it in the
+system's sound settings. Use headphones and start with the volume low.
+
+PLAY A RECORDING
+Choose a file in the host's settings and press Play. The file loops. Leave
+Input and Output at 0 dB for a dry DI. Reset restores the matched settings,
+including Gain at 4 and Double off.
+
+USE IN A DAW
+Copy the whole Centish.vst3 folder to ~/.vst3 and rescan.
+A mono-in, stereo-out track lets you engage Double while playing.
+
+Cab is on by default. For an external guitar cabinet IR, turn Cab off,
+leave Bypass off and put an IR loader after Centish in the DAW. Set it
+to 100% wet. Use a stereo loader with Double.
