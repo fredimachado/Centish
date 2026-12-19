@@ -8,9 +8,7 @@ A mono guitar amp with a built-in cabinet and an optional second performance. It
 
 **Unmute the player** to hear the dry guitar first, then the same take through Centish at **0:08**. The amp uses its default settings with **Double** switched on. Headphones make the stereo width easier to hear.
 
-https://github.com/user-attachments/assets/b68a6535-2675-421a-b4ad-576fc50792b4
-
-Download the original WAVs · [Dry DI](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/dry-di.wav) · [Centish with Cab and Double](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/centish-double.wav)
+https://github.com/user-attachments/assets/6e26adf1-5390-41e5-8886-61de487f4cb7
 
 ## Play it
 
