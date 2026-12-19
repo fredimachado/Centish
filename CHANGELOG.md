@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/fredimachado/Centish/compare/v0.5.0...v0.6.0) (2026-12-19)
+
+
+### Features
+
+* make Centish Live the macOS and Linux standalone ([07bc788](https://github.com/fredimachado/Centish/commit/07bc788d4dca2b46fc02c5b0f851a7d2b6779ea1))
+
 ## [0.5.0](https://github.com/fredimachado/Centish/compare/v0.4.0...v0.5.0) (2026-12-19)
 
 
