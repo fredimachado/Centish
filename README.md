@@ -24,7 +24,9 @@ The platforms are `windows-x64`, `macos-arm64` (Apple silicon), `macos-x86_64` (
 
 ### Play it in the browser
 
-The page runs the same editor and the same Rust amp, compiled to WebAssembly in an AudioWorklet. Nothing is recorded or uploaded. The **Dry guitar DI** input plays the README's recording. **Microphone** is how an audio interface reaches the page: choose it as the browser's input device, wear headphones, and start with the volume low. The browser asks for the amp's input without echo cancellation, noise suppression or automatic gain, but its audio path adds latency. For live playing use a standalone app or a DAW. The page is tested in Chromium.
+The page runs the same editor and the same Rust amp, compiled to WebAssembly in an AudioWorklet. Nothing is recorded or uploaded. The **Dry guitar DI** input plays the README's recording. **Guitar · low latency** is how an audio interface reaches the page: it uses the browser's default input device (choose it in the browser's microphone permission or the system's sound settings), asks for no echo cancellation, noise suppression or automatic gain, and asks for the lowest capture latency at the audio context's sample rate. **Microphone** is the same without the latency request. Wear headphones, and start with the volume low. The page is tested in Chromium.
+
+A browser cannot match a native app on latency: it plays through the operating system's shared audio path, which the page cannot change. In Chrome on a Windows PC, the low-latency input logged (open the console) a capture latency of 10 ms, a context buffer of 10 ms and an output latency of 32 ms, about 50 ms before whatever the interface's driver adds. macOS and Linux are usually lower. For live playing use a standalone app (**Centish Live** on Windows talks to the interface through ASIO) or a DAW, and keep the browser for trying the amp, recordings and quick auditions.
 
 ### Play it on macOS and Linux
 

@@ -8,7 +8,12 @@ export default defineConfig({
   forbidOnly: !!process.env['CI'],
   retries: process.env['CI'] ? 1 : 0,
   reporter: process.env['CI'] ? [['list'], ['github']] : 'list',
-  use: { baseURL: 'http://localhost:4174/Centish/', trace: 'retain-on-failure' },
+  use: {
+    baseURL: 'http://localhost:4174/Centish/',
+    trace: 'retain-on-failure',
+    // Chromium's fake capture device (a periodic beep) stands in for a microphone.
+    launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
+  },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
     command: 'node tools/serve-web.mjs 4174 Centish',

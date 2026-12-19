@@ -35,3 +35,24 @@ test('the demo DI plays through the amp in WebAssembly', async ({ page }) => {
     .toBeGreaterThan(-40);
   await expect(page.getByRole('progressbar', { name: 'Input peak' })).toBeVisible();
 });
+
+test.describe('with a microphone', () => {
+  test.use({ permissions: ['microphone'] });
+
+  test('the low-latency guitar input feeds the amp', async ({ page }) => {
+    const logs: string[] = [];
+    page.on('console', (message) => logs.push(message.text()));
+    await page.goto('./');
+    await page.getByRole('button', { name: 'Host settings' }).first().click();
+    await page
+      .locator('aside select', { has: page.locator('option', { hasText: 'Guitar · low latency' }) })
+      .selectOption({ label: 'Guitar · low latency' });
+    await page.getByRole('button', { name: 'Play' }).click();
+
+    await expect.poll(() => logs.some((line) => line.includes('Centish live input')), { timeout: 20_000 }).toBe(true);
+    const input = page.getByRole('progressbar', { name: 'Input peak' });
+    await expect
+      .poll(async () => Number(await input.getAttribute('aria-valuenow')), { timeout: 20_000 })
+      .toBeGreaterThan(-60);
+  });
+});
