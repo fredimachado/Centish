@@ -1,5 +1,8 @@
 import { defineSoundorConfig } from '@soundor/config';
 import { vst3Runtime } from '@soundor/vst3-runtime';
+import { webRuntime } from '@soundor/web-runtime';
+
+import manifest from './package.json' with { type: 'json' };
 
 const dial = (label: string, value = 5) => ({
   type: 'float32', label, min: 0, max: 10, step: 0.1, default: value,
@@ -12,6 +15,8 @@ export default defineSoundorConfig({
   plugin: {
     id: 'local.fredi.centish',
     name: 'Centish',
+    // release-please bumps package.json; the plugin reports that version.
+    version: manifest.version,
     kind: 'effect',
     categories: ['distortion'],
     vendor: { name: 'Centish' },
@@ -31,7 +36,9 @@ export default defineSoundorConfig({
     tail: { mode: 'fixed', seconds: 0.18 },
   },
   editor: { width: 824, height: 324 },
-  runtimes: [vst3Runtime()],
+  // The same amp in the browser: its Rust crate runs as WebAssembly in an
+  // AudioWorklet, and web/inputs.ts lists what can feed it.
+  runtimes: [vst3Runtime(), webRuntime({ inputs: './web/inputs.ts' })],
   native: { streams: {
     inputPeak: { type: 'float32' },
     outputPeak: { type: 'float32' },

@@ -1,0 +1,18 @@
+import { defineConfig, devices } from '@playwright/test';
+
+// The web build in Chromium (`npm run test:e2e`): the amp as the Pages site
+// plays it, below /Centish/ like GitHub Pages, with the browser's layout,
+// input and Web Audio. `npm run build:web` first.
+export default defineConfig({
+  testDir: './e2e/web',
+  forbidOnly: !!process.env['CI'],
+  retries: process.env['CI'] ? 1 : 0,
+  reporter: process.env['CI'] ? [['list'], ['github']] : 'list',
+  use: { baseURL: 'http://localhost:4174/Centish/', trace: 'retain-on-failure' },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: {
+    command: 'node tools/serve-web.mjs 4174 Centish',
+    url: 'http://localhost:4174/Centish/',
+    reuseExistingServer: !process.env['CI'],
+  },
+});

@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "soundor build",
+    "build:web": "soundor build web",
+    "build:vst3": "soundor build vst3",
     "dev": "soundor dev vst3",
+    "dev:web": "soundor dev web",
     "doctor": "soundor doctor",
     "gen": "soundor gen",
     "test": "vitest run",
@@ -13,20 +16,27 @@
     "test:vst3": "soundor build vst3 --debug && vitest run --config vitest.vst3.config.ts",
     "test:watch": "vitest watch",
     "typecheck": "soundor gen && tsc -b",
+    "lint:rust": "cargo fmt --check --manifest-path lib/Cargo.toml && cargo clippy --all-targets --manifest-path lib/Cargo.toml -- -D warnings && cargo fmt --check --manifest-path standalone/launcher/Cargo.toml && cargo clippy --all-targets --manifest-path standalone/launcher/Cargo.toml -- -D warnings",
+    "check": "npm run typecheck && npm test && npm run test:rust && npm run lint:rust",
     "package:win": "npm run build && powershell.exe -NoProfile -File standalone/package.ps1",
+    "package:unix": "cargo build --release --manifest-path standalone/launcher/Cargo.toml && node tools/stage-standalone.mjs",
     "build:live": "powershell.exe -NoProfile -File standalone/asio/build.ps1",
     "start:live": "\"release\\Centish Live.exe\"",
     "start": "release\\Centish.exe",
-    "test:release": "node tools/check-host.mjs"
+    "test:release": "node tools/check-host.mjs",
+    "serve:web": "node tools/serve-web.mjs 4174 Centish",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@soundor/components": "0.9.0",
     "@soundor/icons": "0.5.0",
     "@soundor/react": "0.23.0",
     "@soundor/vst3-runtime": "0.4.0",
+    "@soundor/web-runtime": "0.20.0",
     "react": "^19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@soundor/config": "0.23.0",
     "@soundor/driver": "0.23.0",
     "@soundor/testing-library": "0.23.0",
