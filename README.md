@@ -4,6 +4,12 @@ A mono guitar amp with a built-in cabinet and an optional second performance. Th
 
 ![Centish editor](docs/editor.png)
 
+## Hear the difference
+
+**[1. Dry guitar DI](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/dry-di.wav)** · **[2. Centish with Cab and Double](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/centish-double.wav)**
+
+Both WAVs use the same unedited 8.37-second take. The second clip runs it through the Centish VST3 at its default settings with **Double** switched on. Listen on headphones to hear the second voice on the right.
+
 ## Play it on Windows
 
 ### Live guitar on AXE I/O
@@ -53,9 +59,9 @@ In your DAW, insert **Centish → IR loader** on the guitar track. Turn **Cab** 
 
 Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. The Live standalone feeds the AXE I/O directly and has no IR loader. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
 
-## Listen and compare
+## Local calibration previews
 
-The local `previews` folder contains four files. The original recordings and previews are excluded from Git and from the Windows package.
+The two [audio examples](#hear-the-difference) are in `docs/audio`. The album reference and the following local `previews` files stay out of Git and the Windows package.
 
 | File | Contents |
 | --- | --- |
@@ -115,10 +121,15 @@ The native editor tests need a desktop. The release test uses SDL's dummy device
 
 ## Recreate the previews
 
-With FFmpeg and FFprobe on PATH, run the packaged plugin on the DI using the command below. The optional comparison step needs NumPy and SciPy. Its timing markers are specific to the original two files.
+With FFmpeg and FFprobe on PATH, render the included DI through the packaged plugin to create `previews/Mono.wav` and `previews/Double.wav`.
 
 ```powershell
-node tools/render.mjs "$HOME\Downloads\My DI audio.flac"
+node tools/render.mjs docs/audio/dry-di.wav
+```
+
+The optional comparison step needs NumPy, SciPy and a local copy of the original reference. Its timing markers are specific to those recordings.
+
+```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install numpy scipy
 .venv\Scripts\python tools/compare.py "$HOME\Downloads\Reference.flac"
