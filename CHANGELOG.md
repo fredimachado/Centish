@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/fredimachado/Centish/compare/v0.2.0...v0.3.0) (2026-12-19)
+
+
+### Features
+
+* choose the audio devices and measure latency in the browser version ([9f636f1](https://github.com/fredimachado/Centish/commit/9f636f19e687f85863d721d8863ac44a7def692a))
+* make Centish Live the Windows standalone app ([73552f1](https://github.com/fredimachado/Centish/commit/73552f1ea533b01ce9d276a53552028ea5c84a58))
+
 ## [0.2.0](https://github.com/fredimachado/Centish/compare/v0.1.0...v0.2.0) (2026-12-19)
 
 
