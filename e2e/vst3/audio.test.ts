@@ -42,15 +42,50 @@ test('Cab off keeps distortion and passes the upper harmonics to an external IR'
   expect(rms(direct.map((x, i) => x - high[6000 + i]!))).toBeGreaterThan(0.01);
 });
 
+test('the graphic EQ sliders shape the sound only while the EQ is in', async () => {
+  const host = await launchHost();
+  const input = tone();
+  const run = async () => {
+    await host.reset();
+    await host.process({ frames: 8192 });
+    return (await host.process({ inputs: [[input]] })).outputs[0]![0]!;
+  };
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+  const flat = async () => host.parameter('EQ 240').set({ plain: 0 });
+  const boost = async () => host.parameter('EQ 240').set({ plain: 10 });
+
+  await host.parameter('EQ').set(0.5); // Out
+  await flat();
+  const outFlat = await run();
+  await boost();
+  expect(await run()).toBeCloseToAudio(outFlat);
+
+  await host.parameter('EQ').set(0); // In
+  await flat();
+  const inFlat = await run();
+  await boost();
+  const inBoosted = await run();
+  // Measured 0.50: the boost reshapes the tone by half its level.
+  expect(change(inFlat, inBoosted)).toBeGreaterThan(0.1);
+});
+
 test('sessions recall amp settings, Cab and Double', async () => {
   const first = await launchHost();
-  await first.parameter('Gain').set({ plain: 6.5 });
+  await first.parameter('Lead Drive').set({ plain: 6.5 });
+  await first.parameter('EQ 750').set({ plain: 3 });
+  await first.parameter('Lead').set(0);
+  await first.parameter('EQ').set(1);
+  await first.parameter('Oversampling').set(1);
   await first.parameter('Double').set(1);
   await first.parameter('Cab').set(0);
   const state = await first.getState();
   const second = await launchHost();
   await second.setState(state);
-  expect((await second.parameter('Gain').get()).plain).toBeCloseTo(6.5);
+  expect((await second.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
+  expect((await second.parameter('EQ 750').get()).plain).toBeCloseTo(3);
+  expect((await second.parameter('Lead').get()).normalized).toBe(0);
+  expect((await second.parameter('EQ').get()).normalized).toBe(1);
+  expect((await second.parameter('Oversampling').get()).normalized).toBe(1);
   expect((await second.parameter('Double').get()).plain).toBe(1);
   expect((await second.parameter('Cab').get()).plain).toBe(0);
 });

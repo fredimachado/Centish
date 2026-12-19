@@ -4,20 +4,56 @@ The supplied DI has identical left and right channels. Its two passes start at a
 
 ## What the amp does
 
-The [MESA/Boogie Studio Preamp manual](https://mesa-boogie.imgix.net/media/User%20Manuals/StudioPre.pdf) describes the interaction of drive and treble, the effect of excessive bass on lead sounds and the onboard graphic EQ. Centish takes that as a starting point for moderate drive, bass shaping before clipping and a second EQ after it. The controls are voiced for this recording. Their numbers do not translate to physical preamp settings.
+The reference was recorded through a MESA/Boogie Studio Preamp, with the scoop made on its graphic equaliser. Centish follows that preamp's circuit: the valve stages, tone controls, mode switching and equaliser are taken part by part from a hand-drawn schematic, and the controls are the preamp's own. The [manual](https://mesa-boogie.imgix.net/media/User%20Manuals/StudioPre.pdf) describes how they interact, and the model shows the same interactions: Treble feeds the drive, too much Bass muddies the lead sound, and the equaliser shapes the result after the valves.
 
-1. The input trim feeds a soft expander. Pre-emphasis reduces bass and lifts the pick band before two asymmetric stages with interstage high-pass filtering. The clipping stages run at four times the host rate.
-2. The cabinet uses minimum-phase EQ sections and a steep high-frequency roll-off. I fitted broad curves against the difference between a first amp render and the average channel power of the reference, then adjusted the curves against both phrases. The strongest features are the weight near 110–150 Hz, the hollow midrange and a second crest around 2.5–3.2 kHz. The low resonance accounts for some of the album's bottom end. If a bass player fills that range, reduce Bass. The [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) gives the biquad formulas.
-3. A level-dependent high band stabilizes the upper harmonics as the chords change. A brief low resonance follows the attack. Bass, Mid, Treble and Presence shape the result before mild compression and the output trim. A soft ceiling guards the processed signal. Bypass returns the dry signal.
-4. Double uses a second preamp and cabinet path. Its input has a continuously interpolated 9–17 ms offset, small changes in pitch and level, and frequency-dependent phase shifts. The right cabinet is a little brighter. This approach draws on [Sound On Sound’s account of artificial guitar doubling](https://www.soundonsound.com/reviews/tc-electronic-mimiq-doubler) and the [fractional delay description by Julius O. Smith](https://www.dsprelated.com/freebooks/pasp/Delay_Line_Interpolation.html). The timing sequence is deterministic after reset. No sampled guitars, recorded impulse responses or reference playback are inside the amp.
+I had no preamp to measure, only the recording. A setting is meant to do what it does on the preamp, but the two have not been compared side by side. [What is estimated](#what-is-estimated) lists the guesses.
+
+1. **Input.** The input trim feeds a soft expander that closes between phrases. A full-scale sample stands for 1.5 V at the input jack, about the peak of a hot humbucker played hard.
+2. **Valves.** Six triodes: V1A, the Treble, Bass and Middle network, Volume and V1B; in Lead mode Lead Drive, V3A and V3B; then V2A, Lead Master, Master and V2B. In Rhythm mode V1B reaches V2A through 3.32 MΩ instead, as on the schematic. Each triode follows [Koren's 12AX7 fit](https://www.normankoren.com/Audio/Tubemodspice_article.html) with its smoothing simplified. On every sample it is solved against the resistors and capacitors between its plate and the next grid, which are advanced by nodal analysis with the trapezoidal rule, the approach of [Yeh, Abel and Smith](https://ccrma.stanford.edu/~dtyeh/papers/yeh10_taslp.pdf). The tone controls therefore sit before the overdrive. A grid driven positive draws current, which clamps the stage before it and charges its coupling capacitor, so the bias shifts under hard drive and recovers afterwards. The first grid is driven through 20 kΩ, standing for the guitar's pickup.
+3. **Graphic equaliser.** The preamp's five resonant bands at 80, 240, 750, 2200 and 6600 Hz, solved together because the sliders share one amplifier and load each other. A slider at the end of its travel gives 10 to 15 dB, depending on the band. The valves and the equaliser run at 4, 8 or 16 times the session's rate.
+4. **Masters.** Lead Master and Master are in the circuit where the preamp has them, between V2A and V2B. Everything after the preamp is kept at the level it was voiced at, and what the two masters say is applied at the end, so they work as volume controls.
+5. **Cabinet.** Minimum-phase EQ sections and a steep high-frequency roll-off. The biquad formulas are from the [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/). The scoop is no longer in here: the amp's own controls make it. See [how the match was made](#how-the-match-was-made).
+6. **After the cabinet.** A level-dependent high band stabilizes the upper harmonics as the chords change. A brief low resonance follows the attack. Mild compression and the output trim come last, and a soft ceiling guards the processed signal. Bypass returns the dry signal.
+7. **Double** uses a second preamp and cabinet path. Its input has a continuously interpolated 9–17 ms offset, small changes in pitch and level, and frequency-dependent phase shifts. A few of its capacitors are 5 or 6 percent off nominal, as two amps would be, and its cabinet is a little leaner in the low mids and brighter. This approach draws on [Sound On Sound’s account of artificial guitar doubling](https://www.soundonsound.com/reviews/tc-electronic-mimiq-doubler) and the [fractional delay description by Julius O. Smith](https://www.dsprelated.com/freebooks/pasp/Delay_Line_Interpolation.html). The timing sequence is deterministic after reset. The second voice is not computed while Double is off. No sampled guitars, recorded impulse responses or reference playback are inside the amp.
+
+## How the match was made
+
+The knobs, the equaliser's sliders and the cabinet can all move the same part of the spectrum, so I fitted them in turn. For each of several knob settings, among them the manual's sample settings, I fitted the five sliders and the cabinet's fourteen bell filters together against the average channel power of the reference, using real renders of the supplied DI. Every knob setting could be brought within about 0.4 dB. I kept the one whose fit needed the least correction from the cabinet and whose distortion came closest to the reference in density and movement: the manual's sample setting for crunch chords. I then rounded the sliders to half steps and fitted the cabinet once more on its own.
+
+The defaults are that setting. The sliders make the V shape the recording was known to have: +8.5, −3.5, −7.5, −3.5 and +7.0. What was left for the cabinet is a 75 Hz high-pass, dips near 110 and 340 Hz, a lift near 135 Hz, a crest from 2.6 to 3.1 kHz and the roll-off near 4.7 kHz. The low lift accounts for some of the album's bottom end. If a bass player fills that range, lower the 80 Hz slider.
+
+This is the best of the settings I tried, not a proven optimum, and it rests on one recording.
+
+## What is estimated
+
+- Several values on the schematic are hard to read. The treble capacitor is taken as 680 pF, for example, and the equaliser's inductors as 1.2 H, 0.94 H, 0.2 H, 35 mH and 18 mH.
+- The supply is taken as 300 V at every plate resistor. The schematic only says B+.
+- Volume, Treble, Bass, Lead Drive and the masters are given audio tapers, and Middle a linear one.
+- The optocouplers that switch modes are 300 Ω lit and 30 MΩ dark.
+- Each grid has an estimated 40 to 150 pF of valve and wiring capacitance.
+- The triode and its grid current are a generic 12AX7, not a measured valve.
+- The equaliser's transistor amplifier is ideal.
+- The reverb, the two output valves and the recording-output filters after them, the power supply's sag, and hum and noise are left out.
+
+## Oversampling
+
+Distortion makes harmonics above what the session's rate can carry, and they fold back as tones that do not belong to the note. Running the valves faster pushes that down. Measured on this build at 44.1 kHz with Cab off, as the share of the output's power that is not harmonically related to the input:
+
+| Signal | 4x | 8x | 16x |
+| --- | ---: | ---: | ---: |
+| Low power chord, default settings | −61 dB | −76 dB | −73 dB |
+| The same with Volume and Lead Drive at 10 | −49 dB | −57 dB | −72 dB |
+| Single tones from 1.2 to 4.3 kHz at half scale | −43 to −37 dB | −65 to −48 dB | −65 to −61 dB |
+
+At the default settings 8x and 16x are both at the floor of this measurement. The difference is in high notes and heavy drive.
+
+The setting multiplies the session's rate, so a 96 kHz session at 8x runs the valves at 768 kHz and costs twice what a 48 kHz session does. On the development machine one voice at 44.1 kHz takes about 5, 9 and 17 percent of one processor core at 4x, 8x and 16x. Double takes that twice. Changing the setting fades the guitar out of the valves and back in over a few milliseconds, because they restart from idle.
 
 ## Cabinet switch
 
-Cab starts on, including for saved sessions that predate the switch. The matched path contains the 48 Hz high-pass, fitted bell filters, speaker roll-off near 4.7 kHz, level-dependent treble and chord resonance. Both voices use their own cabinet filters.
+Cab starts on, including for saved sessions that predate the switch. The matched path contains the 75 Hz high-pass, fitted bell filters, speaker roll-off near 4.7 kHz, level-dependent treble and chord resonance. Both voices use their own cabinet filters.
 
-With Cab off, the signal comes from the oversampled amp after the anti-alias filter. A 25 Hz high-pass removes DC from asymmetric clipping. A fixed trim of 0.1275 keeps the full supplied mono DI within 0.1 dB RMS of the matched path before adding an external IR. Both paths feed the same four tone controls, compression and output protection. The switch uses the existing 6 ms smoothing time constant and keeps the filter histories running across changes.
-
-With Cab on, the updated release produced byte-identical mono and Double WAVs for the supplied DI compared with the original release.
+With Cab off, the signal comes from the amp after the equaliser and the anti-alias filter. A 25 Hz high-pass removes what is below the guitar. A fixed trim of 0.676 keeps the full supplied mono DI within 0.1 dB RMS of the matched path before adding an external IR. Both paths feed the same compression and output protection. The switch uses the existing 6 ms smoothing time constant and keeps the filter histories running across changes.
 
 ## Measurements on the calibration clips
 
@@ -26,13 +62,17 @@ The 44.1 kHz renders use the packaged Windows VST3 with the default controls and
 | Audio | RMS, dBFS | Peak, dBFS | L/R correlation | Mean absolute band difference |
 | --- | ---: | ---: | ---: | ---: |
 | Reference | −20.91 | −7.05 | −0.003 | — |
-| Mono | −21.06 | −8.57 | — | 0.50 dB |
-| Double | −21.07 | −6.56 | −0.023 | 0.44 dB |
+| Mono | −20.89 | −6.75 | — | 0.36 dB |
+| Double | −20.88 | −5.69 | −0.005 | 0.46 dB |
 
 The last column averages absolute differences in 21 one-third-octave bands centered from 62.5 Hz to about 6.35 kHz. The script averages channel powers before comparing bands so stereo cancellation does not affect this measure. It uses Welch spectra with 8,192-sample windows. See [the comparison script](../tools/compare.py).
 
-These figures describe the clips used to tune the amp. A live guitar with a different pickup, input level or playing style can sound different. The reference has stronger low transients at the start and end of several chords. Double follows one performance, so both sides share the same pick choices and stops. The two-performance preview demonstrates what a second pass adds.
+The amp of release 0.5.0, two clipping stages voiced by ear, measured 0.50 dB in mono and 0.44 dB with Double on the same clips. The spectrum was already close. The change is in how the distortion is made, which this table does not measure.
+
+These figures describe the clips used to tune the amp. A live guitar with a different pickup, input level or playing style can sound different. Between about 200 and 800 Hz the reference is denser than either amp renders it. The reference has stronger low transients at the start and end of several chords. Double follows one performance, so both sides share the same pick choices and stops. The two-performance preview demonstrates what a second pass adds.
 
 ## Verification
 
-The release passed pluginval 1.0.4 at strictness 10 on Windows x64. The Rust tests cover sample rates from 32 to 192 kHz, bypass, tone controls, reset, output bounds and allocation-free processing. Soundor’s tests cover UI interactions, host automation and state recall. The packaged host played the DI with a dummy audio device and negotiated mono and stereo layouts. Reported plugin latency is zero samples. Actual round-trip latency depends on device buffering and has not been measured.
+The Rust tests check the circuit pieces against their analog responses: a coupling network, the triode's idle point, gain, cutoff and grid clamp, and the equaliser across its slider positions. They run the whole amp at sample rates from 32 to 192 kHz and cover bypass, every control, both modes, the equaliser's switch, the masters as volume, the cabinet switch, each oversampling setting and a change between them, reset, output bounds, exact silence for silent input and allocation-free processing, including while controls move. Soundor’s tests cover UI interactions, host automation and state recall, in the VST3 host and in Chromium for the web build. Centish Live's own check loads the amp, sets every parameter and recalls a session without an audio device. Pull requests also run pluginval on the packaged VST3.
+
+Reported plugin latency is zero samples. With every control at maximum and a signal far hotter than a guitar, the valves take up to 0.4 seconds to recover after the input stops, so the plugin reports a tail of half a second. At ordinary settings the tail is about a tenth of a second. Actual round-trip latency depends on device buffering and has not been measured.

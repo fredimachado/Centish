@@ -1,6 +1,6 @@
 # Centish
 
-A mono guitar amp with a built-in cabinet and an optional second performance. The matched sound is the default. **Reset** restores it and turns **Double** off.
+A mono guitar amp with a built-in cabinet and an optional second performance. Its valve stages, tone controls and graphic equaliser follow the circuit of the MESA/Boogie Studio Preamp, with that preamp's front panel. The matched sound is the default. **Reset** restores it and turns **Double** off.
 
 ![Centish editor](docs/editor.png)
 
@@ -50,7 +50,7 @@ Unzip the Windows standalone zip and open **`Centish Live.exe`** with your audio
 
 If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
 
-**Session recall** is automatic. Closing Live normally saves the seven amp knobs, Cab, Double, Bypass, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
+**Session recall** is automatic. Closing Live normally saves every amp control, Cab, Double, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
 
 **Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. DAW plug-in instances have independent settings.
 
@@ -66,13 +66,20 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 
 | Control | Matched setting | What to listen for |
 | --- | --- | --- |
-| Input | 0 dB | Match pickup level before adjusting drive. The supplied DI peaks near −2 dBFS. A guitar on just one side of a stereo device loses 6 dB when averaged. |
-| Gain | 4.0 | Sets the drive into two asymmetric stages. Back it down if the chord loses string definition. |
-| Bass | 5.0 | Changes the weight around 132 Hz after the distortion. |
-| Mid | 5.0 | Fills or deepens the scoop around 720 Hz. |
-| Treble | 5.0 | Moves the pick attack around 2.1 kHz. |
-| Presence | 5.0 | Controls the upper edge around 4 kHz. |
+| Input | 0 dB | Match pickup level before adjusting drive: full scale is 1.5 V at the amp's input jack. The supplied DI peaks near −2 dBFS. A guitar on just one side of a stereo device loses 6 dB when averaged. |
+| Volume | 5.5 | The first gain control, after the tone controls. It sets how hard every later valve is driven, in both modes. |
+| Treble | 8.0 | Treble, Bass and Middle sit between the first two valves, before the overdrive, so they change how the distortion behaves as well as the tone. Treble also feeds the drive: lower it and the lead sound loses gain. |
+| Bass | 5.5 | Too much thickens the lead sound into mud, as on the amp. Add low end with the 80 Hz slider instead. |
+| Middle | 4.0 | The body of the notes going into the overdrive. |
+| Lead Drive | 4.5 | Gain into the two extra valves of Lead mode. Back it down if the chord loses string definition. |
+| Lead Master | 3.5 | Level of Lead mode alone, to balance it against Rhythm. |
+| Master | 4.0 | Level of the whole preamp. It is a plain volume: the speaker stage does not change with it. |
+| Lead | On | Lead mode. Off is Rhythm: the cleaner path around the two overdrive valves. |
+| Rhythm Bright, Lead Bright, Lead Fat | Off | The amp's three voicing switches. Rhythm Bright is a capacitor across Volume: it works in both modes, does more the lower Volume is set and nothing at 10. Lead Bright adds gain to the upper range of the overdrive. Lead Fat lowers where Treble starts. |
+| EQ | In | The five-band graphic equaliser after the valves. Auto switches it in with Lead, as the amp's footswitch does. |
+| 80, 240, 750, 2200, 6600 Hz | +8.5, −3.5, −7.5, −3.5, +7.0 | The equaliser's sliders, from −10 to +10. This V shape is what scoops the sound: the valves before it are not scooped. |
 | Output | 0 dB | Sets listening level after the amp and cabinet. |
+| Oversampling | 8x | How many times the session's rate the valves run at. 16x is cleaner in the highs under heavy drive and costs nearly twice the processor time; 4x costs about half. |
 | Cab | On | Switches the built-in cabinet and microphone sound on both voices. Turn it off to feed an external cabinet IR. |
 | Double | Off | Adds a separately processed voice. Use stereo output for width. |
 | Bypass | Off | Crossfades to the dry input. The dry DI can peak higher than the amp. |
@@ -167,7 +174,7 @@ python -m venv .venv
 .venv\Scripts\python tools/compare.py "$HOME\Downloads\Reference.flac"
 ```
 
-For fast DSP experiments, `cargo run --release --manifest-path lib/Cargo.toml --example render -- in.raw out.raw 44100 double=1 gain=4` accepts mono float32 little-endian PCM and returns interleaved stereo in the same format.
+For fast DSP experiments, `cargo run --release --manifest-path lib/Cargo.toml --example render -- in.raw out.raw 44100 double=1 leadDrive=6` accepts mono float32 little-endian PCM and returns interleaved stereo in the same format.
 
 ## Releases and CI
 

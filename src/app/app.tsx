@@ -1,20 +1,48 @@
-import { Button, Knob, LevelMeter, Toggle } from '@soundor/components';
+import { Button, ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
 import { StyleSheet, Text, View, useNativeStream } from '@soundor/react';
 import { history } from 'soundor:history';
 import { streams } from 'soundor:native';
 import { parameters as p } from 'soundor:parameters';
 
-const dials = [p.input, p.gain, p.bass, p.mid, p.treble, p.presence, p.output];
+// The preamp's front panel in signal order, between Centish's own trims.
+const dials = [p.volume, p.treble, p.bass, p.mid, p.leadDrive, p.leadMaster, p.master];
+const switches = [p.lead, p.rhythmBright, p.leadBright, p.leadFat];
+const bands = [
+  { parameter: p.eq80, label: '80' },
+  { parameter: p.eq240, label: '240' },
+  { parameter: p.eq750, label: '750' },
+  { parameter: p.eq2200, label: '2200' },
+  { parameter: p.eq6600, label: '6600' },
+];
+
+// Every parameter, so Reset also covers the ones added later. Each one is
+// only ever set to its own default.
+interface Resettable { readonly info: { readonly default: unknown }; set(value: unknown): void }
+const everything: readonly Resettable[] = Object.values(p);
 
 function reset() {
   history.transaction('Reset amp', () => {
-    for (const dial of dials) dial.set(dial.info.default);
-    p.double.set(false);
-    p.bypass.set(false);
-    p.cab.set(true);
+    for (const parameter of everything) parameter.set(parameter.info.default);
   });
 }
+
+const theme = {
+  color: { track: '#c9cebf', trackFill: '#444d45', coralStrong: '#c14c2e',
+    control: '#222926', controlRim: '#404842', textSecondary: '#485047' },
+  components: {
+    Toggle: { root: { alignSelf: 'center', width: 98 } },
+    Knob: { label: { fontSize: 14 }, value: { fontSize: 13, color: '#485047' } },
+    Fader: { label: { fontSize: 12, color: '#222926' }, value: { fontSize: 12, color: '#485047' } },
+    ControlGroup: { title: { fontSize: 10, letterSpacing: 1.3, color: '#545b51' } },
+  },
+} as const;
+
+// The meter strip is dark: the oversampling selector takes its colours.
+const stripTheme = {
+  color: { surface: '#171c1a', border: '#3a423d', surfaceInset: '#2c3430',
+    selected: '#59635b', selectedForeground: '#f0f2ea', textSecondary: '#bdc4bb' },
+} as const;
 
 function Meter({ input }: { input: boolean }) {
   const value = useNativeStream(input ? streams.inputPeak : streams.outputPeak);
@@ -23,7 +51,7 @@ function Meter({ input }: { input: boolean }) {
       <Text style={styles.legend}>{input ? 'IN' : 'OUT'}</Text>
       <LevelMeter
         label={input ? 'Input peak' : 'Output peak'} value={value}
-        length={294} size="lg" orientation="horizontal" max={0}
+        length={250} size="lg" orientation="horizontal" max={0}
         ticks={[-60, -48, -36, -24, -12, -6, 0]} fallRate={0}
         styles={{ label: { fontSize: 10, color: '#bdc4bb' } }}
       />
@@ -31,13 +59,18 @@ function Meter({ input }: { input: boolean }) {
   );
 }
 
+function Trim({ parameter }: { parameter: typeof p.input | typeof p.output }) {
+  return (
+    <View style={styles.trim}>
+      <Knob parameter={parameter} size="md" resetOnHome
+        styles={{ label: { fontSize: 12 }, value: { fontSize: 12 } }} />
+    </View>
+  );
+}
+
 export function App() {
   return (
-    <ThemeProvider theme={{
-      color: { track: '#c9cebf', trackFill: '#444d45', coralStrong: '#c14c2e',
-        control: '#222926', controlRim: '#404842', textSecondary: '#485047' },
-      components: { Toggle: { root: { alignSelf: 'center', width: 98 } }, Knob: { label: { fontSize: 14 }, value: { fontSize: 13, color: '#485047' } } },
-    }}>
+    <ThemeProvider theme={theme}>
       <View style={styles.root}>
         <View style={styles.header}>
           <View style={styles.logo}>
@@ -53,17 +86,48 @@ export function App() {
           <Toggle parameter={p.cab} color="lime" />
           <Toggle parameter={p.double} color="lime" />
         </View>
-        <View style={styles.controls}>
+        <View style={styles.knobs}>
+          <Trim parameter={p.input} />
+          <View style={styles.knobRule} />
           {dials.map(dial => (
             <View key={dial.info.id} style={styles.dial}>
               <Knob parameter={dial} size="lg" resetOnHome
-                color={dial === p.gain ? 'coral' : 'neutral'} />
+                color={dial === p.leadDrive ? 'coral' : 'neutral'} />
             </View>
           ))}
+          <View style={styles.knobRule} />
+          <Trim parameter={p.output} />
         </View>
-        <View style={styles.meters}>
+        <View style={styles.panel}>
+          {/* The switches spread over the faders' height, so both titles line up. */}
+          <ControlGroup title="Switches" direction="column" gap={18}>
+            {switches.map(parameter => (
+              <Toggle key={parameter.info.id} parameter={parameter}
+                color={parameter === p.lead ? 'coral' : 'lime'} style={styles.switch} />
+            ))}
+          </ControlGroup>
+          <View style={styles.panelRule} />
+          <ControlGroup title="Graphic EQ" gap={36} styles={{ content: { alignItems: 'center' } }}>
+            <SegmentedControl parameter={p.eq} style={{ alignSelf: 'center' }} />
+            <View style={styles.faders}>
+              {bands.map(({ parameter, label }) => (
+                <Fader key={parameter.info.id} parameter={parameter} size="sm" length={132}
+                  origin={0} label={label} accessibilityLabel={parameter.info.label} />
+              ))}
+              <Text style={styles.hertz} accessible={false}>Hz</Text>
+            </View>
+          </ControlGroup>
+        </View>
+        <View style={styles.strip}>
           <Meter input />
           <Meter input={false} />
+          <View style={styles.quality}>
+            <Text style={styles.caption} accessible={false}>OVERSAMPLING</Text>
+            <ThemeProvider theme={stripTheme}>
+              <SegmentedControl parameter={p.oversampling} size="sm"
+                style={{ alignSelf: 'center' }} styles={{ segment: { minWidth: 40, paddingHorizontal: 8 } }} />
+            </ThemeProvider>
+          </View>
         </View>
       </View>
     </ThemeProvider>
@@ -77,10 +141,20 @@ const styles = StyleSheet.create({
   logo: { flexDirection: 'row', gap: 2, alignItems: 'center' },
   name: { fontSize: 26, fontWeight: 'bold', color: '#222926', letterSpacing: 1.7 },
   subtitle: { fontSize: 11, fontWeight: 'bold', letterSpacing: 2, color: '#545b51', marginTop: 4 },
-  controls: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18 },
+  knobs: { height: 170, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
+  trim: { width: 92, alignItems: 'center' },
+  knobRule: { width: 1, height: 104, marginHorizontal: 6, backgroundColor: '#c5ccba' },
   dial: { flex: 1, alignItems: 'center' },
-  meters: { height: 64, paddingHorizontal: 32, backgroundColor: '#222926',
+  panel: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 36,
+    borderTopWidth: 1, borderColor: '#c5ccba' },
+  switch: { width: 160, justifyContent: 'flex-start' },
+  panelRule: { width: 1, height: 180, backgroundColor: '#c5ccba' },
+  faders: { flexDirection: 'row', alignItems: 'flex-end', gap: 14 },
+  hertz: { fontSize: 11, fontWeight: 'bold', color: '#545b51', marginLeft: -4, marginBottom: 1 },
+  strip: { height: 64, paddingHorizontal: 32, backgroundColor: '#222926',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   level: { flexDirection: 'row', gap: 12 },
   legend: { fontWeight: 'bold', letterSpacing: 1.3, fontSize: 11, color: '#eaece4', width: 32 },
+  quality: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  caption: { fontWeight: 'bold', letterSpacing: 1.3, fontSize: 11, color: '#eaece4' },
 });

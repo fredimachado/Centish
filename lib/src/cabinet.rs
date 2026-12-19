@@ -2,24 +2,25 @@
 use crate::filters::{Filter, Shape::*, approach, cascade};
 
 // Broad spectral fit, stored as bell filters (Hz, Q, dB). No sampled audio.
+// The amp's own tone controls and graphic equaliser make the scooped
+// middle; this is what was left for the speaker and microphone.
 const VOICING: &[(f64, f64, f64)] = &[
-    (67.8, 1.650, 9.21),
-    (150.1, 1.798, 3.10),
-    (211.4, 3.86, -3.51),
-    (334.6, 2.045, -6.37),
-    (518.2, 0.427, -4.34),
-    (255.0, 3.3, 1.15),
-    (804.0, 2.9, -1.23),
-    (743.1, 0.386, -4.89),
-    (1047.0, 0.808, -4.43),
-    (1414.9, 1.123, -4.07),
-    (2155.2, 0.908, 1.30),
-    (2703.3, 1.755, 4.52),
-    (3174.6, 1.413, 4.20),
-    (4066.9, 0.81, -2.46),
-    (5480.4, 1.18, -4.03),
+    (60.2, 2.692, 2.16),
+    (108.2, 4.429, -4.77),
+    (135.6, 4.152, 3.42),
+    (190.0, 2.646, -1.83),
+    (342.4, 4.832, -3.63),
+    (554.4, 3.466, 0.94),
+    (658.8, 3.180, 1.32),
+    (1055.1, 2.014, 0.33),
+    (1369.5, 3.116, -1.55),
+    (2134.3, 0.929, 1.47),
+    (2652.0, 2.286, 3.92),
+    (3044.6, 2.009, 3.57),
+    (4073.1, 0.400, 1.12),
+    (4980.6, 2.197, -4.87),
 ];
-const TRIM: f32 = 0.294510;
+const TRIM: f32 = 0.693723;
 
 #[derive(Default)]
 pub struct Cabinet {
@@ -37,10 +38,12 @@ impl Cabinet {
     pub fn prepare(&mut self, rate: f32, other: bool, pitch: f64) {
         let make = |hz, q, kind| Filter::new(rate, hz, q, kind);
         self.filters.clear();
-        self.filters.push(make(48., 0.75, High));
+        self.filters.push(make(75., 0.9, High));
         if other {
             self.filters.push(make(91., 0.86, Bell(-1.4)));
-            self.filters.push(make(2900., 0.80, Bell(1.55)));
+            self.filters.push(make(175., 2.0, Bell(-0.8)));
+            self.filters.push(make(360., 2.0, Bell(-1.0)));
+            self.filters.push(make(2900., 0.80, Bell(0.8)));
         }
         for &(hz, q, db) in VOICING {
             self.filters.push(make(hz * pitch, q, Bell(db)));

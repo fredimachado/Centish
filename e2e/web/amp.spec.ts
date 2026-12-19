@@ -1,28 +1,61 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+// Exact names throughout: Lead, Lead Drive, Lead Master and Master share words.
+const sliders = [
+  'Input', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output',
+  'EQ 80', 'EQ 240', 'EQ 750', 'EQ 2200', 'EQ 6600',
+];
+const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'Lead Bright', 'Lead Fat'];
+const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
+
+/** What every slider shows and which option of each choice is selected. */
+async function panel(page: Page) {
+  const shown: Record<string, string | null> = {};
+  for (const name of sliders) {
+    shown[name] = await page.getByRole('slider', { name, exact: true }).getAttribute('aria-valuetext');
+  }
+  for (const [group, options] of Object.entries(choices)) {
+    const radios = page.getByRole('radiogroup', { name: group, exact: true });
+    for (const name of options) {
+      shown[`${group} ${name}`] = await radios.getByRole('radio', { name, exact: true }).getAttribute('aria-checked');
+    }
+  }
+  return shown;
+}
 
 test('the amp loads with its matched settings', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('./');
 
-  for (const [name, text] of [
-    ['Input', '0.0 dB'], ['Gain', '4.0'], ['Bass', '5.0'], ['Mid', '5.0'],
-    ['Treble', '5.0'], ['Presence', '5.0'], ['Output', '0.0 dB'],
-  ] as const) {
-    await expect(page.getByRole('slider', { name, exact: true })).toHaveAttribute('aria-valuetext', text);
+  for (const name of sliders) {
+    await expect(page.getByRole('slider', { name, exact: true })).toHaveAttribute('aria-valuetext', /\d/);
   }
-  await expect(page.getByRole('button', { name: 'Cab', exact: true })).toBeVisible();
+  for (const name of buttons) {
+    await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+  for (const [group, options] of Object.entries(choices)) {
+    const radios = page.getByRole('radiogroup', { name: group, exact: true });
+    for (const name of options) await expect(radios.getByRole('radio', { name, exact: true })).toBeVisible();
+  }
+  // Loaded is matched: Reset, which recalls every default, changes nothing.
+  const loaded = await panel(page);
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  expect(await panel(page)).toEqual(loaded);
   expect(errors).toEqual([]);
 });
 
 test('a knob answers the keyboard, and Reset restores the matched sound', async ({ page }) => {
   await page.goto('./');
-  const gain = page.getByRole('slider', { name: 'Gain', exact: true });
-  await gain.focus();
+  const drive = page.getByRole('slider', { name: 'Lead Drive', exact: true });
+  const matched = (await drive.getAttribute('aria-valuetext'))!;
+  await drive.focus();
   await page.keyboard.press('ArrowUp');
-  await expect(gain).not.toHaveAttribute('aria-valuetext', '4.0');
+  await expect(drive).not.toHaveAttribute('aria-valuetext', matched);
+  await page.getByRole('radio', { name: '16x', exact: true }).click();
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
-  await expect(gain).toHaveAttribute('aria-valuetext', '4.0');
+  await expect(drive).toHaveAttribute('aria-valuetext', matched);
+  await expect(page.getByRole('radio', { name: '16x', exact: true })).not.toHaveAttribute('aria-checked', 'true');
 });
 
 test('the demo DI plays through the amp in WebAssembly', async ({ page }) => {

@@ -2,7 +2,11 @@ mod cabinet;
 mod controller;
 mod double;
 mod filters;
+mod graphic;
+mod network;
+mod preamp;
 mod processor;
+mod triode;
 
 pub use controller::PluginController;
 pub use processor::PluginProcessor;
