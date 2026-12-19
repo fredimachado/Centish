@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/fredimachado/Centish/compare/v0.6.0...v0.7.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* Gain and Presence are removed and the other amp controls are new parameters, so sessions and automation saved with 0.6.0 or earlier do not carry over. Bass, Middle and Treble now sit before the overdrive and no longer mean what they did.
+
+### Features
+
+* add factory presets, undo and redo, and A/B compare ([079cc4c](https://github.com/fredimachado/Centish/commit/079cc4c770c8f75135c87b601c0a9ced7ef5b322))
+* model the Studio Preamp's valve stages, front panel and graphic EQ ([7a4074a](https://github.com/fredimachado/Centish/commit/7a4074adaef57acc262b18963f7f8b145a2a0382))
+* save the front panel as a user preset ([c3a7851](https://github.com/fredimachado/Centish/commit/c3a7851b061ae3e3276374d496687998f37c41cb))
+
 ## [0.6.0](https://github.com/fredimachado/Centish/compare/v0.5.0...v0.6.0) (2026-12-19)
 
 
