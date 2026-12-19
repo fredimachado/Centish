@@ -6,6 +6,6 @@ import { defineConfig } from 'vitest/config';
 // with the editor open need a display (on Linux without one, run them with
 // `xvfb-run -a pnpm test:vst3`).
 export default defineConfig({
-  plugins: [soundor({ vst3: '.soundor/debug/vst3/centish.vst3' })],
+  plugins: [soundor({ vst3: '.soundor/debug/vst3/Centish.vst3' })],
   test: { include: ['e2e/vst3/**/*.test.ts'] },
 });
