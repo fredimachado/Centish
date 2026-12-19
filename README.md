@@ -6,9 +6,11 @@ A mono guitar amp with a built-in cabinet and an optional second performance. Th
 
 ## Hear the difference
 
-**[1. Dry guitar DI](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/dry-di.wav)** · **[2. Centish with Cab and Double](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/centish-double.wav)**
+**Unmute the player** to hear the dry guitar first, then the same take through Centish at **0:08**. The amp uses its default settings with **Double** switched on. Headphones make the stereo width easier to hear.
 
-Both WAVs use the same unedited 8.37-second take. The second clip runs it through the Centish VST3 at its default settings with **Double** switched on. Listen on headphones to hear the second voice on the right.
+https://github.com/user-attachments/assets/b68a6535-2675-421a-b4ad-576fc50792b4
+
+Download the original WAVs · [Dry DI](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/dry-di.wav) · [Centish with Cab and Double](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/centish-double.wav)
 
 ## Play it on Windows
 
