@@ -1,0 +1,122 @@
+import { launchPlugin, rms, sine, type Vst3Plugin } from '@soundor/vitest-e2e';
+import { expect, test } from 'vitest';
+
+// Presets, A/B and undo in the Debug build's editor, heard through the
+// processor. The preset names are factory-presets.ts's, in its order.
+const input = sine(146.83, { seconds: 0.5, amplitude: 0.18 });
+
+/** What the amp makes of the same DI from a settled start. */
+async function sound(plugin: Vst3Plugin) {
+  await plugin.host.reset();
+  await plugin.host.process({ frames: 8192 });
+  return (await plugin.host.process({ inputs: [[input]] })).outputs[0]![0]!;
+}
+
+/** How far apart two renders are, relative to the first: under 1e-3 (-60 dB) is the same sound. */
+const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+const presetMenu = (plugin: Vst3Plugin, name: string) =>
+  plugin.getByRole('button', { name: `Preset menu: ${name}`, exact: true });
+
+test('a preset picked in the editor changes the sound and the host’s values, and leaves the setup alone', async () => {
+  const plugin = await launchPlugin();
+  await expect(presetMenu(plugin, 'Default')).toBeVisible();
+  await plugin.parameter('Input').set({ plain: 3 });
+  const matched = await sound(plugin);
+  const volume = (await plugin.parameter('Volume').get()).plain;
+
+  await plugin.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await expect(presetMenu(plugin, 'Clean Rhythm')).toBeVisible();
+  const loaded = await plugin.parameter('Volume').get();
+  expect(loaded.plain).not.toBeCloseTo(volume);
+  await expect(plugin.getByRole('adjustable', { name: 'Volume', exact: true })).toHaveValueText(loaded.display!);
+  expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(3);
+  await expect(plugin.parameter('Cab')).toHaveNormalizedValue(1);
+  expect(change(matched, await sound(plugin))).toBeGreaterThan(0.1);
+
+  // The menu: the last preset, then back by the previous button, wrapping.
+  await presetMenu(plugin, 'Clean Rhythm').click();
+  await plugin.getByRole('menuitem', { name: 'No Equaliser', exact: true }).click();
+  await expect(presetMenu(plugin, 'No Equaliser')).toBeVisible();
+  await expect(plugin.parameter('EQ')).toHaveNormalizedValue(0.5);
+  await plugin.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await expect(presetMenu(plugin, 'Default')).toBeVisible();
+  expect(change(matched, await sound(plugin))).toBeLessThan(1e-3);
+});
+
+test('A and B in the editor each keep their sound and their preset', async () => {
+  const plugin = await launchPlugin();
+  const a = await sound(plugin);
+  await plugin.getByRole('radio', { name: 'B', exact: true }).click();
+  // B starts as A.
+  expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
+  await plugin.getByRole('button', { name: 'Previous preset', exact: true }).click();
+  await expect(presetMenu(plugin, 'No Equaliser')).toBeVisible();
+  const b = await sound(plugin);
+  expect(change(a, b)).toBeGreaterThan(0.1);
+
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(presetMenu(plugin, 'Default')).toBeVisible();
+  await expect(plugin.parameter('EQ')).toHaveNormalizedValue(0);
+  expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
+  await plugin.getByRole('radio', { name: 'B', exact: true }).click();
+  await expect(presetMenu(plugin, 'No Equaliser')).toBeVisible();
+  expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
+});
+
+test('a saved session brings back both setups, the side showing and each preset', async () => {
+  const plugin = await launchPlugin();
+  await plugin.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await plugin.getByRole('togglebutton', { name: 'Lead Fat', exact: true }).click();
+  const a = await sound(plugin);
+  await plugin.getByRole('radio', { name: 'B', exact: true }).click();
+  await presetMenu(plugin, 'Clean Rhythm, modified').click();
+  await plugin.getByRole('menuitem', { name: 'Singing Lead', exact: true }).click();
+  const b = await sound(plugin);
+  expect(change(a, b)).toBeGreaterThan(0.1);
+  const saved = await plugin.host.getState();
+
+  await plugin.host.recreate();
+  expect(change(b, await sound(plugin))).toBeGreaterThan(0.1);
+  await plugin.host.setState(saved);
+  await plugin.openEditor();
+
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Singing Lead')).toBeVisible();
+  expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
+  expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
+  // Undo history is not saved: the switch is the only step.
+  await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
+});
+
+test('Undo and Redo in the editor, and Ctrl+Z, change what the processor does', async () => {
+  const plugin = await launchPlugin();
+  const before = await sound(plugin);
+  await plugin.getByRole('togglebutton', { name: 'Lead', exact: true }).click();
+  const after = await sound(plugin);
+  expect(change(before, after)).toBeGreaterThan(0.1);
+
+  await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+  expect(change(before, await sound(plugin))).toBeLessThan(1e-3);
+  await plugin.getByRole('button', { name: 'Redo', exact: true }).click();
+  expect(change(after, await sound(plugin))).toBeLessThan(1e-3);
+
+  // The shortcut reaches the editor from a focused control.
+  await plugin.getByRole('togglebutton', { name: 'Lead', exact: true }).focus();
+  await plugin.keyboard.press('Control+z');
+  await expect(plugin.parameter('Lead')).toHaveNormalizedValue(1);
+  expect(change(before, await sound(plugin))).toBeLessThan(1e-3);
+  await plugin.keyboard.press('Control+Shift+z');
+  await expect(plugin.parameter('Lead')).toHaveNormalizedValue(0);
+  await plugin.keyboard.press('Control+z');
+  await plugin.keyboard.press('Control+y');
+  await expect(plugin.parameter('Lead')).toHaveNormalizedValue(0);
+  // And with nothing focused: a press on the bare panel, by the meters.
+  await plugin.pointer.click(5, 590);
+  await plugin.keyboard.press('Control+z');
+  await expect(plugin.parameter('Lead')).toHaveNormalizedValue(1);
+});

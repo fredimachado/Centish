@@ -5,7 +5,8 @@ const sliders = [
   'Input', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output',
   'EQ 80', 'EQ 240', 'EQ 750', 'EQ 2200', 'EQ 6600',
 ];
-const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'Lead Bright', 'Lead Fat'];
+const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'Lead Bright', 'Lead Fat',
+  'Previous preset', 'Next preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
 /** What every slider shows and which option of each choice is selected. */
@@ -172,4 +173,67 @@ test.describe('devices and latency', () => {
     await page.getByRole('button', { name: 'Measure latency' }).click();
     await expect(page.locator('#centish-latency-status')).toContainText(/Round trip|No click came back/, { timeout: 15_000 });
   });
+});
+
+const presetMenu = (page: Page, name: string) => page.getByRole('button', { name: `Preset menu: ${name}`, exact: true });
+
+test('the preset buttons and menu browse the factory presets, wrapping around', async ({ page }) => {
+  await page.goto('./');
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  const matched = await panel(page);
+
+  await page.getByRole('button', { name: 'Previous preset', exact: true }).click();
+  await expect(presetMenu(page, 'No Equaliser')).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: 'EQ', exact: true }).getByRole('radio', { name: 'Out', exact: true }))
+    .toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  expect(await panel(page)).toEqual(matched);
+
+  await presetMenu(page, 'Default').click();
+  await page.getByRole('menuitem', { name: 'Open Crunch', exact: true }).click();
+  await expect(presetMenu(page, 'Open Crunch')).toBeVisible();
+  expect(await panel(page)).not.toEqual(matched);
+});
+
+test('an edit marks the preset modified, and Ctrl+Z takes the mark away', async ({ page }) => {
+  await page.goto('./');
+  const leadFat = page.getByRole('button', { name: 'Lead Fat', exact: true });
+  await leadFat.click();
+  await expect(presetMenu(page, 'Default, modified')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+
+  await leadFat.press('Control+z');
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  await page.keyboard.press('Control+Shift+z');
+  await expect(presetMenu(page, 'Default, modified')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+});
+
+test('A/B keeps two setups, each with its preset', async ({ page }) => {
+  await page.goto('./');
+  const compare = page.getByRole('radiogroup', { name: 'Compare A/B', exact: true });
+  const a = await panel(page);
+  await compare.getByRole('radio', { name: 'B', exact: true }).click();
+  // B starts as A.
+  expect(await panel(page)).toEqual(a);
+  await page.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await expect(presetMenu(page, 'Clean Rhythm')).toBeVisible();
+  const b = await panel(page);
+  expect(b).not.toEqual(a);
+
+  await compare.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  expect(await panel(page)).toEqual(a);
+  await page.getByRole('button', { name: 'Copy A to B', exact: true }).click();
+  await compare.getByRole('radio', { name: 'B', exact: true }).click();
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  expect(await panel(page)).toEqual(a);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await compare.getByRole('radio', { name: 'B', exact: true }).click();
+  await expect(presetMenu(page, 'Clean Rhythm')).toBeVisible();
+  expect(await panel(page)).toEqual(b);
 });

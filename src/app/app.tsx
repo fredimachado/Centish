@@ -1,9 +1,13 @@
-import { Button, ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Toggle } from '@soundor/components';
+import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
 import { StyleSheet, Text, View, useNativeStream } from '@soundor/react';
-import { history } from 'soundor:history';
+import { useEffect } from 'react';
 import { streams } from 'soundor:native';
 import { parameters as p } from 'soundor:parameters';
+import { root, type KeyboardEvent } from 'soundor:ui';
+
+import { onHistoryKey } from './shortcuts';
+import { Toolbar } from './toolbar';
 
 // The preamp's front panel in signal order, between Centish's own trims.
 const dials = [p.volume, p.treble, p.bass, p.mid, p.leadDrive, p.leadMaster, p.master];
@@ -15,17 +19,6 @@ const bands = [
   { parameter: p.eq2200, label: '2200' },
   { parameter: p.eq6600, label: '6600' },
 ];
-
-// Every parameter, so Reset also covers the ones added later. Each one is
-// only ever set to its own default.
-interface Resettable { readonly info: { readonly default: unknown }; set(value: unknown): void }
-const everything: readonly Resettable[] = Object.values(p);
-
-function reset() {
-  history.transaction('Reset amp', () => {
-    for (const parameter of everything) parameter.set(parameter.info.default);
-  });
-}
 
 const theme = {
   color: { track: '#c9cebf', trackFill: '#444d45', coralStrong: '#c14c2e',
@@ -69,6 +62,12 @@ function Trim({ parameter }: { parameter: typeof p.input | typeof p.output }) {
 }
 
 export function App() {
+  // On the view's root, so the keys reach it with nothing focused as well.
+  useEffect(() => {
+    const listener = (event: Event) => onHistoryKey(event as KeyboardEvent);
+    root.addEventListener('keydown', listener);
+    return () => root.removeEventListener('keydown', listener);
+  }, []);
   return (
     <ThemeProvider theme={theme}>
       <View style={styles.root}>
@@ -81,11 +80,11 @@ export function App() {
           <Text style={styles.name}>CENTISH</Text>
           <Text style={styles.subtitle}>STUDIO AMP</Text>
           <View style={{ flex: 1 }} />
-          <Button onPress={reset} variant="ghost">Reset</Button>
           <Toggle parameter={p.bypass} color="coral" />
           <Toggle parameter={p.cab} color="lime" />
           <Toggle parameter={p.double} color="lime" />
         </View>
+        <Toolbar />
         <View style={styles.knobs}>
           <Trim parameter={p.input} />
           <View style={styles.knobRule} />

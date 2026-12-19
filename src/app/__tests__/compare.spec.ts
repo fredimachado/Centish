@@ -1,0 +1,293 @@
+import { testPresets, testState } from '@soundor/testing-library';
+import { history } from 'soundor:history';
+import { parameters, type ParameterInfo } from 'soundor:parameters';
+import { presets } from 'soundor:presets';
+import { state, type CompareSnapshot } from 'soundor:state';
+import { expect, test } from 'vitest';
+
+import { capture, copyCompare, frontPanel, switchCompare } from '../compare';
+import { loadPreset, reset, stepPreset } from '../toolbar';
+
+const all = Object.values(parameters);
+const panelIds = Object.keys(frontPanel);
+const panel = all.filter(parameter => panelIds.includes(parameter.info.id));
+// The setup around the amp, which neither presets nor A/B touch.
+const setup = [parameters.input, parameters.output, parameters.cab, parameters.double,
+  parameters.oversampling, parameters.bypass];
+
+/** A valid value that is not the parameter's default. */
+function elsewhere(info: ParameterInfo): number | boolean | string {
+  if (info.type === 'boolean') return !info.default;
+  if (info.type === 'choice') return info.options.find(option => option.value !== info.default)!.value;
+  return info.default === info.max ? info.min : info.max;
+}
+
+/** Every parameter's value, by id. */
+const values = () => Object.fromEntries(all.map(parameter => [parameter.info.id, parameter.get()]));
+
+/** A factory preset from the list, and its values as a preset file holds them. */
+function preset(id: string) {
+  const entry = presets.list().find(candidate => candidate.ref.source === 'factory' && candidate.ref.id === id)!;
+  const expected = JSON.parse(presets.export(entry.ref).text).parameters as Record<string, unknown>;
+  return { entry, expected };
+}
+
+function expectPanel(expected: Record<string, unknown>) {
+  for (const parameter of panel) {
+    const want = expected[parameter.info.id];
+    if (typeof want === 'number') expect(parameter.get(), parameter.info.id).toBe(Math.fround(want));
+    else expect(parameter.get(), parameter.info.id).toBe(want);
+  }
+}
+
+const selection = () => presets.getSnapshot();
+const first = () => presets.list()[0]!.ref;
+
+/** Gives the plugin a user preset file named `name`, with a factory preset's values. */
+async function seedUserPreset(name: string, from: string) {
+  const { text } = presets.export(preset(from).entry.ref);
+  await testPresets.write(name, JSON.stringify({ ...JSON.parse(text), name }));
+  const entry = presets.list().find(candidate => candidate.ref.source === 'user' && candidate.name === name);
+  expect(entry, `user preset ${name}`).toBeDefined();
+  return entry!;
+}
+
+test('the presets hold the front panel and nothing else, and a fresh amp is on the first, the defaults', () => {
+  const list = presets.list();
+  expect(list.map(entry => entry.ref.id)).toEqual(['default', 'clean', 'breakup', 'crunch', 'lead', 'scoop', 'panel']);
+  for (const entry of list) expect(Object.keys(preset(entry.ref.id).expected).sort()).toEqual([...panelIds].sort());
+  expect(preset('default').expected).toEqual(Object.fromEntries(panel.map(p => [p.info.id, p.info.default])));
+  expect(selection()).toMatchObject({ selected: first(), modified: false });
+});
+
+test('a preset writes the front panel only: the setup and the other A/B side stay', () => {
+  for (const parameter of setup) parameter.set(elsewhere(parameter.info) as never);
+  switchCompare('b');
+  parameters.treble.set(1.2);
+  const other = state.compareOther.get();
+  const before = values();
+  const aroundAmp = setup.map(parameter => parameter.get());
+
+  for (const entry of presets.list()) {
+    const { expected } = preset(entry.ref.id);
+    loadPreset(entry);
+    expectPanel(expected);
+    expect(setup.map(parameter => parameter.get())).toEqual(aroundAmp);
+    expect(state.compareOther.get()).toEqual(other);
+    expect(state.compareSide.get()).toBe('b');
+    expect(selection()).toMatchObject({ selected: entry.ref, name: entry.name, modified: false });
+  }
+  // Back through every load, everything is as it was.
+  while (history.undoLabel()?.startsWith('Load ')) history.undo();
+  expect(values()).toEqual(before);
+});
+
+test('a preset load is one undo step that restores the panel and the selection', () => {
+  const { entry, expected } = preset('lead');
+  parameters.volume.set(1.1);
+  const before = values();
+  loadPreset(entry);
+  expectPanel(expected);
+  expect(history.undoLabel()).toBe(`Load ${entry.name}`);
+
+  history.undo();
+  expect(values()).toEqual(before);
+  expect(selection()).toMatchObject({ selected: first(), modified: true });
+  expect(history.canUndo()).toBe(false);
+
+  history.redo();
+  expectPanel(expected);
+  expect(selection()).toMatchObject({ selected: entry.ref, modified: false });
+});
+
+test('previous and next walk the list and wrap around', () => {
+  const list = presets.list();
+  stepPreset(-1);
+  expect(selection().selected).toEqual(list.at(-1)!.ref);
+  stepPreset(1);
+  expect(selection().selected).toEqual(list[0]!.ref);
+  stepPreset(1);
+  expect(selection().selected).toEqual(list[1]!.ref);
+  expect(history.undoLabel()).toBe(`Load ${list[1]!.name}`);
+});
+
+test('the first switch to B copies A and changes nothing on the panel', () => {
+  const { entry } = preset('crunch');
+  loadPreset(entry);
+  parameters.mid.set(9.9);
+  const a = values();
+  expect(state.compareOther.get()).toBeNull();
+
+  switchCompare('b');
+  expect(values()).toEqual(a);
+  expect(state.compareSide.get()).toBe('b');
+  expect(state.compareOther.get()).toEqual(capture());
+  expect(state.compareOther.get()?.preset).toEqual({ source: 'factory', id: 'crunch' });
+  expect(selection()).toMatchObject({ selected: entry.ref, modified: true });
+  expect(history.undoLabel()).toBe('Switch to B');
+});
+
+test('each side keeps its own edits and its preset', () => {
+  const crunch = preset('crunch');
+  const lead = preset('lead');
+  loadPreset(crunch.entry);
+  switchCompare('b');
+  loadPreset(lead.entry);
+  parameters.leadDrive.set(9.1);
+  const b = values();
+
+  switchCompare('a');
+  expectPanel(crunch.expected);
+  expect(selection()).toMatchObject({ selected: crunch.entry.ref, name: crunch.entry.name, modified: false });
+  expect(state.compareOther.get()).toMatchObject({
+    leadDrive: Math.fround(9.1), preset: { source: 'factory', id: 'lead' },
+  });
+
+  switchCompare('b');
+  expect(values()).toEqual(b);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, name: lead.entry.name, modified: true });
+});
+
+test('switching is one undo step, and so is the switch back', () => {
+  const lead = preset('lead');
+  switchCompare('b');
+  loadPreset(lead.entry);
+  switchCompare('a');
+  const a = values();
+  expect(history.undoLabel()).toBe('Switch to A');
+
+  history.undo();
+  expectPanel(lead.expected);
+  expect(state.compareSide.get()).toBe('b');
+  expect(selection().selected).toEqual(lead.entry.ref);
+  expect(history.undoLabel()).toBe(`Load ${lead.entry.name}`);
+
+  history.redo();
+  expect(values()).toEqual(a);
+  expect(state.compareSide.get()).toBe('a');
+  expect(selection().selected).toEqual(first());
+  // Showing the side that shows already does nothing.
+  switchCompare('a');
+  expect(history.undoLabel()).toBe('Switch to A');
+  expect(history.canRedo()).toBe(false);
+});
+
+test('copy puts the setup showing on the other side, as one undo step', () => {
+  const scoop = preset('scoop');
+  switchCompare('b');
+  switchCompare('a');
+  loadPreset(scoop.entry);
+  parameters.bass.set(0.3);
+
+  copyCompare();
+  expect(history.undoLabel()).toBe('Copy A to B');
+  const copied = state.compareOther.get() as CompareSnapshot;
+  expect(copied).toEqual(capture());
+  expect(copied.preset).toEqual({ source: 'factory', id: 'scoop' });
+
+  switchCompare('b');
+  expect(selection()).toMatchObject({ selected: scoop.entry.ref, modified: true });
+  expect(parameters.bass.get()).toBe(Math.fround(0.3));
+  parameters.bass.set(7);
+  copyCompare();
+  expect(history.undoLabel()).toBe('Copy B to A');
+  expect(state.compareOther.get()?.bass).toBe(7);
+
+  history.undo();
+  expect(state.compareOther.get()).toEqual(copied);
+  expect(parameters.bass.get()).toBe(7);
+});
+
+test('Reset puts every parameter back on the side showing and selects the Default preset, the other side stays', () => {
+  switchCompare('b');
+  loadPreset(preset('lead').entry);
+  for (const parameter of all) parameter.set(elsewhere(parameter.info) as never);
+  const other = state.compareOther.get();
+  const before = values();
+
+  reset();
+  for (const parameter of all) expect(parameter.get()).toBe(parameter.info.default);
+  expect(selection()).toMatchObject({ selected: first(), modified: false });
+  expect(state.compareOther.get()).toEqual(other);
+  expect(state.compareSide.get()).toBe('b');
+  expect(history.undoLabel()).toBe('Reset amp');
+
+  history.undo();
+  expect(values()).toEqual(before);
+  expect(selection()).toMatchObject({ selected: preset('lead').entry.ref, modified: true });
+});
+
+test('a user preset is stepped to, remembered by its side, and a deleted one does not stop a switch', async () => {
+  const mine = await seedUserPreset('My Lead', 'lead');
+  const list = presets.list();
+  expect(list.at(-1)).toEqual(mine);
+  stepPreset(-1);
+  expect(selection()).toMatchObject({ selected: mine.ref, name: 'My Lead', modified: false });
+  expectPanel(preset('lead').expected);
+  stepPreset(1);
+  expect(selection().selected).toEqual(list[0]!.ref);
+  stepPreset(-1);
+
+  switchCompare('b');
+  loadPreset(preset('clean').entry);
+  switchCompare('a');
+  expect(selection().selected).toEqual(mine.ref);
+  expect(state.compareOther.get()?.preset).toEqual({ source: 'factory', id: 'clean' });
+  switchCompare('b');
+  expect(state.compareOther.get()?.preset).toEqual(mine.ref);
+
+  // A, on the user preset, is behind; the preset goes.
+  await testPresets.write('My Lead', null);
+  expect(presets.list().some(entry => entry.ref.source === 'user')).toBe(false);
+  switchCompare('a');
+  expectPanel(preset('lead').expected);
+  expect(state.compareSide.get()).toBe('a');
+  // Soundor cannot select none: the selection stays on B's preset.
+  expect(selection().selected).toEqual(preset('clean').entry.ref);
+});
+
+test('a saved session with B showing restores B, and A behind it with its preset', () => {
+  const crunch = preset('crunch');
+  const lead = preset('lead');
+  const a = { ...crunch.expected, treble: 2.5, preset: { source: 'factory', id: 'crunch' } };
+  const report = testState.restore({
+    version: 1,
+    schema: 1,
+    preset: { source: 'factory', id: 'lead', name: lead.entry.name },
+    parameters: { ...lead.expected, input: 3, cab: false },
+    state: { compareSide: 'b', compareOther: a },
+  });
+
+  expect(report).toMatchObject({ ignored: [] });
+  expect(report.replaced.filter(entry => entry.path.startsWith('state.'))).toEqual([]);
+  expect(state.compareSide.get()).toBe('b');
+  expectPanel(lead.expected);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: false });
+  expect(history.canUndo()).toBe(false);
+
+  switchCompare('a');
+  expectPanel(a);
+  expect(parameters.input.get()).toBe(3);
+  expect(parameters.cab.get()).toBe(false);
+  expect(selection()).toMatchObject({ selected: crunch.entry.ref, modified: true });
+  switchCompare('b');
+  expectPanel(lead.expected);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: false });
+});
+
+test('a session saved before presets and A/B restores to A, B unused, and the preset its values match', () => {
+  const lead = preset('lead');
+  const report = testState.restore({ version: 1, parameters: { ...lead.expected, output: -6 }, state: {} });
+  expect(report.ignored).toEqual([]);
+  expect(report.replaced.map(entry => entry.path))
+    .toEqual(expect.arrayContaining(['state.compareSide', 'state.compareOther']));
+  expect(state.compareSide.get()).toBe('a');
+  expect(state.compareOther.get()).toBeNull();
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: false });
+
+  // Values no preset has: none is selected, and A/B remembers none.
+  testState.restore({ version: 1, parameters: { ...lead.expected, treble: 0.1 }, state: {} });
+  expect(selection().selected).toBeNull();
+  switchCompare('b');
+  expect(state.compareOther.get()?.preset).toBeNull();
+});

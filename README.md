@@ -64,7 +64,7 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 
 ## Dial in the sound
 
-| Control | Matched setting | What to listen for |
+| Control | Default | What to listen for |
 | --- | --- | --- |
 | Input | 0 dB | Match pickup level before adjusting drive: full scale is 1.5 V at the amp's input jack. The supplied DI peaks near −2 dBFS. A guitar on just one side of a stereo device loses 6 dB when averaged. |
 | Volume | 5.5 | The first gain control, after the tone controls. It sets how hard every later valve is driven, in both modes. |
@@ -85,6 +85,16 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 | Bypass | Off | Crossfades to the dry input. The dry DI can peak higher than the amp. |
 
 The default bus takes a mono guitar and sends the same sample to both outputs. Stereo input is averaged before the amp. With Double on, the original amp stays left and the second plays right. A one-output host receives a level-compensated sum. For two recorded performances, run one instance per track with Double off and pan them apart.
+
+### Presets, A/B and undo
+
+The row under the header has three parts.
+
+- **Preset** lists seven factory presets: Default (the sound matched to the reference recording), Clean Rhythm, Edge of Breakup, Open Crunch, Singing Lead, Deep Scoop and No Equaliser. The arrows step through them. A preset sets the amp's front panel, from Volume to the equaliser sliders, and leaves Input, Output, Cab, Double, Bypass and Oversampling alone. A dot beside the name means the panel has changed since the preset was loaded. Each preset's Master is set so that the supplied DI comes out as loud as Default. The presets are in the plug-in's own menu, and a DAW's preset list does not show them.
+- **Compare** keeps two setups of the front panel, A and B. B starts as a copy of A. Each side keeps its own settings and its own preset, and the copy button puts the side showing over the other one. Both are saved with the session.
+- **Undo** and **Redo** cover every edit. A knob or slider move, a switch, a preset, an A/B switch or copy, and Reset are one step each. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd on macOS). The history is not saved with the session.
+
+**Reset** puts every control back to its default on the side showing, including the ones presets leave alone, and selects Default.
 
 ### Use an external cabinet impulse response
 
