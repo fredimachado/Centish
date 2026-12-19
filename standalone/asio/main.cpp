@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Private Windows ASIO player for the adjacent Soundor Centish.vst3.
+// Low-latency live player for the adjacent Soundor Centish.vst3: ASIO on Windows,
+// CoreAudio on macOS, ALSA on Linux.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <atomic>
@@ -11,9 +12,22 @@ using namespace juce;
 class Player;
 static String checkRecall (Player&);
 
+// Files that travel with the app sit beside it: next to the exe, or on macOS
+// next to the .app bundle rather than inside it.
 static File sibling (const String& name)
 {
-    return File::getSpecialLocation (File::currentExecutableFile).getSiblingFile (name);
+    return File::getSpecialLocation (File::currentApplicationFile).getSiblingFile (name);
+}
+
+static std::unique_ptr<AudioIODeviceType> createBackend()
+{
+   #if JUCE_WINDOWS
+    return std::unique_ptr<AudioIODeviceType> (AudioIODeviceType::createAudioIODeviceType_ASIO());
+   #elif JUCE_MAC
+    return std::unique_ptr<AudioIODeviceType> (AudioIODeviceType::createAudioIODeviceType_CoreAudio());
+   #else
+    return std::unique_ptr<AudioIODeviceType> (AudioIODeviceType::createAudioIODeviceType_ALSA());
+   #endif
 }
 
 static File settingsFile()
@@ -27,7 +41,7 @@ static int chooseBuffer (int requested, const Array<int>& available, int preferr
     return requested > 0 && available.contains (requested) ? requested : preferred;
 }
 
-// The ASIO driver to open: the saved one if it is installed, else the only one
+// The audio device to open: the saved one if it is installed, else the only one
 // there is. With several and none chosen yet it is empty: the player picks.
 static String chooseDriver (const StringArray& installed, const String& saved)
 {
@@ -99,11 +113,15 @@ public:
     String connect (int requestedSize)
     {
         disconnect();
-        if (! asio)
-            return "ASIO is unavailable.";
+        if (! backend)
+            return "Audio is unavailable.";
         const auto installed = drivers();
         if (installed.isEmpty())
+           #if JUCE_WINDOWS
             return "No ASIO driver found. Install your audio interface's ASIO driver and connect it.";
+           #else
+            return "No audio interface found. Connect one and press Retry.";
+           #endif
         const auto chosen = chooseDriver (installed, driver);
         if (chosen.isEmpty())
             return driver.isEmpty() ? "Choose your audio interface in the Driver list."
@@ -111,33 +129,42 @@ public:
         // Remembered only once it is chosen: a missing saved driver is kept for the next connection.
         driver = chosen;
 
-        device.reset (asio->createDevice (driver, driver));
+        device.reset (backend->createDevice (driver, driver));
         if (! device)
             return driver + " is unavailable. Check the connection and close other audio hosts.";
-        if (device->getInputChannelNames().size() < 2 || device->getOutputChannelNames().size() < 2)
-            return driver + " needs two inputs and two outputs. Choose another driver.";
+        const auto inputs = device->getInputChannelNames().size();
+        if (inputs < 1 || device->getOutputChannelNames().size() < 2)
+            return driver + " needs an input and two outputs. Choose another interface.";
 
         const auto rate = device->getCurrentSampleRate();
         const auto size = chooseBuffer (requestedSize, device->getAvailableBufferSizes(),
                                         device->getDefaultBufferSize());
-        // Both bit masks enable channels 1 and 2. The amp gets just the selected input.
-        auto error = device->open (BigInteger (3), BigInteger (3), rate, size);
+        // The masks enable inputs 1 and 2 (just 1 on a single-input device) and
+        // outputs 1 and 2. The amp gets just the selected input.
+        auto error = device->open (BigInteger (inputs >= 2 ? 3 : 1), BigInteger (3), rate, size);
         if (error.isNotEmpty())
             return error;
         device->start (this);
         if (! device->isPlaying())
-            return "ASIO did not start. Close any other app using " + driver + " and retry.";
+            return "Audio did not start. Close any other app using " + driver + " and retry.";
         bufferSize = device->getCurrentBufferSizeSamples();
         return {};
     }
 
-    // The installed ASIO drivers, scanned afresh so a newly connected interface appears.
+    // The audio interfaces, scanned afresh so a newly connected one appears. Only
+    // those that can both record and play (every ASIO driver is in both lists).
     StringArray drivers()
     {
-        if (! asio)
+        if (! backend)
             return {};
-        asio->scanForDevices();
-        return asio->getDeviceNames();
+        backend->scanForDevices();
+        const auto outputs = backend->getDeviceNames (false);
+        const auto inputs = backend->getDeviceNames (true);
+        StringArray both;
+        for (const auto& name : outputs)
+            if (inputs.contains (name))
+                both.add (name);
+        return both;
     }
 
     void disconnect()
@@ -181,7 +208,7 @@ public:
                 float peak = 0;
                 for (int b = 0; b < 24; ++b)
                 {
-                    process (source.getArrayOfReadPointers(), dest.getArrayOfWritePointers(), n);
+                    process (source.getArrayOfReadPointers(), 2, dest.getArrayOfWritePointers(), n);
                     for (int i = 0; i < n; ++i)
                     {
                         const auto x = dest.getSample (0, i);
@@ -206,11 +233,11 @@ public:
 
     std::atomic<int> input { 1 }; // zero-based
     std::atomic<bool> muted { false };
-    int bufferSize = 0; // Last working ASIO size. Zero selects the driver's preference.
-    String driver;      // The ASIO driver in use or last used. Empty: not chosen yet.
+    int bufferSize = 0; // Last working buffer size. Zero selects the driver's preference.
+    String driver;      // The audio interface in use or last used. Empty: not chosen yet.
     VST3PluginFormat format;
     std::unique_ptr<AudioPluginInstance> amp;
-    std::unique_ptr<AudioIODeviceType> asio { AudioIODeviceType::createAudioIODeviceType_ASIO() };
+    std::unique_ptr<AudioIODeviceType> backend { createBackend() };
     std::unique_ptr<AudioIODevice> device;
 
 private:
@@ -231,11 +258,12 @@ private:
 
     void audioDeviceStopped() override { amp->releaseResources(); }
 
-    void process (const float* const* in, float* const* out, int n)
+    void process (const float* const* in, int numIn, float* const* out, int n)
     {
         ScopedNoDenormals noDenormals;
         AudioBuffer<float> block (out, 2, n);
-        block.copyFrom (0, 0, in[input.load()], n);
+        // A single-input interface has only input 1, whichever one is chosen.
+        block.copyFrom (0, 0, in[jmin (input.load(), numIn - 1)], n);
         block.clear (1, 0, n);
         midi.clear();
         amp->processBlock (block, midi);
@@ -250,8 +278,8 @@ private:
                                            float* const* out, int no, int n,
                                            const AudioIODeviceCallbackContext&) override
     {
-        if (ni == 2 && no == 2 && in[0] && in[1] && out[0] && out[1])
-            process (in, out, n);
+        if (ni >= 1 && no == 2 && in[0] && (ni < 2 || in[1]) && out[0] && out[1])
+            process (in, jmin (ni, 2), out, n);
         else
             for (int i = 0; i < no; ++i)
                 if (out[i])
@@ -267,11 +295,11 @@ static String checkRecall (Player& first)
     if (chooseBuffer (256, { 64, 128, 256 }, 128) != 256
         || chooseBuffer (256, { 64, 128 }, 128) != 128
         || chooseBuffer (0, { 64, 128 }, 128) != 128)
-        return "FAIL: ASIO buffer selection";
+        return "FAIL: audio buffer selection";
     if (chooseDriver ({ "A", "B" }, "B") != "B" || chooseDriver ({ "A" }, String()) != "A"
         || chooseDriver ({ "A" }, "Z") != "A" || chooseDriver ({ "A", "B" }, String()).isNotEmpty()
         || chooseDriver ({ "A", "B" }, "Z").isNotEmpty() || chooseDriver ({}, "A").isNotEmpty())
-        return "FAIL: ASIO driver selection";
+        return "FAIL: audio interface selection";
 
     auto find = [] (Player& p, const String& name) -> AudioProcessorParameter*
     {
@@ -294,7 +322,7 @@ static String checkRecall (Player& first)
     first.input = 0;
     first.bufferSize = 256;
     first.muted = true;
-    first.driver = "Test ASIO Driver";
+    first.driver = "Test Audio Interface";
     for (const auto& [name, value] : settings)
     {
         auto* parameter = find (first, name);
@@ -343,7 +371,7 @@ public:
         driverLabel.setText ("Audio interface", dontSendNotification);
         driverLabel.setColour (Label::textColourId, Colour (0xffbdc4bb));
         driverLabel.setFont (FontOptions (14.0f));
-        driver.setTextWhenNothingSelected ("Choose an ASIO driver");
+        driver.setTextWhenNothingSelected ("Choose an audio interface");
         // A new driver starts at its own preferred buffer: sizes differ between drivers.
         driver.onChange = [this] { player.driver = driver.getText(); open (0); };
         info.setColour (Label::textColourId, Colour (0xffebefe5));
@@ -480,10 +508,12 @@ public:
 
     void initialise (const String& args) override
     {
+       #if JUCE_WINDOWS
         // The ANGLE child window can stay blank on Windows. Select Soundor's
         // software editor before loading the plug-in, just for this process.
         if (SystemStats::getEnvironmentVariable ("SOUNDOR_RENDERER", {}).isEmpty())
             _putenv_s ("SOUNDOR_RENDERER", "cpu");
+       #endif
         player = std::make_unique<Player>();
         const auto error = player->load();
         if (args.trim() == "--check")
@@ -517,7 +547,7 @@ public:
         // Only the interactive instance may overwrite the user's settings.
         if (window)
         {
-            window.reset(); // Stops ASIO and closes the editor before serialization.
+            window.reset(); // Stops the audio and closes the editor before serialization.
             if (! player->save (settingsFile()))
                 Logger::writeToLog ("Could not save " + settingsFile().getFullPathName());
         }

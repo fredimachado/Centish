@@ -60,6 +60,34 @@ jobs:
       - if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1200x24" npm run test:vst3
 
+  # Centish Live on macOS and Linux (standalone/asio, CoreAudio and ALSA): built
+  # with JUCE around the release VST3, then started once with --check to prove
+  # it loads the plug-in and restores a session. No audio device is needed.
+  # Windows builds Live in the package job.
+  live:
+    name: Live (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, os: ubuntu-24.04 }
+          - { platform: macos-arm64, os: macos-15 }
+          - { platform: macos-x86_64, os: macos-15-intel }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/vst3
+        with:
+          platform: ${{ matrix.platform }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libasound2-dev libx11-dev \
+            libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
+            libxrender-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+      - run: bash standalone/live.sh
+
   # The web build in Chromium (e2e/web): the amp as the Pages site plays it,
   # below /Centish/, with the browser's layout, input and Web Audio.
   browser:
@@ -81,7 +109,7 @@ jobs:
   verify:
     name: Verify
     if: always()
-    needs: [check, package, browser]
+    needs: [check, package, live, browser]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed
