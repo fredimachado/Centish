@@ -5,9 +5,11 @@ CoreAudio, straight to the interface, with the smallest delay macOS allows.
 Use Intel or Apple silicon: the download matches one CPU. macOS 12 or newer.
 
 FIRST LAUNCH
-Centish Live is not notarized by Apple, so macOS blocks a downloaded copy once.
-Control-click Centish Live.app, choose Open, then Open again. If macOS still
-refuses, run this in Terminal once, with the path where you put the app:
+Releases are signed and notarized by Apple, so Centish Live opens normally. If
+macOS says it cannot check the app for malware (a build that did not go through
+the release, say), Control-click Centish Live.app, choose Open, then Open
+again. If macOS still refuses, run this in Terminal once, with the path where
+you put the app:
   xattr -dr com.apple.quarantine "/Applications/Centish Live.app"
 macOS asks to let Centish Live use the microphone: allow it. That is how your
 interface's input reaches the amp.

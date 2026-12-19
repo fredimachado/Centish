@@ -20,7 +20,7 @@ Download the original WAVs · [Dry DI](https://raw.githubusercontent.com/fredima
 | **Standalone app** | [Releases](https://github.com/fredimachado/Centish/releases/latest): `Centish-<version>-<platform>-standalone.zip` |
 | **VST3 plug-in** | [Releases](https://github.com/fredimachado/Centish/releases/latest): `Centish-<version>-<platform>-vst3.zip` |
 
-The platforms are `windows-x64`, `macos-arm64` (Apple silicon), `macos-x86_64` (Intel) and `linux-x86_64`. Each release lists `SHA256SUMS` and signed build provenance: `gh attestation verify <file> --repo fredimachado/Centish`. The zips are not code-signed or notarized, so macOS and Windows may warn once; each app's `Quick start.txt` says what to click.
+The platforms are `windows-x64`, `macos-arm64` (Apple silicon), `macos-x86_64` (Intel) and `linux-x86_64`. Each release lists `SHA256SUMS` and signed build provenance: `gh attestation verify <file> --repo fredimachado/Centish`. The macOS zips are signed with a Developer ID and notarized by Apple; the Windows and Linux zips are not code-signed, so Windows may warn once. Each app's `Quick start.txt` says what to click.
 
 ### Play it in the browser
 
@@ -35,7 +35,7 @@ A browser cannot match a native app on latency: it plays through the operating s
 The standalone app is **Centish Live** on every platform: it opens your interface directly, with the smallest delay the system allows, and plays your guitar through the amp. It has no file playback: use the browser version or a DAW for recordings.
 
 - **Windows**: ASIO, below.
-- **macOS**: unzip and open **`Centish Live.app`**; the plug-in is inside it. It plays through CoreAudio and asks once for the microphone, which is how an interface's input reaches the amp. macOS blocks an app that is not notarized on its first launch; Control-click it and choose Open.
+- **macOS**: unzip and open **`Centish Live.app`**; the plug-in is inside it. It plays through CoreAudio and asks once for the microphone, which is how an interface's input reaches the amp. It is signed and notarized, so it opens normally; if macOS ever refuses, Control-click it and choose Open.
 - **Linux**: unzip and run **`./"Centish Live"`**, keeping the `Centish.vst3` folder beside it. It plays through ALSA, so close anything else holding the interface. Needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39) and an X11 or XWayland display.
 
 On all three, choose your interface in the **Audio interface** list, play into Input 1 or 2, and choose the **Buffer**: a smaller number is a smaller delay. The line beside the list shows the level in and out, or why there is no audio. **Size** scales the window and the amp. Each platform's `Quick start.txt` has the details; the rest of this section covers Windows and ASIO, and the session recall works the same everywhere.

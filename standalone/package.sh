@@ -30,10 +30,15 @@ case "$(uname -s)" in
     mkdir -p "$app/Contents/PlugIns"
     cp -R "$plugin" "$app/Contents/PlugIns/"
     # Apple silicon runs only signed code. Ad hoc needs no Apple account; a
-    # Developer ID identity (CODESIGN_IDENTITY) signs it for distribution.
+    # Developer ID identity (CODESIGN_IDENTITY) signs it for distribution, with
+    # the hardened runtime and secure timestamp that notarization asks for.
+    # Ad hoc cannot have the hardened runtime: its library validation would
+    # refuse the plug-in, which has no team to share.
     identity="${CODESIGN_IDENTITY:--}"
-    codesign --force --sign "$identity" "$app/Contents/PlugIns/Centish.vst3"
-    codesign --force --sign "$identity" "$app"
+    flags=(--force --sign "$identity")
+    [ "$identity" = "-" ] || flags+=(--options runtime --timestamp)
+    codesign "${flags[@]}" "$app/Contents/PlugIns/Centish.vst3"
+    codesign "${flags[@]}" --entitlements standalone/asio/Live.entitlements "$app"
     codesign --verify --deep --strict --verbose=2 "$app"
     exe="$app/Contents/MacOS/Centish Live"
     cp "standalone/Quick start macOS.txt" "$stage/Quick start.txt" ;;

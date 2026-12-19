@@ -14,6 +14,10 @@ inputs:
   platform:
     description: linux-x86_64, macos-arm64, macos-x86_64 or windows-x64
     required: true
+  notarize:
+    description: Whether to send the macOS app to Apple's notary service (when the apple-signing action found credentials)
+    required: false
+    default: 'false'
 outputs:
   zip:
     description: The zip's path
@@ -38,6 +42,10 @@ runs:
     - if: runner.os != 'Windows'
       shell: bash
       run: ./standalone/package.sh
+    # package.sh signed the app with the Developer ID identity, if there is one.
+    - if: runner.os == 'macOS' && inputs.notarize == 'true' && env.CODESIGN_IDENTITY != ''
+      shell: bash
+      run: ./tools/notarize-macos.sh "staging/Centish/Centish Live.app"
     - id: pack
       shell: bash
       env:

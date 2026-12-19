@@ -9,6 +9,10 @@ inputs:
   platform:
     description: linux-x86_64, macos-arm64, macos-x86_64 or windows-x64
     required: true
+  notarize:
+    description: Whether to send the macOS bundle to Apple's notary service (when the apple-signing action found credentials)
+    required: false
+    default: 'false'
 outputs:
   zip:
     description: The zip's path
@@ -19,6 +23,20 @@ runs:
   steps:
     - shell: bash
       run: npm run build:vst3
+    # With a Developer ID identity (the apple-signing action): sign for
+    # distribution with the hardened runtime, then notarize and staple, before
+    # the bundle is zipped.
+    - if: runner.os == 'macOS'
+      shell: bash
+      env:
+        NOTARIZE: ${{ inputs.notarize }}
+      run: |
+        plugin=.soundor/dist/vst3/Centish.vst3
+        if [ -n "${CODESIGN_IDENTITY:-}" ]; then
+          codesign --force --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$plugin"
+          codesign --verify --strict --verbose=2 "$plugin"
+          if [ "$NOTARIZE" = true ]; then ./tools/notarize-macos.sh "$plugin"; fi
+        fi
     - id: pack
       shell: bash
       env:

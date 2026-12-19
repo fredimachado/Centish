@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      notarize:
+        description: Sign the macOS builds with the Developer ID and notarize them (needs the Apple secrets)
+        type: boolean
+        default: false
 
 concurrency:
   group: verify-${{ github.ref }}
@@ -45,16 +50,29 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+      # Only a run started by hand with notarize on touches the secrets: a pull
+      # request never does, and its macOS builds are signed ad hoc.
+      - if: inputs.notarize
+        uses: ./.github/actions/apple-signing
+        with:
+          certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          team-id: ${{ secrets.APPLE_TEAM_ID }}
+          notary-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          notary-issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          notary-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
       - id: vst3
         uses: ./.github/actions/vst3
         with:
           platform: ${{ matrix.platform }}
+          notarize: ${{ inputs.notarize && 'true' || 'false' }}
       - uses: ./.github/actions/pluginval
         with:
           plugin: .soundor/dist/vst3/Centish.vst3
       - uses: ./.github/actions/standalone
         with:
           platform: ${{ matrix.platform }}
+          notarize: ${{ inputs.notarize && 'true' || 'false' }}
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y --no-install-recommends xvfb
       - if: runner.os == 'Linux'

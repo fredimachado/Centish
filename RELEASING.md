@@ -55,8 +55,8 @@ loads `Centish.vst3`:
 
 - **Windows**: ASIO, built by `standalone/package.ps1`: `Centish Live.exe` with
   `Centish.vst3` beside it.
-- **macOS**: CoreAudio, built by `standalone/package.sh`: `Centish Live.app`,
-  ad hoc signed, with the plug-in in `Contents/PlugIns`.
+- **macOS**: CoreAudio, built by `standalone/package.sh`: `Centish Live.app`
+  with the plug-in in `Contents/PlugIns`, signed and notarized (below).
 - **Linux**: ALSA, built by `standalone/package.sh`: `Centish Live` with the
   `Centish.vst3` folder beside it.
 
@@ -64,6 +64,31 @@ Each zip carries the AGPL-3.0 licence it is distributed under.
 
 Centish Live is AGPL-3.0 (it links JUCE under that option): the zip carries
 `LICENSE.txt` and `NOTICE.txt`, and the source is this repository.
+
+## macOS signing and notarization
+
+The macOS builds (the standalone app and the VST3, on both CPUs) are signed
+with a Developer ID Application certificate, with the hardened runtime, then
+notarized by Apple and stapled, so they open with no warning. Add these
+repository secrets (Settings → Secrets and variables → Actions); they are
+the ones any app of your Apple developer account uses:
+
+| Secret | What |
+| --- | --- |
+| `APPLE_CERTIFICATE` | the Developer ID Application certificate and its private key, exported from Keychain Access as a `.p12`, base64 encoded (`base64 -i cert.p12 \| pbcopy`) |
+| `APPLE_CERTIFICATE_PASSWORD` | the password you gave the `.p12` |
+| `APPLE_TEAM_ID` | your Team ID, checked against the certificate |
+| `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID` | an App Store Connect API key's Key ID and Issuer ID (Users and Access → Integrations) |
+| `APP_STORE_CONNECT_PRIVATE_KEY` | that key's `.p8` file, as text or base64 |
+
+Release imports them (`.github/actions/apple-signing`) and notarizes
+(`tools/notarize-macos.sh`) before it zips. Without the certificate the macOS
+builds are signed ad hoc and the run warns; without the API key they are signed
+but not notarized. Pull requests never see the secrets: to try it before a
+release, run Verify by hand with **notarize** on (Actions → Verify → Run
+workflow). The hardened runtime needs the app's entitlements in
+`standalone/asio/Live.entitlements` (the microphone); a Live that fails to load
+the plug-in or hears nothing only when notarized is an entitlement to add there.
 
 ## The browser version
 

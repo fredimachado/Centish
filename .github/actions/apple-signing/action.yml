@@ -1,0 +1,85 @@
+name: Import the Apple signing identity
+description: >
+  On macOS, import the Developer ID Application certificate into a temporary
+  keychain and export CODESIGN_IDENTITY, with the App Store Connect credentials
+  the notary service takes (APP_STORE_CONNECT_KEY_ID, _ISSUER_ID and
+  _PRIVATE_KEY), for the vst3 and standalone actions to sign and notarize
+  with. Without a certificate it only warns: those actions then sign ad hoc and
+  notarize nothing. Does nothing on other systems.
+
+inputs:
+  certificate:
+    description: The Developer ID Application certificate as a .p12 file, base64 encoded
+    required: false
+  certificate-password:
+    description: The password of that .p12 file
+    required: false
+  team-id:
+    description: The Apple Developer Team ID, to check the certificate belongs to it
+    required: false
+  notary-key-id:
+    description: The App Store Connect API key's Key ID
+    required: false
+  notary-issuer-id:
+    description: The App Store Connect API Issuer ID
+    required: false
+  notary-private-key:
+    description: The API key's .p8 file, as text or base64
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'macOS'
+      shell: bash
+      env:
+        CERTIFICATE: ${{ inputs.certificate }}
+        CERTIFICATE_PASSWORD: ${{ inputs.certificate-password }}
+        TEAM_ID: ${{ inputs.team-id }}
+        NOTARY_KEY_ID: ${{ inputs.notary-key-id }}
+        NOTARY_ISSUER_ID: ${{ inputs.notary-issuer-id }}
+        NOTARY_PRIVATE_KEY: ${{ inputs.notary-private-key }}
+      run: |
+        set -euo pipefail
+        if [ -z "$CERTIFICATE" ] || [ -z "$CERTIFICATE_PASSWORD" ]; then
+          echo "::warning::No Apple signing certificate: the macOS builds are signed ad hoc and not notarized."
+          exit 0
+        fi
+        keychain="$RUNNER_TEMP/centish-signing.keychain-db"
+        password=$(uuidgen)
+        security create-keychain -p "$password" "$keychain"
+        security set-keychain-settings -lut 21600 "$keychain"
+        security unlock-keychain -p "$password" "$keychain"
+        # The intermediate certificate completes the chain on a runner that lacks it.
+        curl -fsSL "https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer" -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+        security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain" -T /usr/bin/codesign >/dev/null
+        printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+        security import "$RUNNER_TEMP/developer-id.p12" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 \
+          -k "$keychain" -T /usr/bin/codesign >/dev/null
+        rm -f "$RUNNER_TEMP/developer-id.p12"
+        security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+        security list-keychains -d user -s "$keychain" $(security list-keychains -d user | sed 's/"//g')
+        identity=$(security find-identity -v -p codesigning "$keychain" | grep "Developer ID Application" | head -1)
+        if [ -z "$identity" ]; then
+          echo "::error::The certificate holds no Developer ID Application identity."
+          exit 1
+        fi
+        if [ -n "$TEAM_ID" ] && [[ "$identity" != *"($TEAM_ID)"* ]]; then
+          echo "::error::The certificate's identity is not in team $TEAM_ID."
+          exit 1
+        fi
+        echo "CODESIGN_IDENTITY=$(awk '{print $2}' <<< "$identity")" >> "$GITHUB_ENV"
+        echo "Signing as: $(sed 's/^[^"]*//' <<< "$identity")"
+        if [ -z "$NOTARY_KEY_ID" ] || [ -z "$NOTARY_ISSUER_ID" ] || [ -z "$NOTARY_PRIVATE_KEY" ]; then
+          echo "::warning::No App Store Connect API key: the macOS builds are signed but not notarized."
+          exit 0
+        fi
+        echo "::add-mask::$NOTARY_KEY_ID"
+        echo "::add-mask::$NOTARY_ISSUER_ID"
+        {
+          echo "APP_STORE_CONNECT_KEY_ID=$NOTARY_KEY_ID"
+          echo "APP_STORE_CONNECT_ISSUER_ID=$NOTARY_ISSUER_ID"
+          echo "APP_STORE_CONNECT_PRIVATE_KEY<<CENTISH_EOF"
+          printf '%s\n' "$NOTARY_PRIVATE_KEY"
+          echo "CENTISH_EOF"
+        } >> "$GITHUB_ENV"
