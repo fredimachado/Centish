@@ -33,8 +33,7 @@ dist-ssr
 __pycache__/
 *.tsbuildinfo
 
-# Playwright, and the launcher and package output
+# Playwright and the package output
 /test-results/
 /playwright-report/
-/standalone/launcher/target/
 /staging/

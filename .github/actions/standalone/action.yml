@@ -5,10 +5,10 @@ description: >
   the plug-in, and zip it as a release names it:
   Centish-<version>-<platform>-standalone.zip, a Centish folder at its root.
 
-  Windows is Centish Live (standalone/asio), the ASIO player, built with CMake
-  and JUCE and checked in place by standalone/package.ps1. macOS is Centish.app
-  and Linux a Centish folder, both started by the launcher in
-  standalone/launcher around Soundor's VST3 host with the plug-in beside it.
+  It is Centish Live (standalone/asio), built with CMake and JUCE and checked
+  in place by its own --check: standalone/package.ps1 on Windows (ASIO) and
+  standalone/package.sh on macOS (CoreAudio, Centish Live.app with the plug-in
+  inside) and Linux (ALSA, a Centish folder with the plug-in beside it).
 
 inputs:
   platform:
@@ -22,27 +22,22 @@ outputs:
 runs:
   using: composite
   steps:
-    # Builds Live, lays it out beside the plug-in and runs its --check.
+    # Builds Live, lays it out around the plug-in and runs its --check on that
+    # layout: the amp in memory and the session recall, with no audio device.
     - if: runner.os == 'Windows'
       shell: pwsh
       run: ./standalone/package.ps1
-    - if: runner.os != 'Windows'
-      shell: bash
-      run: npm run package:unix
-    # The packaged app starts the packaged host, which loads the packaged
-    # plug-in and settles on the microphone input, with no audio device.
+    # JUCE's Linux build needs these, and Xvfb gives the check a display.
     - if: runner.os == 'Linux'
       shell: bash
-      env:
-        SDL_AUDIO_DRIVER: dummy
       run: |
-        sudo apt-get install -y --no-install-recommends xvfb > /dev/null
-        xvfb-run -a staging/Centish/Centish --check
-    - if: runner.os == 'macOS'
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends xvfb libasound2-dev libx11-dev \
+          libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev \
+          libxrender-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+    - if: runner.os != 'Windows'
       shell: bash
-      env:
-        SDL_AUDIO_DRIVER: dummy
-      run: staging/Centish/Centish.app/Contents/MacOS/Centish --check
+      run: ./standalone/package.sh
     - id: pack
       shell: bash
       env:

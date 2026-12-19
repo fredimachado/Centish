@@ -16,10 +16,10 @@
     "test:vst3": "soundor build vst3 --debug && vitest run --config vitest.vst3.config.ts",
     "test:watch": "vitest watch",
     "typecheck": "soundor gen && tsc -b",
-    "lint:rust": "cargo fmt --check --manifest-path lib/Cargo.toml && cargo clippy --all-targets --manifest-path lib/Cargo.toml -- -D warnings && cargo fmt --check --manifest-path standalone/launcher/Cargo.toml && cargo clippy --all-targets --manifest-path standalone/launcher/Cargo.toml -- -D warnings",
+    "lint:rust": "cargo fmt --check --manifest-path lib/Cargo.toml && cargo clippy --all-targets --manifest-path lib/Cargo.toml -- -D warnings",
     "check": "npm run typecheck && npm test && npm run test:rust && npm run lint:rust",
     "package:win": "npm run build:vst3 && powershell.exe -NoProfile -File standalone/package.ps1",
-    "package:unix": "cargo build --release --manifest-path standalone/launcher/Cargo.toml && node tools/stage-standalone.mjs",
+    "package:unix": "bash standalone/package.sh",
     "start": "\"staging\\Centish\\Centish Live.exe\"",
     "serve:web": "node tools/serve-web.mjs 4174 Centish",
     "test:e2e": "playwright test"

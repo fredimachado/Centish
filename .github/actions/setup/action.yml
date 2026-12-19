@@ -1,5 +1,5 @@
 name: Set up Node and Rust
-description: Install the locked dependencies, and Rust for the amp's crate (lib/) and the standalone launcher
+description: Install the locked dependencies, and Rust for the amp's crate (lib/)
 
 inputs:
   cache:

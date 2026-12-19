@@ -1,28 +1,32 @@
-CENTISH    /    STUDIO AMP                                    macOS
+CENTISH LIVE    /    STUDIO AMP                               macOS
 
-Open Centish.app. It starts the amp in Soundor's VST3 host with the plug-in
-inside the app. Use Intel or Apple silicon: the download matches one CPU.
+Connect your audio interface and open Centish Live.app. It plays through
+CoreAudio, straight to the interface, with the smallest delay macOS allows.
+Use Intel or Apple silicon: the download matches one CPU. macOS 12 or newer.
 
 FIRST LAUNCH
-Centish is not notarized by Apple, so macOS blocks a downloaded copy once.
-Control-click Centish.app, choose Open, then Open again. If macOS still
+Centish Live is not notarized by Apple, so macOS blocks a downloaded copy once.
+Control-click Centish Live.app, choose Open, then Open again. If macOS still
 refuses, run this in Terminal once, with the path where you put the app:
-  xattr -dr com.apple.quarantine /Applications/Centish.app
+  xattr -dr com.apple.quarantine "/Applications/Centish Live.app"
+macOS asks to let Centish Live use the microphone: allow it. That is how your
+interface's input reaches the amp.
 
 PLAY GUITAR
-Choose Microphone in the host's settings and press Play. macOS asks to let
-Centish use the microphone: allow it. That is how an audio interface or a
-built-in input reaches the amp; pick it in System Settings -> Sound -> Input.
+Choose your interface in the Audio interface list, plug into input 1 or 2 and
+pick that input beside it. The line next to the list shows the level in and out;
+silent means no sound is arriving.
+Buffer: a smaller number is a smaller delay. Start at 128 samples and go down
+(64, 32) until it plays cleanly, or up if it crackles. Mute silences the
+output. Size scales the window and the amp, and is remembered with the rest.
 Use headphones. Start with the volume low.
 
-PLAY A RECORDING
-Choose a WAV, FLAC or MP3 in the host's settings, then press Play. The file
-loops. Leave Input and Output at 0 dB for a dry DI. Reset restores the
-matched settings, including Gain at 4 and Double off.
-From Terminal, "open -a Centish --args song.wav" starts with a file.
+Live plays your guitar and has no file playback. To try a recording, use the
+browser version (see the project page) or a DAW.
 
 USE IN A DAW
-Copy Centish.app/Contents/Resources/Centish.vst3 to
+The plug-in is inside the app, in Centish Live.app/Contents/PlugIns. The VST3
+download has it on its own. Copy Centish.vst3 to
   ~/Library/Audio/Plug-Ins/VST3
 and rescan. If the DAW does not list it, remove the quarantine flag:
   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Centish.vst3
@@ -31,3 +35,8 @@ A mono-in, stereo-out track lets you engage Double while playing.
 Cab is on by default. For an external guitar cabinet IR, turn Cab off,
 leave Bypass off and put an IR loader after Centish in the DAW. Set it
 to 100% wet. Use a stereo loader with Double.
+
+LICENSE
+Centish Live is free software under the GNU Affero General Public License,
+version 3 (LICENSE.txt, NOTICE.txt). Its source is in the Centish repository,
+in standalone/asio.

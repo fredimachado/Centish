@@ -19,6 +19,19 @@ static File sibling (const String& name)
     return File::getSpecialLocation (File::currentApplicationFile).getSiblingFile (name);
 }
 
+// The amp: beside the app, or on macOS inside it, where the release puts it so the
+// .app can be moved anywhere.
+static File pluginFile()
+{
+   #if JUCE_MAC
+    const auto inside = File::getSpecialLocation (File::currentApplicationFile)
+                            .getChildFile ("Contents/PlugIns/Centish.vst3");
+    if (inside.exists())
+        return inside;
+   #endif
+    return sibling ("Centish.vst3");
+}
+
 static std::unique_ptr<AudioIODeviceType> createBackend()
 {
    #if JUCE_WINDOWS
@@ -73,9 +86,9 @@ public:
     String load()
     {
         OwnedArray<PluginDescription> list;
-        format.findAllTypesForFile (list, sibling ("Centish.vst3").getFullPathName());
+        format.findAllTypesForFile (list, pluginFile().getFullPathName());
         if (list.isEmpty())
-            return "Keep the Centish.vst3 folder next to Centish Live.exe.";
+            return "Keep the Centish.vst3 folder next to Centish Live.";
 
         String error;
         amp = format.createInstanceFromDescription (*list[0], 44100.0, 128, error);

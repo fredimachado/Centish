@@ -34,8 +34,8 @@ Merging the release pull request tags `vX.Y.Z` and runs
 1. **check**: types, tests, rustfmt and Clippy of the tagged commit.
 2. **build**, on Linux x86_64, Windows x64 and macOS (Apple silicon and
    Intel, since a VST3 is built for its machine's CPU): the release VST3,
-   validated by pluginval, and the standalone app, started once against the
-   packaged host. Each becomes a zip:
+   validated by pluginval, and the standalone app, Centish Live, started once with
+   `--check` against the packaged plug-in. Each becomes a zip:
    `Centish-<version>-<platform>-vst3.zip` and
    `Centish-<version>-<platform>-standalone.zip`.
 3. **publish**: the zips, `SHA256SUMS` and their build provenance go to the
@@ -49,13 +49,18 @@ workflow, with the draft's tag.
 
 ## The standalone apps
 
-- **Windows**: Centish Live (`standalone/asio`, built with CMake and JUCE by
-  `standalone/package.ps1`), which plays through any ASIO interface, and
-  `Centish.vst3`, with the AGPL-3.0 licence it is distributed under.
-- **macOS**: `Centish.app`, ad hoc signed, with the host and the plug-in in
-  its Resources. **Linux**: a `Centish` folder with the same. Both are started
-  by the launcher in `standalone/launcher`, assembled by
-  `tools/stage-standalone.mjs`.
+Every platform's standalone app is Centish Live (`standalone/asio`, built with
+CMake and JUCE), which plays through the platform's low-latency audio API and
+loads `Centish.vst3`:
+
+- **Windows**: ASIO, built by `standalone/package.ps1`: `Centish Live.exe` with
+  `Centish.vst3` beside it.
+- **macOS**: CoreAudio, built by `standalone/package.sh`: `Centish Live.app`,
+  ad hoc signed, with the plug-in in `Contents/PlugIns`.
+- **Linux**: ALSA, built by `standalone/package.sh`: `Centish Live` with the
+  `Centish.vst3` folder beside it.
+
+Each zip carries the AGPL-3.0 licence it is distributed under.
 
 Centish Live is AGPL-3.0 (it links JUCE under that option): the zip carries
 `LICENSE.txt` and `NOTICE.txt`, and the source is this repository.
