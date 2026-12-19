@@ -28,6 +28,11 @@ Linux
    holding the device, and on PipeWire or PulseAudio pick the "pipewire" or
    "default" entry if your interface is not listed.
 
+Window size
+-----------
+If the window is small on a high-resolution screen, use the Size list at the
+right of the interface list (75% to 300%). It is remembered.
+
 What to tell us
 ---------------
  - Does the amp's own window show up, with the knobs?

@@ -41,6 +41,24 @@ static int chooseBuffer (int requested, const Array<int>& available, int preferr
     return requested > 0 && available.contains (requested) ? requested : preferred;
 }
 
+// The window sizes on offer, as percentages. A screen with many pixels shows the
+// window small at 100%, and nothing tells us when the desktop does not scale it.
+static const int windowScales[] { 75, 100, 125, 150, 175, 200, 250, 300 };
+
+static int chooseScale (int requested)
+{
+    int best = 100;
+    for (int pct : windowScales)
+        if (std::abs (pct - requested) < std::abs (best - requested))
+            best = pct;
+    return requested > 0 ? best : 100;
+}
+
+static void applyScale (int percent)
+{
+    Desktop::getInstance().setGlobalScaleFactor ((float) percent / 100.0f);
+}
+
 // The audio device to open: the saved one if it is installed, else the only one
 // there is. With several and none chosen yet it is empty: the player picks.
 static String chooseDriver (const StringArray& installed, const String& saved)
@@ -86,6 +104,7 @@ public:
         input = xml->getIntAttribute ("input") == 1 ? 0 : 1;
         muted = xml->getBoolAttribute ("muted", false);
         bufferSize = jmax (0, xml->getIntAttribute ("buffer"));
+        scale = chooseScale (xml->getIntAttribute ("scale", 100));
         driver = xml->getStringAttribute ("driver");
         MemoryBlock state;
         if (state.fromBase64Encoding (xml->getStringAttribute ("amp")) && ! state.isEmpty())
@@ -104,6 +123,7 @@ public:
         xml.setAttribute ("input", input.load() + 1);
         xml.setAttribute ("muted", (int) muted.load());
         xml.setAttribute ("buffer", bufferSize);
+        xml.setAttribute ("scale", scale);
         xml.setAttribute ("driver", driver);
         xml.setAttribute ("amp", state.toBase64Encoding());
         // writeTo uses a temporary file, preserving the last save if writing fails.
@@ -257,6 +277,7 @@ public:
     std::atomic<float> inPeak { 0 }, outPeak { 0 };
     std::atomic<bool> badLayout { false };
     std::atomic<int> seenIn { 0 }, seenOut { 0 };
+    int scale = 100;    // The window size, in percent.
     int bufferSize = 0; // Last working buffer size. Zero selects the driver's preference.
     String driver;      // The audio interface in use or last used. Empty: not chosen yet.
     VST3PluginFormat format;
@@ -329,6 +350,9 @@ static String checkRecall (Player& first)
         || chooseBuffer (256, { 64, 128 }, 128) != 128
         || chooseBuffer (0, { 64, 128 }, 128) != 128)
         return "FAIL: audio buffer selection";
+    if (chooseScale (0) != 100 || chooseScale (100) != 100 || chooseScale (140) != 150
+        || chooseScale (1000) != 300 || chooseScale (-5) != 100)
+        return "FAIL: window size selection";
     if (chooseDriver ({ "A", "B" }, "B") != "B" || chooseDriver ({ "A" }, String()) != "A"
         || chooseDriver ({ "A" }, "Z") != "A" || chooseDriver ({ "A", "B" }, String()).isNotEmpty()
         || chooseDriver ({ "A", "B" }, "Z").isNotEmpty() || chooseDriver ({}, "A").isNotEmpty())
@@ -350,9 +374,11 @@ static String checkRecall (Player& first)
     if (! file.replaceWithText ("<incomplete"))
         return "FAIL: cannot create test settings";
     first.restore (file);
-    if (first.input != 1 || first.bufferSize != 0 || first.muted || first.driver.isNotEmpty())
+    if (first.input != 1 || first.bufferSize != 0 || first.muted || first.driver.isNotEmpty()
+        || first.scale != 100)
         return "FAIL: corrupt settings changed startup defaults";
     first.input = 0;
+    first.scale = 200;
     first.bufferSize = 256;
     first.muted = true;
     first.driver = "Test Audio Interface";
@@ -377,7 +403,8 @@ static String checkRecall (Player& first)
         return "FAIL: " + error;
     second.restore (file);
     if (second.input != first.input.load() || second.bufferSize != first.bufferSize
-        || second.muted != first.muted.load() || second.driver != first.driver)
+        || second.muted != first.muted.load() || second.driver != first.driver
+        || second.scale != first.scale)
         return "FAIL: routing, driver or mute changed on restore";
     for (const auto& [name, value] : settings)
     {
@@ -400,7 +427,7 @@ public:
         for (auto* c : { static_cast<Component*> (&info), static_cast<Component*> (&input),
                          static_cast<Component*> (&buffer), static_cast<Component*> (&action),
                          static_cast<Component*> (&driverLabel), static_cast<Component*> (&driver),
-                         static_cast<Component*> (&levels) })
+                         static_cast<Component*> (&levels), static_cast<Component*> (&scale) })
             addAndMakeVisible (*c);
         driverLabel.setText ("Audio interface", dontSendNotification);
         driverLabel.setColour (Label::textColourId, Colour (0xffbdc4bb));
@@ -412,6 +439,16 @@ public:
         info.setFont (FontOptions (14.0f));
         levels.setColour (Label::textColourId, Colour (0xffbdc4bb));
         levels.setFont (FontOptions (14.0f));
+        for (int pct : windowScales)
+            scale.addItem ("Size " + String (pct) + "%", pct);
+        scale.setSelectedId (player.scale, dontSendNotification);
+        scale.onChange = [this]
+        {
+            player.scale = scale.getSelectedId();
+            applyScale (player.scale);
+            if (auto* top = getTopLevelComponent())
+                top->centreWithSize (top->getWidth(), top->getHeight());
+        };
         input.addItem ("Input 1", 1);
         input.addItem ("Input 2", 2);
         input.setSelectedId (player.input.load() + 1, dontSendNotification);
@@ -477,7 +514,8 @@ public:
         auto row = area.removeFromBottom (52).reduced (16, 10);
         auto driverRow = area.removeFromBottom (40).reduced (16, 6);
         driverLabel.setBounds (driverRow.removeFromLeft (112));
-        driver.setBounds (driverRow.removeFromLeft (360));
+        driver.setBounds (driverRow.removeFromLeft (300));
+        scale.setBounds (driverRow.removeFromRight (120));
         levels.setBounds (driverRow.reduced (12, 0));
         action.setBounds (row.removeFromRight (84));
         row.removeFromRight (10);
@@ -520,7 +558,7 @@ private:
     Label info;
     Label driverLabel;
     Label levels;
-    ComboBox input, buffer, driver;
+    ComboBox input, buffer, driver, scale;
     TextButton action;
     bool failed = false;
 };
@@ -572,6 +610,7 @@ public:
             return;
         }
         player->restore (settingsFile());
+        applyScale (player->scale);
         auto* panel = new Panel (*player);
         window = std::make_unique<Window> (panel);
         panel->open (player->bufferSize);
