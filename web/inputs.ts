@@ -3,6 +3,10 @@ import {
   microphone,
   type WebAudioInput,
 } from '@soundor/web-runtime/input';
+import { applyOutput, findSaved, listDevices, savedDevice } from './devices';
+import { installPanel } from './panel';
+
+installPanel();
 
 // The dry guitar the README plays, so the amp has something to answer the
 // moment a visitor presses Play. Vite bundles it with the site.
@@ -36,6 +40,7 @@ export const demoInput: WebAudioInput = {
   label: 'Dry guitar DI · loop',
   async start({ context, destination, timeInSeconds, signal }) {
     const buffer = await load(context, signal);
+    await applyOutput(context);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
@@ -52,8 +57,8 @@ export const demoInput: WebAudioInput = {
  * A guitar interface as the browser's input device, asked for the lowest
  * latency the browser will give. The host's own Microphone input differs only
  * in what it asks for: this one adds a latency hint and the context's sample
- * rate, so the browser has no reason to buffer or resample the capture. The
- * rest of the round trip is the operating system's: see the README.
+ * rate, so the browser has no reason to buffer or resample the capture. It
+ * also follows the devices chosen in the Devices panel. The rest of the round trip is the operating system's: see the README.
  */
 export const liveInput: WebAudioInput = {
   id: 'centish-live',
@@ -69,7 +74,19 @@ export const liveInput: WebAudioInput = {
       latency: { ideal: 0 },
       sampleRate: { ideal: context.sampleRate },
     };
-    const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+    const chosen = savedDevice('input') && findSaved('input', (await listDevices()).inputs)?.deviceId;
+    if (chosen) audio.deviceId = { exact: chosen };
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+    } catch (error) {
+      // The chosen device is unplugged: fall back to the browser's default.
+      if (!chosen || !(error instanceof DOMException) || error.name !== 'OverconstrainedError') throw error;
+      console.warn('Centish could not find the chosen input, using the default');
+      delete audio.deviceId;
+      stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
+    }
+    await applyOutput(context);
     const stop = () => stream.getTracks().forEach((track) => track.stop());
     // Moved to another input while the permission prompt was open.
     if (signal.aborted) {

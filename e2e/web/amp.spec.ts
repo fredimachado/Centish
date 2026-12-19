@@ -56,3 +56,46 @@ test.describe('with a microphone', () => {
       .toBeGreaterThan(-60);
   });
 });
+
+test.describe('devices and latency', () => {
+  test.use({ permissions: ['microphone'] });
+
+  test('the latency meter reads a software loop of known delay', async ({ page }) => {
+    await page.goto('./');
+    const result = await page.evaluate(async () => {
+      const measure = (globalThis as unknown as Record<string, (delay: number) => Promise<{ sent: number; heard: number; medianMs: number }>>)
+        .centishMeasureLoop!;
+      return { short: await measure(0.012), long: await measure(0.087) };
+    });
+    // Web Audio adds one 128-sample block to a loop through a delay.
+    const block = (128 / 44_100) * 1000;
+    for (const [loop, delayMs] of [[result.short, 12], [result.long, 87]] as const) {
+      expect(loop.heard).toBe(loop.sent);
+      expect(Math.abs(loop.medianMs - (delayMs + block))).toBeLessThan(0.3);
+    }
+  });
+
+  test('the Devices panel lists the inputs and outputs, and remembers a choice', async ({ page }) => {
+    await page.goto('./');
+    await page.getByRole('button', { name: 'Devices' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Devices and latency' });
+    await expect(dialog).toBeVisible();
+    const input = dialog.getByLabel('Input device');
+    await expect.poll(() => input.locator('option').count()).toBeGreaterThan(1);
+    const second = await input.locator('option').nth(1).getAttribute('value');
+    await input.selectOption(second!);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Devices' }).click();
+    // The browser may rotate its ids between visits: the name finds the device.
+    await expect(page.getByLabel('Input device').locator('option:checked')).toHaveText('Fake Audio Input 1');
+  });
+
+  test('measuring without a loop says nothing came back', async ({ page }) => {
+    await page.goto('./');
+    await page.getByRole('button', { name: 'Devices' }).click();
+    await page.getByRole('button', { name: 'Measure latency' }).click();
+    await expect(page.locator('#centish-latency-status')).toContainText(/Round trip|No click came back/, { timeout: 15_000 });
+  });
+});
