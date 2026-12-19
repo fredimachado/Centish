@@ -1,0 +1,13 @@
+Centish Live
+
+Centish Live is free software under the GNU Affero General Public License,
+version 3 only (LICENSE.txt). Its source is at
+https://github.com/fredimachado/Centish, in standalone/asio.
+
+It is built with JUCE (https://juce.com), used under JUCE's AGPLv3 option, and
+uses the Steinberg ASIO and VST3 interfaces that JUCE carries. The notices for
+those parts are in the JUCE repository at the revision the build pins:
+https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/JUCE.spdx.json
+
+Centish.vst3, the folder beside Centish Live.exe, is a separate work. Centish
+Live loads it as a plug-in; it does not contain it.

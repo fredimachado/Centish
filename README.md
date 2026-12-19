@@ -32,13 +32,13 @@ A browser cannot match a native app on latency: it plays through the operating s
 
 ### Play it on macOS and Linux
 
-Unzip, then open **`Centish.app`** (macOS) or run **`./Centish`** (Linux). Both start Soundor's VST3 host with the plug-in beside it, the same as `Centish.exe` on Windows. Choose **Microphone** or an audio file in the host's settings and press Play. macOS blocks an app that is not notarized on its first launch; Control-click it and choose Open. Linux needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39) and an X11 or XWayland display. Their `Quick start.txt` covers audio input, DAW folders and the first-launch steps.
+Unzip, then open **`Centish.app`** (macOS) or run **`./Centish`** (Linux). Both start Soundor's VST3 host with the plug-in beside it. Choose **Microphone** or an audio file in the host's settings and press Play. macOS blocks an app that is not notarized on its first launch; Control-click it and choose Open. Linux needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39) and an X11 or XWayland display. Their `Quick start.txt` covers audio input, DAW folders and the first-launch steps.
 
 ## Play it on Windows
 
 ### Live guitar through any ASIO interface
 
-Open **`release/Centish Live.exe`** with your audio interface connected and its ASIO driver installed. Keep the `Centish.vst3` folder beside it. Live needs a driver with at least two inputs and two outputs. If one ASIO driver is installed, Live uses it and starts playing immediately. With several, choose your interface in the **Audio interface** list; Live remembers it. If the original Centish app is open, click **Stop audio** there first.
+Unzip the Windows standalone zip and open **`Centish Live.exe`** with your audio interface connected and its ASIO driver installed. Keep the `Centish.vst3` folder beside it. Live needs a driver with at least two inputs and two outputs. If one ASIO driver is installed, Live uses it and starts playing immediately. With several, choose your interface in the **Audio interface** list; Live remembers it.
 
 1. Plug the guitar into **Input 2** (the amp starts there; switch to Input 1 at the bottom) and your headphones into the interface. Start with the headphone level low. Turn the interface's monitor mix fully toward the computer so the clean hardware monitor stays out of the mix.
 2. The bottom bar shows the rate, outputs and driver-reported input plus output latency. A good starting setup is **44.1 kHz, 128 samples, Input 2 → outputs 1/2**. The input selector sends one channel to the amp at full level. Leave the amp Input trim at 0 dB to start.
@@ -48,17 +48,15 @@ If timing feels loose, try 64 samples if offered. If you hear clicks, return to 
 
 **Session recall** is automatic. Closing Live normally saves the seven amp knobs, Cab, Double, Bypass, the audio interface, input channel, Mute and last working buffer to `%APPDATA%\Centish\Live.xml`. Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
 
-**Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. The recording player and DAW plug-in instances have independent settings.
+**Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. DAW plug-in instances have independent settings.
 
-### Recordings, Windows audio and DAWs
+### Recordings and DAWs
 
-Open **`release/Centish.exe`** with the adjacent `host` and `Centish.vst3` folders. This launcher uses Soundor’s native host. Both standalone apps use the same plug-in and editor.
+Centish Live plays a guitar. To audition a recording, use the browser version or a DAW.
 
-The two standalone launchers default to Soundor's CPU renderer to avoid a blank editor observed with ANGLE on Windows. This choice is local to each app. It leaves ASIO and the DAW's rendering settings alone. If a DAW also shows a blank editor, try setting `SOUNDOR_RENDERER=cpu` for that DAW process before launching it.
+Live defaults to Soundor's CPU renderer to avoid a blank editor observed with ANGLE on Windows. This choice is local to the app. It leaves ASIO and the DAW's rendering settings alone. If a DAW also shows a blank editor, try setting `SOUNDOR_RENDERER=cpu` for that DAW process before launching it.
 
-- **Audition a DI** by dropping a WAV, FLAC or MP3 onto the executable and pressing Play. The file loops. For the supplied DI, leave both trims at 0 dB and engage Double for the album comparison.
-- **Use Windows audio** by choosing your device for Centish in **Windows Settings → System → Sound → Volume mixer → Apps**. Choose your interface's line input and output there. The *Microphone* source requires **Start audio** and **Play**. This path has additional Windows buffering even when the host displays 128 samples.
-- **Use a DAW** by copying the entire `release/Centish.vst3` bundle to a scanned VST3 location such as `C:\Program Files\Common Files\VST3`, then rescanning. The [Soundor VST3 guide](https://soundor.dev/docs/vst3-runtime) covers the runtime. No system-wide plugin installation is part of this build.
+- **Use a DAW** by copying the entire `Centish.vst3` bundle to a scanned VST3 location such as `C:\Program Files\Common Files\VST3`, then rescanning. The [Soundor VST3 guide](https://soundor.dev/docs/vst3-runtime) covers the runtime. No system-wide plugin installation is part of this build.
 
 ## Dial in the sound
 
@@ -109,12 +107,11 @@ npm run doctor
 npm run dev
 ```
 
-Close both hosts before replacing the packaged files. Use `npm run build` for only the VST3. To build both standalone apps, install the Visual Studio C++ CMake tools and Git, then run
+Close the app before replacing the packaged files. Use `npm run build` for only the VST3. To build the Windows standalone app, install the Visual Studio C++ CMake tools and Git, then run
 
 ```powershell
 npm run package:win
-npm run build:live
-npm run start:live
+npm start
 ```
 
 ```powershell
@@ -123,28 +120,27 @@ npm run serve:web
 npm run test:e2e
 ```
 
-`build:web` writes the browser version to `.soundor/dist/web`; `serve:web` serves it below `/Centish/` at `http://localhost:4174/Centish/`, as GitHub Pages does, and `test:e2e` drives it in Chromium (`npx playwright install chromium` once). On macOS and Linux, `npm run build:vst3 && npm run package:unix` stages the standalone app in `staging/Centish`; `tools/stage-standalone.mjs` lays it out around the launcher in `standalone/launcher`. That launcher is the macOS and Linux counterpart of `standalone/Centish.cs`, and `Centish --check` starts it against the host without opening a window or an audio device.
+`build:web` writes the browser version to `.soundor/dist/web`; `serve:web` serves it below `/Centish/` at `http://localhost:4174/Centish/`, as GitHub Pages does, and `test:e2e` drives it in Chromium (`npx playwright install chromium` once). On macOS and Linux, `npm run build:vst3 && npm run package:unix` stages the standalone app in `staging/Centish`; `tools/stage-standalone.mjs` lays it out around the launcher in `standalone/launcher`. `Centish --check` starts it against the host without opening a window or an audio device.
 
-`npm start` opens the recording player. The original Windows zip contains the recording player and plug-in. The ASIO player is a separate local build. Its source lives in `standalone/asio` and uses the [JUCE modules at the pinned revision](https://github.com/juce-framework/JUCE/tree/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85) under the [AGPLv3 option](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/LICENSE.md). CMake fetches them under `work`. See the [dependency notices](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/JUCE.spdx.json) including Steinberg ASIO and VST3. The Soundor amp has no JUCE dependency.
+`npm start` opens Centish Live from `staging/Centish`, which `npm run package:win` lays out around the plug-in: this is also the Windows standalone zip. Live's source lives in `standalone/asio` and is licensed under the [AGPL-3.0](standalone/asio/LICENSE). It uses the [JUCE modules at the pinned revision](https://github.com/juce-framework/JUCE/tree/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85) under the [AGPLv3 option](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/LICENSE.md). CMake fetches them under `work`. See the [dependency notices](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/JUCE.spdx.json) including Steinberg ASIO and VST3. The Soundor amp has no JUCE dependency, and `Centish.vst3` is a separate work.
 
 To verify the ASIO player's processing and recall with no hardware or playback, run
 
 ```powershell
-$check = Start-Process '.\release\Centish Live.exe' -ArgumentList '--check' -Wait -PassThru
-Get-Content 'release/Centish Live check.log'
+$check = Start-Process '.\staging\Centish\Centish Live.exe' -ArgumentList '--check' -Wait -PassThru
+Get-Content 'staging/Centish/Centish Live check.log'
 if ($check.ExitCode) { throw 'Centish Live check failed' }
 ```
 
 This sends an impulse into Input 2 at 44.1 and 48 kHz in 64, 128 and 256 sample blocks. It checks for finite, identical stereo output and signal within the first block. A physical loopback measurement would be needed to establish actual interface round-trip time. The same check saves a temporary session, restores it into a fresh plug-in instance and verifies all controls, invalid settings recovery and buffer selection. It leaves your Live settings untouched.
 
-The TypeScript editor lives in `src/app/app.tsx`, parameters and buses in `soundor.config.ts`, and the audio processor in `lib/src`. Soundor regenerates `.soundor`. The C# launcher speaks the [pinned host protocol](https://github.com/soundor/soundor/tree/d4b36e7a192be557fbfeeca14c4ed44e3c25d215/hosts/vst3-host) and checks its protocol version at startup.
+The TypeScript editor lives in `src/app/app.tsx`, parameters and buses in `soundor.config.ts`, and the audio processor in `lib/src`. Soundor regenerates `.soundor`. The macOS and Linux launcher speaks the [pinned host protocol](https://github.com/soundor/soundor/tree/d4b36e7a192be557fbfeeca14c4ed44e3c25d215/hosts/vst3-host) and checks its protocol version at startup.
 
 ```powershell
 npm run typecheck
 npm test
 npm run test:rust
 npm run test:vst3
-npm run test:release
 npm run lint:rust
 npm run check
 ```

@@ -1,5 +1,5 @@
 # The macOS and Linux front end for Soundor's VST3 host, the counterpart of
-# standalone/Centish.cs on Windows: it starts the host, loads Centish.vst3
+# Centish Live on Windows: it starts the host, loads Centish.vst3
 # with the host's own interface, and sets the audio source. No DSP lives here.
 [package]
 name = "centish-launcher"

@@ -5,10 +5,10 @@ description: >
   the plug-in, and zip it as a release names it:
   Centish-<version>-<platform>-standalone.zip, a Centish folder at its root.
 
-  Windows is the recording player (Centish.exe, built from standalone/Centish.cs).
-  macOS is Centish.app and Linux a Centish folder, both started by the launcher
-  in standalone/launcher. All three run Soundor's VST3 host with the plug-in
-  beside it. Centish Live (the ASIO player) is a separate local build.
+  Windows is Centish Live (standalone/asio), the ASIO player, built with CMake
+  and JUCE and checked in place by standalone/package.ps1. macOS is Centish.app
+  and Linux a Centish folder, both started by the launcher in
+  standalone/launcher around Soundor's VST3 host with the plug-in beside it.
 
 inputs:
   platform:
@@ -22,15 +22,10 @@ outputs:
 runs:
   using: composite
   steps:
+    # Builds Live, lays it out beside the plug-in and runs its --check.
     - if: runner.os == 'Windows'
       shell: pwsh
       run: ./standalone/package.ps1
-    - if: runner.os == 'Windows'
-      shell: bash
-      run: |
-        npm run test:release
-        mkdir -p staging/Centish
-        cp -r release/Centish.exe release/host release/Centish.vst3 "release/Quick start.txt" staging/Centish/
     - if: runner.os != 'Windows'
       shell: bash
       run: npm run package:unix

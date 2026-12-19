@@ -49,15 +49,16 @@ workflow, with the draft's tag.
 
 ## The standalone apps
 
-- **Windows**: `Centish.exe` (`standalone/Centish.cs`, compiled by
-  `standalone/package.ps1`), Soundor's host and `Centish.vst3`.
+- **Windows**: Centish Live (`standalone/asio`, built with CMake and JUCE by
+  `standalone/package.ps1`), which plays through any ASIO interface, and
+  `Centish.vst3`, with the AGPL-3.0 licence it is distributed under.
 - **macOS**: `Centish.app`, ad hoc signed, with the host and the plug-in in
   its Resources. **Linux**: a `Centish` folder with the same. Both are started
   by the launcher in `standalone/launcher`, assembled by
   `tools/stage-standalone.mjs`.
 
-Centish Live (the ASIO player in `standalone/asio`) is a separate local build
-and is not part of a release.
+Centish Live is AGPL-3.0 (it links JUCE under that option): the zip carries
+`LICENSE.txt` and `NOTICE.txt`, and the source is this repository.
 
 ## The browser version
 

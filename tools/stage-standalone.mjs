@@ -4,7 +4,7 @@
 //   Linux    <out>/Centish/{Centish, host/, Centish.vst3/, Quick start.txt}
 //   macOS    <out>/Centish/{Centish.app/Contents/{MacOS/Centish, Resources/{host/, Centish.vst3/}, Info.plist}, Quick start.txt}
 //
-// Windows has its own: standalone/package.ps1. Usage: node tools/stage-standalone.mjs [out]
+// Windows has its own (Centish Live): standalone/package.ps1. Usage: node tools/stage-standalone.mjs [out]
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

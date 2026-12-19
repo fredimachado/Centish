@@ -1,7 +1,7 @@
 //! Opens Centish in Soundor's VST3 host: `centish [--check] [audio file]`.
 //!
 //! It speaks the host's SVH1 control protocol (version 1) over the host's
-//! stdin and stdout, as `standalone/Centish.cs` does on Windows, and checks
+//! stdin and stdout, and checks
 //! the protocol version at startup. Without a file the host listens to the
 //! microphone, and no audio device opens until Play is pressed. `--check`
 //! loads the plug-in (without its window), verifies the initial audio settings

@@ -13,7 +13,7 @@ const rate = Number(execFileSync('ffprobe', ['-v','error','-select_streams','a:0
 const bytes = execFileSync('ffmpeg',['-v','error','-i',source,'-ac','1','-f','f32le','-'],
   {maxBuffer: 64 * 1024 * 1024});
 const di = new Float32Array(bytes.buffer,bytes.byteOffset,bytes.length / 4);
-const plugin = resolve('release/Centish.vst3');
+const plugin = resolve('.soundor/dist/vst3/Centish.vst3');
 
 for (const double of [false, true]) {
   const host = await launchHost({plugin, sampleRate:rate, blockSize:128});
