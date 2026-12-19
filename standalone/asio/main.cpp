@@ -7,9 +7,23 @@
 
 using namespace juce;
 
+class Player;
+static String checkRecall (Player&);
+
 static File sibling (const String& name)
 {
     return File::getSpecialLocation (File::currentExecutableFile).getSiblingFile (name);
+}
+
+static File settingsFile()
+{
+    return File::getSpecialLocation (File::userApplicationDataDirectory)
+        .getChildFile ("Centish").getChildFile ("Live.xml");
+}
+
+static int chooseBuffer (int requested, const Array<int>& available, int preferred)
+{
+    return requested > 0 && available.contains (requested) ? requested : preferred;
 }
 
 class Player final : private AudioIODeviceCallback
@@ -37,6 +51,39 @@ public:
         return {};
     }
 
+    // The host owns routing. Let Soundor serialize the whole amp just as in a DAW.
+    // Both calls run on the message thread, with the audio stream stopped.
+    void restore (const File& file)
+    {
+        auto xml = parseXML (file);
+        if (! xml || ! xml->hasTagName ("CentishLive") || xml->getIntAttribute ("version") != 1)
+            return;
+
+        input = xml->getIntAttribute ("input") == 1 ? 0 : 1;
+        muted = xml->getBoolAttribute ("muted", false);
+        bufferSize = jmax (0, xml->getIntAttribute ("buffer"));
+        MemoryBlock state;
+        if (state.fromBase64Encoding (xml->getStringAttribute ("amp")) && ! state.isEmpty())
+            amp->setStateInformation (state.getData(), (int) state.getSize());
+    }
+
+    bool save (const File& file)
+    {
+        MemoryBlock state;
+        amp->getStateInformation (state);
+        if (state.isEmpty())
+            return false;
+
+        XmlElement xml ("CentishLive");
+        xml.setAttribute ("version", 1);
+        xml.setAttribute ("input", input.load() + 1);
+        xml.setAttribute ("muted", (int) muted.load());
+        xml.setAttribute ("buffer", bufferSize);
+        xml.setAttribute ("amp", state.toBase64Encoding());
+        // writeTo uses a temporary file, preserving the last save if writing fails.
+        return file.getParentDirectory().createDirectory().wasOk() && xml.writeTo (file);
+    }
+
     String connect (int requestedSize)
     {
         disconnect();
@@ -56,7 +103,8 @@ public:
             return "AXE I/O unavailable. Check the USB cable and close other audio hosts.";
 
         const auto rate = device->getCurrentSampleRate();
-        const auto size = requestedSize > 0 ? requestedSize : device->getDefaultBufferSize();
+        const auto size = chooseBuffer (requestedSize, device->getAvailableBufferSizes(),
+                                        device->getDefaultBufferSize());
         // Both bit masks enable channels 1 and 2. The amp gets just the selected input.
         auto error = device->open (BigInteger (3), BigInteger (3), rate, size);
         if (error.isNotEmpty())
@@ -64,6 +112,7 @@ public:
         device->start (this);
         if (! device->isPlaying())
             return "ASIO did not start. Close any other app using the AXE I/O and retry.";
+        bufferSize = device->getCurrentBufferSizeSamples();
         return {};
     }
 
@@ -71,6 +120,8 @@ public:
     {
         if (device)
         {
+            if (device->isPlaying())
+                bufferSize = device->getCurrentBufferSizeSamples();
             device->stop();
             device->close();
             device.reset();
@@ -125,11 +176,13 @@ public:
                           + String (first) + ", peak " + String (peak, 5) + "\n";
             }
         }
-        return result;
+        const auto recall = checkRecall (*this);
+        return recall.startsWith ("FAIL") ? recall : result + recall;
     }
 
     std::atomic<int> input { 1 }; // zero-based
     std::atomic<bool> muted { false };
+    int bufferSize = 0; // Last working ASIO size. Zero selects the driver's preference.
     VST3PluginFormat format;
     std::unique_ptr<AudioPluginInstance> amp;
     std::unique_ptr<AudioIODeviceType> asio { AudioIODeviceType::createAudioIODeviceType_ASIO() };
@@ -181,6 +234,70 @@ private:
     }
 };
 
+// Only used by --check. Use fresh plug-in instances and a disposable settings file.
+static String checkRecall (Player& first)
+{
+    const TemporaryFile temp (String (".xml"));
+    const auto& file = temp.getFile();
+    if (chooseBuffer (256, { 64, 128, 256 }, 128) != 256
+        || chooseBuffer (256, { 64, 128 }, 128) != 128
+        || chooseBuffer (0, { 64, 128 }, 128) != 128)
+        return "FAIL: ASIO buffer selection";
+
+    auto find = [] (Player& p, const String& name) -> AudioProcessorParameter*
+    {
+        for (auto* parameter : p.amp->getParameters())
+            if (parameter->getName (64) == name)
+                return parameter;
+        return nullptr;
+    };
+    // Values are normalized positions from the host's point of view.
+    const struct { const char* name; float value; } settings[] {
+        { "Input", 0.625f }, { "Gain", 0.65f }, { "Bass", 0.42f }, { "Mid", 0.23f },
+        { "Treble", 0.71f }, { "Presence", 0.59f }, { "Output", 0.5f },
+        { "Double", 1.0f }, { "Bypass", 1.0f }
+    };
+    if (! file.replaceWithText ("<incomplete"))
+        return "FAIL: cannot create test settings";
+    first.restore (file);
+    if (first.input != 1 || first.bufferSize != 0 || first.muted)
+        return "FAIL: corrupt settings changed startup defaults";
+    first.input = 0;
+    first.bufferSize = 256;
+    first.muted = true;
+    for (const auto& [name, value] : settings)
+    {
+        auto* parameter = find (first, name);
+        if (! parameter)
+            return String ("FAIL: missing parameter ") + name;
+        parameter->setValueNotifyingHost (value);
+    }
+    AudioBuffer<float> block (2, 128);
+    MidiBuffer midi;
+    block.clear();
+    first.amp->prepareToPlay (44100, 128);
+    first.amp->processBlock (block, midi);
+    first.amp->releaseResources();
+    if (! first.save (file))
+        return "FAIL: could not save the temporary session";
+
+    Player second;
+    if (const auto error = second.load(); error.isNotEmpty())
+        return "FAIL: " + error;
+    second.restore (file);
+    if (second.input != first.input.load() || second.bufferSize != first.bufferSize
+        || second.muted != first.muted.load())
+        return "FAIL: routing or mute changed on restore";
+    for (const auto& [name, value] : settings)
+    {
+        auto* parameter = find (second, name);
+        if (! parameter || std::abs (parameter->getValue() - value) > 0.0001f)
+            return String ("FAIL: ") + name + " did not restore, got "
+                   + String (parameter ? parameter->getValue() : -1.0f);
+    }
+    return "All amp parameters, input, mute, buffer and fallback checks passed.\n";
+}
+
 class Panel final : public Component, private Timer
 {
 public:
@@ -196,13 +313,13 @@ public:
         info.setFont (FontOptions (14.0f));
         input.addItem ("Input 1", 1);
         input.addItem ("Input 2", 2);
-        input.setSelectedId (2, dontSendNotification);
+        input.setSelectedId (player.input.load() + 1, dontSendNotification);
         input.onChange = [this] { player.input = input.getSelectedId() - 1; };
         buffer.onChange = [this] { open (buffer.getSelectedId()); };
         action.onClick = [this]
         {
             if (failed)
-                open (0);
+                open (player.bufferSize);
             else
             {
                 player.muted = ! player.muted;
@@ -305,7 +422,7 @@ class LiveApp final : public JUCEApplication
 public:
     const String getApplicationName() override { return "Centish Live"; }
     const String getApplicationVersion() override { return "0.1.0"; }
-    bool moreThanOneInstanceAllowed() override { return false; }
+    bool moreThanOneInstanceAllowed() override { return getCommandLineParameters().trim() == "--check"; }
 
     void initialise (const String& args) override
     {
@@ -325,9 +442,10 @@ public:
                 error, nullptr, ModalCallbackFunction::create ([] (int) { JUCEApplication::quit(); }));
             return;
         }
+        player->restore (settingsFile());
         auto* panel = new Panel (*player);
         window = std::make_unique<Window> (panel);
-        panel->open (0);
+        panel->open (player->bufferSize);
     }
 
     void anotherInstanceStarted (const String&) override
@@ -338,7 +456,13 @@ public:
 
     void shutdown() override
     {
-        window.reset();
+        // Only the interactive instance may overwrite the user's settings.
+        if (window)
+        {
+            window.reset(); // Stops ASIO and closes the editor before serialization.
+            if (! player->save (settingsFile()))
+                Logger::writeToLog ("Could not save " + settingsFile().getFullPathName());
+        }
         player.reset();
     }
 

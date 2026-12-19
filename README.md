@@ -11,10 +11,14 @@ A mono guitar amp with a built-in cabinet and an optional second performance. Th
 Open **`release/Centish Live.exe`** with the AXE I/O connected. Keep the `Centish.vst3` folder beside it. The app starts playing immediately through the IK **AXE IO ASIO** driver. If the original Centish app is open, click **Stop audio** there first.
 
 1. Plug the guitar into **Input 2** and your headphones into the AXE I/O. Start with PHONES low. Turn MONITOR fully toward **DAW** so the clean hardware monitor stays out of the mix.
-2. The bottom bar shows the driver, rate, outputs and driver-reported input plus output latency. The working setup here is **44.1 kHz, 128 samples, Input 2 → outputs 1/2**. The app starts at the driver’s current rate and preferred buffer. The input selector sends one channel to the amp at full level. Leave the amp Input trim at 0 dB to start.
+2. The bottom bar shows the driver, rate, outputs and driver-reported input plus output latency. The working setup here is **44.1 kHz, 128 samples, Input 2 → outputs 1/2**. The input selector sends one channel to the amp at full level. Leave the amp Input trim at 0 dB to start.
 3. Keep Double off to hear just the main amp. Double adds a second, intentionally later voice on the right. **Mute** silences both outputs. **Bypass** plays the dry guitar through the software.
 
-If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW. Amp controls and input selection start at their defaults on each launch.
+If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
+
+**Session recall** is automatic. Closing Live normally saves the seven amp knobs, Double, Bypass, input channel, Mute and last working buffer to `%APPDATA%\Centish\Live.xml`. Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous buffer for the next connection.
+
+**Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. The recording player and DAW plug-in instances have independent settings.
 
 ### Recordings, Windows audio and DAWs
 
@@ -76,7 +80,7 @@ npm run start:live
 
 `npm start` opens the recording player. The original Windows zip contains the recording player and plug-in. The ASIO player is a separate local build. Its source lives in `standalone/asio` and uses the [JUCE modules at the pinned revision](https://github.com/juce-framework/JUCE/tree/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85) under the [AGPLv3 option](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/LICENSE.md). CMake fetches them under `work`. See the [dependency notices](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/JUCE.spdx.json) including Steinberg ASIO and VST3. The Soundor amp has no JUCE dependency.
 
-To verify the ASIO player's processing path with no hardware or playback, close Live and run
+To verify the ASIO player's processing and recall with no hardware or playback, run
 
 ```powershell
 $check = Start-Process '.\release\Centish Live.exe' -ArgumentList '--check' -Wait -PassThru
@@ -84,7 +88,7 @@ Get-Content 'release/Centish Live check.log'
 if ($check.ExitCode) { throw 'Centish Live check failed' }
 ```
 
-This sends an impulse into Input 2 at 44.1 and 48 kHz in 64, 128 and 256 sample blocks. It checks for finite, identical stereo output and signal within the first block. A physical loopback measurement would be needed to establish actual interface round-trip time.
+This sends an impulse into Input 2 at 44.1 and 48 kHz in 64, 128 and 256 sample blocks. It checks for finite, identical stereo output and signal within the first block. A physical loopback measurement would be needed to establish actual interface round-trip time. The same check saves a temporary session, restores it into a fresh plug-in instance and verifies all controls, invalid settings recovery and buffer selection. It leaves your Live settings untouched.
 
 The TypeScript editor lives in `src/app/app.tsx`, parameters and buses in `soundor.config.ts`, and the audio processor in `lib/src`. Soundor regenerates `.soundor`. The C# launcher speaks the [pinned host protocol](https://github.com/soundor/soundor/tree/d4b36e7a192be557fbfeeca14c4ed44e3c25d215/hosts/vst3-host) and checks its protocol version at startup.
 

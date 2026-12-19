@@ -10,6 +10,10 @@ MONITOR fully toward DAW. Plug into Input 2 and open Centish Live.exe.
 It plays immediately through AXE IO ASIO outputs 1/2. Use 128 samples,
 amp Input 0 dB and Double off to start. If you hear clicks, try 256.
 The bottom bar can select Input 1 or 2. Mute silences the amp.
+Closing Live saves all knobs, Double, Bypass, input channel, buffer and
+Mute. The next launch restores them. If Unmute is shown, click it to
+hear the amp. Reset restores amp defaults and keeps routing and Mute.
+If the saved buffer is unavailable, Live uses the driver's preference.
 
 PLAY A RECORDING
 Drop a dry guitar WAV, FLAC or MP3 onto Centish.exe, then press Play.
