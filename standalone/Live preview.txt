@@ -1,0 +1,42 @@
+Centish Live (preview)
+======================
+
+A test build of the low-latency player for macOS and Linux. It is not a
+release. Keep the Centish.vst3 folder beside the app, as it is in this zip.
+
+macOS
+-----
+1. Unzip, then in Terminal remove the quarantine mark macOS puts on files from
+   a browser (this build is not signed or notarized), in the unzipped folder:
+
+       xattr -dr com.apple.quarantine .
+
+2. Open "Centish Live.app". Allow the microphone when macOS asks: that is how
+   it hears your audio interface's input.
+3. Choose your audio interface in the list, then try the smallest buffer
+   that plays cleanly.
+
+Linux
+-----
+1. Unzip, then in a terminal in that folder:
+
+       chmod +x "Centish Live"
+       ./"Centish Live"
+
+2. Choose your audio interface in the list, then try the smallest buffer that
+   plays cleanly. It plays through ALSA directly, so close any app that is
+   holding the device, and on PipeWire or PulseAudio pick the "pipewire" or
+   "default" entry if your interface is not listed.
+
+What to tell us
+---------------
+ - Does the amp's own window show up, with the knobs?
+ - Which interface and buffer size you used, and whether the delay is
+   noticeable. The status line shows the delay the driver reports.
+ - Any message shown in place of the audio.
+
+Settings are kept in ~/Library/Application Support/Centish/Live.xml on macOS and
+~/.config/Centish/Live.xml on Linux.
+
+Centish Live is free software under the GNU Affero General Public License,
+version 3 only. Its source is in the Centish repository, in standalone/asio.
