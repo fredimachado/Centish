@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/fredimachado/Centish/compare/v0.3.0...v0.4.0) (2026-12-19)
+
+
+### Features
+
+* choose the input channel in the browser version ([46e91ee](https://github.com/fredimachado/Centish/commit/46e91ee02e588bb6e2a83c847c843040dee5c3ab))
+
 ## [0.3.0](https://github.com/fredimachado/Centish/compare/v0.2.0...v0.3.0) (2026-12-19)
 
 
