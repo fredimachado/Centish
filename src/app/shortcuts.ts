@@ -1,14 +1,17 @@
 import { history } from 'soundor:history';
-import type { KeyboardEvent } from 'soundor:ui';
+import { overlayRoot, type KeyboardEvent } from 'soundor:ui';
 
 /**
  * Undo and redo from the keyboard: Ctrl+Z (Cmd+Z on macOS) undoes,
  * Ctrl+Shift+Z (Cmd+Shift+Z) and Ctrl+Y redo. A text field keeps them for
- * its own text, and a control that handled the key keeps it.
+ * its own text, and a control that handled the key keeps it. While a modal
+ * dialog shows, the editor behind it takes none: a press on the dialog's
+ * surface leaves nothing focused, and keys then reach the editor's root.
  */
 export function onHistoryKey(event: KeyboardEvent) {
   const target = event.target;
   if (event.defaultPrevented || event.altKey || target?.type === 'input') return;
+  if (overlayRoot.children.some(layer => layer.accessibility.modal)) return;
   const key = event.key.toLowerCase();
   const command = event.ctrlKey || event.metaKey;
   const undo = command && key === 'z' && !event.shiftKey;

@@ -1,16 +1,18 @@
 import { Button, DropdownMenu, Menu, SegmentedControl, Tooltip } from '@soundor/components';
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Copy, Redo2, Undo2,
+  ChevronDown, ChevronLeft, ChevronRight, Copy, Redo2, Save, Undo2,
   type IconComponent, type StrokeIconProps,
 } from '@soundor/icons/lucide';
 import { StyleSheet, Text, View, useHistory, usePresetSelection, useStateValue } from '@soundor/react';
-import { useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore, type Ref } from 'react';
 import { history } from 'soundor:history';
 import { parameters as p } from 'soundor:parameters';
 import { presets, type Preset } from 'soundor:presets';
 import { state, type CompareSide } from 'soundor:state';
+import type { UiNode } from 'soundor:ui';
 
 import { copyCompare, otherSide, switchCompare } from './compare';
+import { SaveDialog } from './save-preset';
 
 export const TOOLBAR_HEIGHT = 40;
 const MENU_WIDTH = 210;
@@ -60,7 +62,7 @@ export function stepPreset(delta: -1 | 1) {
 /** Every preset, re-rendering when the user's change. */
 const usePresetList = () => useSyncExternalStore(presets.subscribe, presets.list);
 
-// The row under the header: the preset, A/B, undo and redo, and Reset.
+// The row under the header: the preset and its save button, A/B, undo and redo, and Reset.
 export function Toolbar() {
   return (
     <View style={styles.toolbar} accessibilityRole="toolbar" accessibilityLabel="Presets and history">
@@ -114,7 +116,24 @@ function PresetControls() {
         </DropdownMenu.Content>
       </DropdownMenu>
       <IconButton icon={ChevronRight} label="Next preset" onPress={() => stepPreset(1)} />
+      <SavePreset name={index < 0 ? selectedName ?? '' : name} />
     </View>
+  );
+}
+
+/** The save button, and its dialog, prefilled with `name`. */
+function SavePreset({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<UiNode>(null);
+  return (
+    <>
+      <IconButton ref={button} icon={Save} label="Save preset" onPress={() => {
+        // Focused first, so the dialog gives focus back to it when it closes.
+        button.current?.focus();
+        setOpen(true);
+      }} />
+      {open && <SaveDialog name={name} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -152,7 +171,8 @@ function UndoRedo() {
   );
 }
 
-function IconButton({ icon: Icon, label, tip = label, disabled, onPress }: {
+function IconButton({ icon: Icon, label, tip = label, disabled, onPress, ref }: {
+  ref?: Ref<UiNode>;
   icon: IconComponent<StrokeIconProps>;
   label: string;
   tip?: string;
@@ -161,7 +181,7 @@ function IconButton({ icon: Icon, label, tip = label, disabled, onPress }: {
 }) {
   return (
     <Tooltip content={tip}>
-      <Button size="sm" variant="ghost" accessibilityLabel={label} disabled={disabled} onPress={onPress}
+      <Button ref={ref} size="sm" variant="ghost" accessibilityLabel={label} disabled={disabled} onPress={onPress}
         leading={<Icon size={15} color={icon} strokeWidth={1.75} />}
         styles={{ root: { width: 26, paddingHorizontal: 0 } }} />
     </Tooltip>

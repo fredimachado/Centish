@@ -6,7 +6,7 @@ const sliders = [
   'EQ 80', 'EQ 240', 'EQ 750', 'EQ 2200', 'EQ 6600',
 ];
 const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'Lead Bright', 'Lead Fat',
-  'Previous preset', 'Next preset', 'Copy A to B', 'Undo', 'Redo'];
+  'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
 /** What every slider shows and which option of each choice is selected. */
@@ -236,4 +236,34 @@ test('A/B keeps two setups, each with its preset', async ({ page }) => {
   await compare.getByRole('radio', { name: 'B', exact: true }).click();
   await expect(presetMenu(page, 'Clean Rhythm')).toBeVisible();
   expect(await panel(page)).toEqual(b);
+});
+
+test('Save keeps the panel as a user preset, which the menu lists after a reload', async ({ page }) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await page.getByRole('button', { name: 'Lead Fat', exact: true }).click();
+  await expect(presetMenu(page, 'Clean Rhythm, modified')).toBeVisible();
+  const edited = await panel(page);
+
+  await page.getByRole('button', { name: 'Save preset', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Save preset', exact: true });
+  await expect(dialog).toBeVisible();
+  // Prefilled with the preset showing, and selected: typing replaces it.
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Clean Rhythm');
+  await page.keyboard.type('Web Tone');
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Web Tone');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(presetMenu(page, 'Web Tone')).toBeVisible();
+
+  // The browser keeps it (IndexedDB): after a reload, the menu lists it, and
+  // it loads. Which preset the restored session shows does not matter here.
+  await page.reload();
+  await page.getByRole('button', { name: /^Preset menu: / }).click();
+  await page.getByRole('menuitem', { name: 'Default', exact: true }).click();
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  await presetMenu(page, 'Default').click();
+  await page.getByRole('menuitem', { name: 'Web Tone', exact: true }).click();
+  await expect(presetMenu(page, 'Web Tone')).toBeVisible();
+  expect(await panel(page)).toEqual(edited);
 });

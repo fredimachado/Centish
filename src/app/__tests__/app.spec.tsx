@@ -50,7 +50,7 @@ test('the keyboard goes through the header, then the toolbar left to right', asy
   const order = [
     ['togglebutton', 'Bypass'], ['togglebutton', 'Cab'], ['togglebutton', 'Double'],
     ['button', 'Previous preset'], ['button', `Preset menu: ${presets.list()[0]!.name}`], ['button', 'Next preset'],
-    ['radio', 'A'], ['button', 'Copy A to B'], ['button', 'Reset'],
+    ['button', 'Save preset'], ['radio', 'A'], ['button', 'Copy A to B'], ['button', 'Reset'],
   ] as const;
   for (const [role, name] of order) {
     await user.tab();

@@ -88,9 +88,10 @@ The default bus takes a mono guitar and sends the same sample to both outputs. S
 
 ### Presets, A/B and undo
 
-The row under the header has three parts.
+The row under the header holds the presets, A/B and undo.
 
 - **Preset** lists seven factory presets: Default (the sound matched to the reference recording), Clean Rhythm, Edge of Breakup, Open Crunch, Singing Lead, Deep Scoop and No Equaliser. The arrows step through them. A preset sets the amp's front panel, from Volume to the equaliser sliders, and leaves Input, Output, Cab, Double, Bypass and Oversampling alone. A dot beside the name means the panel has changed since the preset was loaded. Each preset's Master is set so that the supplied DI comes out as loud as Default. The presets are in the plug-in's own menu, and a DAW's preset list does not show them.
+- **Save** is the disk button beside the arrows. It saves the front panel as a preset of your own and asks for a name, starting from the current preset's. A new name makes a new preset, listed under **User** in the menu. The name of one of your own presets replaces that preset with the current settings. Factory presets never change: saving under a factory name makes a preset of your own with that name. Your presets are files in `Centish/Centish/Presets` in your Documents folder, shared by the plug-in and Live. To remove one, delete its file. In the browser they are kept in the page's storage in that browser.
 - **Compare** keeps two setups of the front panel, A and B. B starts as a copy of A. Each side keeps its own settings and its own preset, and the copy button puts the side showing over the other one. Both are saved with the session.
 - **Undo** and **Redo** cover every edit. A knob or slider move, a switch, a preset, an A/B switch or copy, and Reset are one step each. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd on macOS). The history is not saved with the session.
 

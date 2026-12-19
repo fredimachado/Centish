@@ -2,7 +2,9 @@ import { launchPlugin, rms, sine, type Vst3Plugin } from '@soundor/vitest-e2e';
 import { expect, test } from 'vitest';
 
 // Presets, A/B and undo in the Debug build's editor, heard through the
-// processor. The preset names are factory-presets.ts's, in its order.
+// processor. The preset names are factory-presets.ts's, in its order. The
+// user's own presets (Documents/Centish/Centish/Presets) follow them in the
+// list, so no step here wraps around its ends.
 const input = sine(146.83, { seconds: 0.5, amplitude: 0.18 });
 
 /** What the amp makes of the same DI from a settled start. */
@@ -34,12 +36,16 @@ test('a preset picked in the editor changes the sound and the host’s values, a
   await expect(plugin.parameter('Cab')).toHaveNormalizedValue(1);
   expect(change(matched, await sound(plugin))).toBeGreaterThan(0.1);
 
-  // The menu: the last preset, then back by the previous button, wrapping.
+  // The menu, then the previous button. The user's own presets come after
+  // the factory ones, so neither end of the list is the factory's here.
   await presetMenu(plugin, 'Clean Rhythm').click();
   await plugin.getByRole('menuitem', { name: 'No Equaliser', exact: true }).click();
   await expect(presetMenu(plugin, 'No Equaliser')).toBeVisible();
   await expect(plugin.parameter('EQ')).toHaveNormalizedValue(0.5);
-  await plugin.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await plugin.getByRole('button', { name: 'Previous preset', exact: true }).click();
+  await expect(presetMenu(plugin, 'Deep Scoop')).toBeVisible();
+  await presetMenu(plugin, 'Deep Scoop').click();
+  await plugin.getByRole('menuitem', { name: 'Default', exact: true }).click();
   await expect(presetMenu(plugin, 'Default')).toBeVisible();
   expect(change(matched, await sound(plugin))).toBeLessThan(1e-3);
 });
@@ -50,7 +56,8 @@ test('A and B in the editor each keep their sound and their preset', async () =>
   await plugin.getByRole('radio', { name: 'B', exact: true }).click();
   // B starts as A.
   expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
-  await plugin.getByRole('button', { name: 'Previous preset', exact: true }).click();
+  await presetMenu(plugin, 'Default').click();
+  await plugin.getByRole('menuitem', { name: 'No Equaliser', exact: true }).click();
   await expect(presetMenu(plugin, 'No Equaliser')).toBeVisible();
   const b = await sound(plugin);
   expect(change(a, b)).toBeGreaterThan(0.1);
