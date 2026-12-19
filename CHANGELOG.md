@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/fredimachado/Centish/compare/v0.4.0...v0.5.0) (2026-12-19)
+
+
+### Features
+
+* choose the window size in Centish Live ([2dcc85d](https://github.com/fredimachado/Centish/commit/2dcc85d32d7d92828600ce1df67f4067f346fd99))
+* make the amp resizable and scale Centish Live's window with it ([b341be3](https://github.com/fredimachado/Centish/commit/b341be3d034fd4dded59cd14dd0494ab60b6ad65))
+
+
+### Bug Fixes
+
+* let Live use interfaces that expose more than two channels ([004349b](https://github.com/fredimachado/Centish/commit/004349b92918918ffbcb7b1d01b41a0bc8ad3e61))
+
 ## [0.4.0](https://github.com/fredimachado/Centish/compare/v0.3.0...v0.4.0) (2026-12-19)
 
 
