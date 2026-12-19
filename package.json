@@ -14,6 +14,8 @@
     "test:watch": "vitest watch",
     "typecheck": "soundor gen && tsc -b",
     "package:win": "npm run build && powershell.exe -NoProfile -File standalone/package.ps1",
+    "build:live": "powershell.exe -NoProfile -File standalone/asio/build.ps1",
+    "start:live": "\"release\\Centish Live.exe\"",
     "start": "release\\Centish.exe",
     "test:release": "node tools/check-host.mjs"
   },

@@ -2,13 +2,22 @@ CENTISH    /    STUDIO AMP                                    Windows x64
 
 Keep Centish.exe, Centish.vst3 and the host folder together.
 
+PLAY AXE I/O THROUGH ASIO
+If you have the separate Centish Live.exe, use it for low-latency guitar.
+Click Stop audio in the original Centish window before switching apps.
+Keep Centish.vst3 next to Centish Live.exe. Start with PHONES low and
+MONITOR fully toward DAW. Plug into Input 2 and open Centish Live.exe.
+It plays immediately through AXE IO ASIO outputs 1/2. Use 128 samples,
+amp Input 0 dB and Double off to start. If you hear clicks, try 256.
+The bottom bar can select Input 1 or 2. Mute silences the amp.
+
 PLAY A RECORDING
 Drop a dry guitar WAV, FLAC or MP3 onto Centish.exe, then press Play.
 The file loops. Leave Input and Output at 0 dB for the supplied DI.
 Reset restores the matched settings, including Gain at 4 and Double off.
 Switch on Double to hear two voices across the stereo field.
 
-PLAY GUITAR
+PLAY GUITAR THROUGH WINDOWS AUDIO (CENTISH.EXE)
 In Windows Volume mixer, choose your interface for Centish. If the app is
 missing, click Start audio in the host settings to show it in the mixer.
 Use the instrument input. Start with headphones and low monitor volume.
@@ -18,7 +27,7 @@ Use Microphone and press Play at the bottom. Start audio alone leaves the
 transport paused. Both IN and OUT should light up when you strum.
 If only one side of a stereo interface carries guitar, try +6 dB of Input.
 The host follows Windows audio routing and processes at 48 kHz.
-For ASIO or specific input routing, use the included VST3 in your DAW.
+Windows audio adds buffering. Use Centish Live or a DAW for ASIO.
 
 USE IN A DAW
 Copy the whole Centish.vst3 folder into a path your DAW scans and rescan.
