@@ -1,0 +1,20 @@
+# Changelog
+
+## [0.1.0](https://github.com/fredimachado/Centish/compare/v0.1.0...v0.1.0) (2026-12-19)
+
+
+### Features
+
+* add macOS and Linux standalone apps ([7e3b9ea](https://github.com/fredimachado/Centish/commit/7e3b9ea45c6a112fd7a98b23f97bf50115df4ecf))
+* play Centish in the browser ([7fb893d](https://github.com/fredimachado/Centish/commit/7fb893d0c78db46f732b2bc4bc436e9dc485db0f))
+* play Centish Live through any ASIO interface ([1534722](https://github.com/fredimachado/Centish/commit/15347229119bcb0d9eded73047a13f27aa1dd592))
+
+
+### Bug Fixes
+
+* find the Debug VST3 on case-sensitive file systems ([6f07b28](https://github.com/fredimachado/Centish/commit/6f07b28deabcb67cae83978fd4418c9cf204f316))
+
+
+### Continuous Integration
+
+* add Verify, Release and Pages workflows ([a291052](https://github.com/fredimachado/Centish/commit/a29105259e9727097c986facb0d6eec8ca5bc7dd))
