@@ -92,6 +92,47 @@ test.describe('devices and latency', () => {
     await expect(page.getByLabel('Input device').locator('option:checked')).toHaveText('Fake Audio Input 1');
   });
 
+  test('the Devices panel meters the channels, and the guitar input follows the chosen one', async ({ page }) => {
+    const logs: string[] = [];
+    page.on('console', (message) => logs.push(message.text()));
+    await page.goto('./');
+    await page.getByRole('button', { name: 'Devices' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Devices and latency' });
+    const channel = dialog.getByLabel('Input channel');
+    await expect.poll(() => channel.locator('option').count()).toBeGreaterThan(1);
+    await expect(dialog.getByRole('meter', { name: 'Channel 1 level' })).toBeVisible();
+    await channel.selectOption({ label: 'Channel 1' });
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // The choice is kept, and the amp hears that channel.
+    await page.reload();
+    await page.getByRole('button', { name: 'Devices' }).click();
+    await expect.poll(() => page.getByLabel('Input channel').locator('option:checked').textContent()).toBe('Channel 1');
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Host settings' }).first().click();
+    await page
+      .locator('aside select', { has: page.locator('option', { hasText: 'Guitar · low latency' }) })
+      .selectOption({ label: 'Guitar · low latency' });
+    await page.getByRole('button', { name: 'Play' }).click();
+    await expect.poll(() => logs.some((line) => line.includes('Centish live input')), { timeout: 20_000 }).toBe(true);
+    const input = page.getByRole('progressbar', { name: 'Input peak' });
+    await expect
+      .poll(async () => Number(await input.getAttribute('aria-valuenow')), { timeout: 20_000 })
+      .toBeGreaterThan(-60);
+  });
+
+  test('a channel choice hears only that channel, and the mix hears them all', async ({ page }) => {
+    await page.goto('./');
+    const levels = await page.evaluate(async () => {
+      const render = (globalThis as unknown as Record<string, (channel: number | undefined) => Promise<number>>).centishRenderChannel!;
+      return { left: await render(0), right: await render(1), mixed: await render(undefined) };
+    });
+    // 0.5 on the left, silence on the right.
+    expect(levels.left).toBeCloseTo(0.5, 2);
+    expect(levels.right).toBeCloseTo(0, 3);
+    expect(levels.mixed).toBeCloseTo(0.25, 2);
+  });
+
   test('measuring without a loop says nothing came back', async ({ page }) => {
     await page.goto('./');
     await page.getByRole('button', { name: 'Devices' }).click();

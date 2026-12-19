@@ -2,7 +2,8 @@
  * The Devices panel: which input and output the amp uses, and a latency meter.
  * It is plain DOM beside the host's own page, so it works under any host UI.
  */
-import { canChooseOutput, findSaved, listDevices, revealDeviceNames, saveDevice } from './devices';
+import { openChannelMeter, renderChannelChoice, type ChannelMeter } from './channels';
+import { canChooseOutput, findSaved, listDevices, revealDeviceNames, saveChannel, saveDevice, savedChannel } from './devices';
 import { measureLoopback, measureSoftwareLoop, type LatencyResult } from './latency';
 
 const styles = `
@@ -20,6 +21,8 @@ const styles = `
 .centish-devices button { font: inherit; font-weight: 600; color: #14181c; background: #8fd16a; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
 .centish-devices button.secondary { color: #e8ecef; background: #262e34; border: 1px solid #3a444c; }
 .centish-devices button:disabled { opacity: 0.5; cursor: default; }
+.centish-devices .channels { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin-top: 8px; }
+.centish-devices meter { width: 100%; height: 10px; }
 .centish-devices .row { display: flex; gap: 8px; margin-top: 12px; }
 .centish-devices output { display: block; margin-top: 10px; min-height: 1.45em; }
 `;
@@ -43,6 +46,9 @@ function build(): void {
 
   const input = element('select', { id: 'centish-input-device' });
   const output = element('select', { id: 'centish-output-device' });
+  const channel = element('select', { id: 'centish-input-channel' });
+  const channelList = element('div', { className: 'channels' });
+  const channelNote = element('p', { id: 'centish-channel-note' });
   const names = element('button', { type: 'button', className: 'secondary', textContent: 'Show device names' });
   const status = element('output', { id: 'centish-latency-status', ariaLive: 'polite' });
   const measure = element('button', { type: 'button', textContent: 'Measure latency' });
@@ -69,7 +75,55 @@ function build(): void {
 
   const remember = (kind: 'input' | 'output', select: HTMLSelectElement) =>
     saveDevice(kind, select.value ? { id: select.value, label: select.selectedOptions[0]?.textContent ?? '' } : undefined);
-  input.addEventListener('change', () => remember('input', input));
+  let meter: ChannelMeter | undefined;
+  let frame = 0;
+  const stopMeter = () => {
+    cancelAnimationFrame(frame);
+    meter?.stop();
+    meter = undefined;
+  };
+  // Shows each channel's level, so the player can see which input carries the guitar.
+  const startMeter = async () => {
+    stopMeter();
+    channelList.replaceChildren();
+    channelNote.textContent = 'Play your guitar and pick the channel that moves.';
+    let current: ChannelMeter;
+    try {
+      current = await openChannelMeter(input.value || undefined);
+      if (!dialog.open) {
+        current.stop();
+        return;
+      }
+      meter = current;
+    } catch {
+      channel.replaceChildren(element('option', { value: 'mix', textContent: 'All channels mixed' }));
+      channelNote.textContent = 'Allow the microphone to see the interface’s channels.';
+      return;
+    }
+    const saved = savedChannel();
+    channel.replaceChildren(
+      element('option', { value: 'mix', textContent: 'All channels mixed' }),
+      ...Array.from({ length: current.channels }, (_, index) => element('option', { value: String(index), textContent: `Channel ${index + 1}` })),
+    );
+    channel.value = saved !== undefined && saved < current.channels ? String(saved) : 'mix';
+    const bars = Array.from({ length: current.channels }, (_, index) => {
+      const bar = element('meter', { min: -60, max: 0, value: -60, ariaLabel: `Channel ${index + 1} level` });
+      channelList.append(element('span', { textContent: String(index + 1) }), bar);
+      return bar;
+    });
+    const draw = () => {
+      meter?.levels().forEach((level, index) => {
+        bars[index]!.value = level > 0 ? Math.max(-60, 20 * Math.log10(level)) : -60;
+      });
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+  };
+  channel.addEventListener('change', () => saveChannel(channel.value === 'mix' ? undefined : Number(channel.value)));
+  input.addEventListener('change', () => {
+    remember('input', input);
+    if (dialog.open) void startMeter();
+  });
   output.addEventListener('change', () => remember('output', output));
   names.addEventListener('click', async () => {
     try {
@@ -106,6 +160,10 @@ function build(): void {
     element('label', { htmlFor: output.id, textContent: 'Output device' }),
     output,
     element('p', { textContent: outputNote.trim() }),
+    element('label', { htmlFor: channel.id, textContent: 'Input channel' }),
+    channel,
+    channelNote,
+    channelList,
     element('div', { className: 'row' }, names),
     element('h3', { textContent: 'Latency meter' }),
     element('p', { textContent: 'Cable an output of your interface to one of its inputs (turn the volume down), or hold a microphone near the speaker. Centish sends short clicks and times how long they take to come back: the browser’s whole round trip, in milliseconds.' }),
@@ -113,12 +171,14 @@ function build(): void {
     status,
   );
   close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', stopMeter);
 
   const open = element('button', { type: 'button', className: 'centish-devices-button', textContent: 'Devices' });
   open.title = 'Choose the audio interface and measure latency';
   open.addEventListener('click', async () => {
     dialog.showModal();
     await fill();
+    await startMeter();
   });
   navigator.mediaDevices?.addEventListener?.('devicechange', () => {
     if (dialog.open) void fill();
@@ -135,5 +195,7 @@ export function installPanel(): void {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build, { once: true });
   else build();
   // The meter's own check, for the browser tests: a software loop of known delay.
-  if (navigator.webdriver) (globalThis as Record<string, unknown>).centishMeasureLoop = measureSoftwareLoop;
+  if (navigator.webdriver) {
+    Object.assign(globalThis, { centishMeasureLoop: measureSoftwareLoop, centishRenderChannel: renderChannelChoice });
+  }
 }

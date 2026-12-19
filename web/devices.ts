@@ -34,6 +34,30 @@ export function findSaved(kind: Kind, list: MediaDeviceInfo[]): MediaDeviceInfo 
   return list.find((device) => device.deviceId === saved.id) ?? (saved.label ? list.find((device) => device.label === saved.label) : undefined);
 }
 
+const channelKey = 'centish.input-channel';
+
+/** Fired on the window when the player picks another input channel. */
+export const channelChanged = 'centish-input-channel';
+
+/** The input channel the amp listens to, counting from 0; undefined mixes every channel. */
+export function savedChannel(): number | undefined {
+  try {
+    const value = localStorage.getItem(channelKey);
+    return value === null || value === 'mix' ? undefined : Number(value);
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveChannel(channel: number | undefined): void {
+  try {
+    localStorage.setItem(channelKey, channel === undefined ? 'mix' : String(channel));
+  } catch {
+    // Private browsing: the choice lasts until the page closes.
+  }
+  window.dispatchEvent(new Event(channelChanged));
+}
+
 type SinkContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
 /** Whether this browser can send an audio context to a chosen output. */

@@ -3,7 +3,8 @@ import {
   microphone,
   type WebAudioInput,
 } from '@soundor/web-runtime/input';
-import { applyOutput, findSaved, listDevices, savedDevice } from './devices';
+import { allChannels, createChannelGraph } from './channels';
+import { applyOutput, channelChanged, findSaved, listDevices, savedChannel, savedDevice } from './devices';
 import { installPanel } from './panel';
 
 installPanel();
@@ -73,6 +74,8 @@ export const liveInput: WebAudioInput = {
       autoGainControl: false,
       latency: { ideal: 0 },
       sampleRate: { ideal: context.sampleRate },
+      // Every channel of the interface, so the player can choose the one with the guitar.
+      channelCount: allChannels,
     };
     const chosen = savedDevice('input') && findSaved('input', (await listDevices()).inputs)?.deviceId;
     if (chosen) audio.deviceId = { exact: chosen };
@@ -94,19 +97,26 @@ export const liveInput: WebAudioInput = {
       return () => {};
     }
     const source = context.createMediaStreamSource(stream);
-    source.connect(destination);
+    const capture: CaptureSettings | undefined = stream.getAudioTracks()[0]?.getSettings();
+    const channels = createChannelGraph(context, source, capture?.channelCount ?? source.channelCount);
+    const follow = () => channels.select(savedChannel());
+    follow();
+    window.addEventListener(channelChanged, follow);
+    channels.output.connect(destination);
     if (context instanceof AudioContext) {
-      const capture: CaptureSettings | undefined = stream.getAudioTracks()[0]?.getSettings();
       const ms = (seconds: number | undefined) => (seconds === undefined ? undefined : Math.round(seconds * 1000 * 10) / 10);
       console.info('Centish live input, latency in ms as the browser reports it', {
         capture: ms(capture?.latency),
         contextBuffer: ms(context.baseLatency),
         output: ms(context.outputLatency),
         sampleRate: { context: context.sampleRate, capture: capture?.sampleRate },
+        channels: channels.channels,
       });
     }
     return () => {
-      source.disconnect();
+      window.removeEventListener(channelChanged, follow);
+      channels.output.disconnect();
+      channels.dispose();
       stop();
     };
   },
