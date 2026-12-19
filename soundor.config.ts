@@ -35,7 +35,17 @@ export default defineSoundorConfig({
     defaultLayout: 'guitar',
     tail: { mode: 'fixed', seconds: 0.18 },
   },
-  editor: { width: 824, height: 324 },
+  // Resizable, drawn larger or smaller with its layout intact: a DAW can resize it
+  // and Centish Live's Size list scales it, from three quarters to three times.
+  editor: {
+    width: 824,
+    height: 324,
+    resizable: true,
+    minWidth: 618,
+    minHeight: 243,
+    maxWidth: 2472,
+    maxHeight: 972,
+  },
   // The same amp in the browser: its Rust crate runs as WebAssembly in an
   // AudioWorklet, and web/inputs.ts lists what can feed it.
   runtimes: [vst3Runtime(), webRuntime({ inputs: './web/inputs.ts' })],

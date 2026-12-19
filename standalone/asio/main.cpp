@@ -43,6 +43,8 @@ static int chooseBuffer (int requested, const Array<int>& available, int preferr
 
 // The window sizes on offer, as percentages. A screen with many pixels shows the
 // window small at 100%, and nothing tells us when the desktop does not scale it.
+// The amp's editor is sized to them (it is resizable, within these limits and its
+// own aspect ratio), and the controls below it are drawn at the same zoom.
 static const int windowScales[] { 75, 100, 125, 150, 175, 200, 250, 300 };
 
 static int chooseScale (int requested)
@@ -52,11 +54,6 @@ static int chooseScale (int requested)
         if (std::abs (pct - requested) < std::abs (best - requested))
             best = pct;
     return requested > 0 ? best : 100;
-}
-
-static void applyScale (int percent)
-{
-    Desktop::getInstance().setGlobalScaleFactor ((float) percent / 100.0f);
 }
 
 // The audio device to open: the saved one if it is installed, else the only one
@@ -226,7 +223,7 @@ public:
             return "No audio is arriving from " + driver + ". Try another buffer size or reconnect it.";
         auto db = [] (float gain)
         {
-            return gain > 0.00003f ? String (Decibels::gainToDecibels (gain), 0) + " dB" : String ("silent");
+            return gain > 0.00003f ? String (roundToInt (Decibels::gainToDecibels (gain))) + " dB" : String ("silent");
         };
         return "In " + db (inPeak.exchange (0)) + "   Out " + db (outPeak.exchange (0));
     }
@@ -422,13 +419,17 @@ public:
     explicit Panel (Player& p) : player (p), editor (p.amp->createEditorAndMakeActive())
     {
         if (editor)
+        {
             addAndMakeVisible (*editor);
+            editorSize = { editor->getWidth(), editor->getHeight() };
+        }
         setOpaque (true);
+        addAndMakeVisible (controls);
         for (auto* c : { static_cast<Component*> (&info), static_cast<Component*> (&input),
                          static_cast<Component*> (&buffer), static_cast<Component*> (&action),
                          static_cast<Component*> (&driverLabel), static_cast<Component*> (&driver),
                          static_cast<Component*> (&levels), static_cast<Component*> (&scale) })
-            addAndMakeVisible (*c);
+            controls.addAndMakeVisible (*c);
         driverLabel.setText ("Audio interface", dontSendNotification);
         driverLabel.setColour (Label::textColourId, Colour (0xffbdc4bb));
         driverLabel.setFont (FontOptions (14.0f));
@@ -439,15 +440,19 @@ public:
         info.setFont (FontOptions (14.0f));
         levels.setColour (Label::textColourId, Colour (0xffbdc4bb));
         levels.setFont (FontOptions (14.0f));
+        // Only the sizes that fit the screen, so the window cannot open off its edge.
+        const auto fits = largestFit();
+        player.scale = jmin (player.scale, fits);
         for (int pct : windowScales)
             scale.addItem ("Size " + String (pct) + "%", pct);
+        for (int pct : windowScales)
+            scale.setItemEnabled (pct, pct <= fits);
         scale.setSelectedId (player.scale, dontSendNotification);
         scale.onChange = [this]
         {
             player.scale = scale.getSelectedId();
-            applyScale (player.scale);
-            if (auto* top = getTopLevelComponent())
-                top->centreWithSize (top->getWidth(), top->getHeight());
+            fitScale();
+            recentre();
         };
         input.addItem ("Input 1", 1);
         input.addItem ("Input 2", 2);
@@ -465,7 +470,8 @@ public:
             }
         };
         action.setColour (TextButton::buttonColourId, Colour (0xff47544c));
-        setSize (editor ? jmax (824, editor->getWidth()) : 824, editor ? editor->getHeight() + 92 : 92);
+        controls.setBounds (0, editorSize.y, panelWidth(), stripHeight);
+        fitScale();
     }
 
     ~Panel() override
@@ -508,9 +514,66 @@ public:
 
     void paint (Graphics& g) override { g.fillAll (Colour (0xff202822)); }
 
+    // The hosted editor takes the plug-in's own size when it first shows, so the
+    // chosen size is applied again once the window is up.
+    void refit() { fitScale(); }
+
+    // The window follows the panel's new size a moment later, so it is centred then.
+    void recentre()
+    {
+        MessageManager::callAsync ([top = Component::SafePointer<Component> (getTopLevelComponent())]
+        {
+            if (top != nullptr)
+                top->centreWithSize (top->getWidth(), top->getHeight());
+        });
+    }
+
     void resized() override
     {
-        auto area = getLocalBounds();
+        const auto zoom = (float) player.scale / 100.0f;
+        if (editor)
+            editor->setBounds (0, 0, roundToInt ((float) editorSize.x * zoom), roundToInt ((float) editorSize.y * zoom));
+        controls.setTransform (AffineTransform::scale (zoom));
+        controls.setBounds (0, editorSize.y, panelWidth(), stripHeight);
+        layoutControls();
+    }
+
+private:
+    static constexpr int stripHeight = 92;
+
+    int panelWidth() const { return jmax (824, editorSize.x); }
+
+    // The largest size, in percent, whose window fits the main screen, leaving room
+    // for the title bar and the taskbar or dock. The display's area is in pixels of
+    // its own, so the desktop's scale turns it into the units the window is sized in.
+    int largestFit() const
+    {
+        int best = windowScales[0];
+        if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            for (int pct : windowScales)
+            {
+                const auto zoom = (float) pct / 100.0f;
+                const auto area = display->userArea.toFloat() / (float) display->scale;
+                if ((float) panelWidth() * zoom <= area.getWidth()
+                    && (float) (editorSize.y + stripHeight) * zoom + 80.0f <= area.getHeight())
+                    best = pct;
+            }
+        return best;
+    }
+
+    // The panel's size at the chosen zoom: the editor and the controls scale together.
+    void fitScale()
+    {
+        const auto zoom = (float) player.scale / 100.0f;
+        setSize (roundToInt ((float) panelWidth() * zoom),
+                 roundToInt ((float) (editorSize.y + stripHeight) * zoom));
+        resized();
+    }
+
+    // The controls are laid out at 100% in their own space, which is drawn at the zoom.
+    void layoutControls()
+    {
+        auto area = controls.getLocalBounds();
         auto row = area.removeFromBottom (52).reduced (16, 10);
         auto driverRow = area.removeFromBottom (40).reduced (16, 6);
         driverLabel.setBounds (driverRow.removeFromLeft (112));
@@ -523,11 +586,8 @@ public:
         row.removeFromRight (10);
         input.setBounds (row.removeFromRight (108));
         info.setBounds (row.reduced (4, 0));
-        if (editor)
-            editor->setBounds (area);
     }
 
-private:
     // The installed drivers, with the one in use selected, without reopening anything.
     void showDrivers()
     {
@@ -555,6 +615,8 @@ private:
 
     Player& player;
     std::unique_ptr<AudioProcessorEditor> editor;
+    Point<int> editorSize { 824, 324 }; // At 100%, as the plug-in opens it.
+    Component controls;
     Label info;
     Label driverLabel;
     Label levels;
@@ -570,7 +632,7 @@ public:
         : DocumentWindow ("Centish Live", Colour (0xff202822), minimiseButton | closeButton)
     {
         setUsingNativeTitleBar (true);
-        setContentOwned (panel, true);
+        setContentOwned (panel, true); // The window follows the panel when the size changes.
         centreWithSize (getWidth(), getHeight());
         setVisible (true);
     }
@@ -610,9 +672,10 @@ public:
             return;
         }
         player->restore (settingsFile());
-        applyScale (player->scale);
         auto* panel = new Panel (*player);
         window = std::make_unique<Window> (panel);
+        panel->refit();
+        panel->recentre();
         panel->open (player->bufferSize);
     }
 
