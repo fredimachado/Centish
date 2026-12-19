@@ -1,0 +1,64 @@
+name: Build and pack the standalone app
+description: >
+  Assemble Centish's standalone app for this runner's platform around the
+  release VST3 that the vst3 action built, check that it starts and loads
+  the plug-in, and zip it as a release names it:
+  Centish-<version>-<platform>-standalone.zip, a Centish folder at its root.
+
+  Windows is the recording player (Centish.exe, built from standalone/Centish.cs).
+  macOS is Centish.app and Linux a Centish folder, both started by the launcher
+  in standalone/launcher. All three run Soundor's VST3 host with the plug-in
+  beside it. Centish Live (the ASIO player) is a separate local build.
+
+inputs:
+  platform:
+    description: linux-x86_64, macos-arm64, macos-x86_64 or windows-x64
+    required: true
+outputs:
+  zip:
+    description: The zip's path
+    value: ${{ steps.pack.outputs.zip }}
+
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: ./standalone/package.ps1
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        npm run test:release
+        mkdir -p staging/Centish
+        cp -r release/Centish.exe release/host release/Centish.vst3 "release/Quick start.txt" staging/Centish/
+    - if: runner.os != 'Windows'
+      shell: bash
+      run: npm run package:unix
+    # The packaged app starts the packaged host, which loads the packaged
+    # plug-in and settles on the microphone input, with no audio device.
+    - if: runner.os == 'Linux'
+      shell: bash
+      env:
+        SDL_AUDIO_DRIVER: dummy
+      run: |
+        sudo apt-get install -y --no-install-recommends xvfb > /dev/null
+        xvfb-run -a staging/Centish/Centish --check
+    - if: runner.os == 'macOS'
+      shell: bash
+      env:
+        SDL_AUDIO_DRIVER: dummy
+      run: staging/Centish/Centish.app/Contents/MacOS/Centish --check
+    - id: pack
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        version=$(node -p "require('./package.json').version")
+        zip="$RUNNER_TEMP/Centish-$version-$PLATFORM-standalone.zip"
+        cd staging
+        case "$RUNNER_OS" in
+          Windows) 7z a -tzip "$(cygpath -w "$zip")" Centish '-xr!*.exp' '-xr!*.lib' > /dev/null ;;
+          macOS) ditto -c -k --keepParent Centish "$zip" ;;
+          *) zip -qry "$zip" Centish ;;
+        esac
+        echo "zip=$zip" >> "$GITHUB_OUTPUT"

@@ -12,19 +12,37 @@ https://github.com/user-attachments/assets/b68a6535-2675-421a-b4ad-576fc50792b4
 
 Download the original WAVs · [Dry DI](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/dry-di.wav) · [Centish with Cab and Double](https://raw.githubusercontent.com/fredimachado/Centish/main/docs/audio/centish-double.wav)
 
+## Play it
+
+| Where | What to get |
+| --- | --- |
+| **In the browser** | [fredimachado.github.io/Centish](https://fredimachado.github.io/Centish/). Press Play for the dry DI, or choose **Microphone** or an audio file in the host settings. |
+| **Standalone app** | [Releases](https://github.com/fredimachado/Centish/releases/latest): `Centish-<version>-<platform>-standalone.zip` |
+| **VST3 plug-in** | [Releases](https://github.com/fredimachado/Centish/releases/latest): `Centish-<version>-<platform>-vst3.zip` |
+
+The platforms are `windows-x64`, `macos-arm64` (Apple silicon), `macos-x86_64` (Intel) and `linux-x86_64`. Each release lists `SHA256SUMS` and signed build provenance: `gh attestation verify <file> --repo fredimachado/Centish`. The zips are not code-signed or notarized, so macOS and Windows may warn once; each app's `Quick start.txt` says what to click.
+
+### Play it in the browser
+
+The page runs the same editor and the same Rust amp, compiled to WebAssembly in an AudioWorklet. Nothing is recorded or uploaded. The **Dry guitar DI** input plays the README's recording. **Microphone** is how an audio interface reaches the page: choose it as the browser's input device, wear headphones, and start with the volume low. The browser asks for the amp's input without echo cancellation, noise suppression or automatic gain, but its audio path adds latency. For live playing use a standalone app or a DAW. The page is tested in Chromium.
+
+### Play it on macOS and Linux
+
+Unzip, then open **`Centish.app`** (macOS) or run **`./Centish`** (Linux). Both start Soundor's VST3 host with the plug-in beside it, the same as `Centish.exe` on Windows. Choose **Microphone** or an audio file in the host's settings and press Play. macOS blocks an app that is not notarized on its first launch; Control-click it and choose Open. Linux needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39) and an X11 or XWayland display. Their `Quick start.txt` covers audio input, DAW folders and the first-launch steps.
+
 ## Play it on Windows
 
-### Live guitar on AXE I/O
+### Live guitar through any ASIO interface
 
-Open **`release/Centish Live.exe`** with the AXE I/O connected. Keep the `Centish.vst3` folder beside it. The app starts playing immediately through the IK **AXE IO ASIO** driver. If the original Centish app is open, click **Stop audio** there first.
+Open **`release/Centish Live.exe`** with your audio interface connected and its ASIO driver installed. Keep the `Centish.vst3` folder beside it. Live needs a driver with at least two inputs and two outputs. If one ASIO driver is installed, Live uses it and starts playing immediately. With several, choose your interface in the **Audio interface** list; Live remembers it. If the original Centish app is open, click **Stop audio** there first.
 
-1. Plug the guitar into **Input 2** and your headphones into the AXE I/O. Start with PHONES low. Turn MONITOR fully toward **DAW** so the clean hardware monitor stays out of the mix.
-2. The bottom bar shows the driver, rate, outputs and driver-reported input plus output latency. The working setup here is **44.1 kHz, 128 samples, Input 2 → outputs 1/2**. The input selector sends one channel to the amp at full level. Leave the amp Input trim at 0 dB to start.
+1. Plug the guitar into **Input 2** (the amp starts there; switch to Input 1 at the bottom) and your headphones into the interface. Start with the headphone level low. Turn the interface's monitor mix fully toward the computer so the clean hardware monitor stays out of the mix.
+2. The bottom bar shows the rate, outputs and driver-reported input plus output latency. A good starting setup is **44.1 kHz, 128 samples, Input 2 → outputs 1/2**. The input selector sends one channel to the amp at full level. Leave the amp Input trim at 0 dB to start.
 3. Keep Double off to hear just the main amp. Double adds a second, intentionally later voice on the right. **Mute** silences both outputs. **Bypass** plays the dry guitar through the software.
 
 If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
 
-**Session recall** is automatic. Closing Live normally saves the seven amp knobs, Cab, Double, Bypass, input channel, Mute and last working buffer to `%APPDATA%\Centish\Live.xml`. Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous buffer for the next connection.
+**Session recall** is automatic. Closing Live normally saves the seven amp knobs, Cab, Double, Bypass, the audio interface, input channel, Mute and last working buffer to `%APPDATA%\Centish\Live.xml`. Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
 
 **Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. The recording player and DAW plug-in instances have independent settings.
 
@@ -35,7 +53,7 @@ Open **`release/Centish.exe`** with the adjacent `host` and `Centish.vst3` folde
 The two standalone launchers default to Soundor's CPU renderer to avoid a blank editor observed with ANGLE on Windows. This choice is local to each app. It leaves ASIO and the DAW's rendering settings alone. If a DAW also shows a blank editor, try setting `SOUNDOR_RENDERER=cpu` for that DAW process before launching it.
 
 - **Audition a DI** by dropping a WAV, FLAC or MP3 onto the executable and pressing Play. The file loops. For the supplied DI, leave both trims at 0 dB and engage Double for the album comparison.
-- **Use Windows audio** by choosing your device for Centish in **Windows Settings → System → Sound → Volume mixer → Apps**. On this machine the original host is routed to AXE I/O Line In 1/2 and Line Out 1/2. The *Microphone* source requires **Start audio** and **Play**. This path has additional Windows buffering even when the host displays 128 samples.
+- **Use Windows audio** by choosing your device for Centish in **Windows Settings → System → Sound → Volume mixer → Apps**. Choose your interface's line input and output there. The *Microphone* source requires **Start audio** and **Play**. This path has additional Windows buffering even when the host displays 128 samples.
 - **Use a DAW** by copying the entire `release/Centish.vst3` bundle to a scanned VST3 location such as `C:\Program Files\Common Files\VST3`, then rescanning. The [Soundor VST3 guide](https://soundor.dev/docs/vst3-runtime) covers the runtime. No system-wide plugin installation is part of this build.
 
 ## Dial in the sound
@@ -59,7 +77,7 @@ The default bus takes a mono guitar and sends the same sample to both outputs. S
 
 In your DAW, insert **Centish → IR loader** on the guitar track. Turn **Cab** and **Bypass** off, load a guitar cabinet IR in the second plug-in and set its mix to 100% wet. For Double, use a loader that processes left and right independently. A mono loader will collapse the stereo width. Set the loader's output to taste.
 
-Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. The Live standalone feeds the AXE I/O directly and has no IR loader. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
+Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. The Live standalone feeds the interface directly through ASIO and has no IR loader. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
 
 ## Local calibration previews
 
@@ -76,9 +94,9 @@ The two [audio examples](#hear-the-difference) are in `docs/audio`. The album re
 
 ## Build and test
 
-This project uses [Soundor](https://github.com/soundor/soundor) 0.23.0, its VST3 runtime 0.4.0, the native host 0.3.3 and Components 0.9.0. All six [Soundor skills](https://github.com/soundor/skills/tree/9aac6f93d8dffe7b1093dce48b8383aa2cb11fe2/skills) and their references are installed under `.agents/skills` at that revision, with the upstream MIT license.
+This project uses [Soundor](https://github.com/soundor/soundor) 0.23.0, its VST3 runtime 0.4.0, its web runtime 0.20.0, the native host 0.3.3 and Components 0.9.0. All six [Soundor skills](https://github.com/soundor/skills/tree/9aac6f93d8dffe7b1093dce48b8383aa2cb11fe2/skills) and their references are installed under `.agents/skills` at that revision, with the upstream MIT license.
 
-For a fresh checkout use Node 24.11 or newer on the 24.x line, npm, stable Rust for Windows MSVC, Visual Studio C++ Build Tools with the Windows SDK, and the .NET Framework 4.x C# compiler. The first build downloads Soundor’s prebuilt engine and adapter.
+For a fresh checkout use Node 24.11 or newer on the 24.x line, npm, stable Rust for Windows MSVC, Visual Studio C++ Build Tools with the Windows SDK, and the .NET Framework 4.x C# compiler. The first build downloads Soundor’s prebuilt engine and adapter. The web build also needs Rust's `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`). On macOS and Linux a plain C++ toolchain replaces the Windows pieces: Command Line Tools, or `build-essential`.
 
 ```powershell
 npm ci
@@ -94,6 +112,14 @@ npm run package:win
 npm run build:live
 npm run start:live
 ```
+
+```powershell
+npm run build:web
+npm run serve:web
+npm run test:e2e
+```
+
+`build:web` writes the browser version to `.soundor/dist/web`; `serve:web` serves it below `/Centish/` at `http://localhost:4174/Centish/`, as GitHub Pages does, and `test:e2e` drives it in Chromium (`npx playwright install chromium` once). On macOS and Linux, `npm run build:vst3 && npm run package:unix` stages the standalone app in `staging/Centish`; `tools/stage-standalone.mjs` lays it out around the launcher in `standalone/launcher`. That launcher is the macOS and Linux counterpart of `standalone/Centish.cs`, and `Centish --check` starts it against the host without opening a window or an audio device.
 
 `npm start` opens the recording player. The original Windows zip contains the recording player and plug-in. The ASIO player is a separate local build. Its source lives in `standalone/asio` and uses the [JUCE modules at the pinned revision](https://github.com/juce-framework/JUCE/tree/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85) under the [AGPLv3 option](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/LICENSE.md). CMake fetches them under `work`. See the [dependency notices](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/JUCE.spdx.json) including Steinberg ASIO and VST3. The Soundor amp has no JUCE dependency.
 
@@ -115,8 +141,8 @@ npm test
 npm run test:rust
 npm run test:vst3
 npm run test:release
-cargo clippy --all-targets --manifest-path lib/Cargo.toml -- -D warnings
-cargo fmt --check --manifest-path lib/Cargo.toml
+npm run lint:rust
+npm run check
 ```
 
 The native editor tests need a desktop. The release test uses SDL's dummy device. To capture the editor after the debug build, run `node tools/look.mjs`.
@@ -138,3 +164,7 @@ python -m venv .venv
 ```
 
 For fast DSP experiments, `cargo run --release --manifest-path lib/Cargo.toml --example render -- in.raw out.raw 44100 double=1 gain=4` accepts mono float32 little-endian PCM and returns interleaved stereo in the same format.
+
+## Releases and CI
+
+Pull requests run [Verify](.github/workflows/verify.yml): types, the UI and Rust tests, rustfmt and Clippy, the VST3 and standalone app on Windows, macOS (both CPUs) and Linux, pluginval, the Debug VST3 in the host under Xvfb, and the web build in Chromium. Commits use [Conventional Commits](https://www.conventionalcommits.org). [Release](.github/workflows/release.yml) opens a release pull request from them; merging it publishes the zips, `SHA256SUMS` and provenance, and deploys the browser version. [RELEASING.md](RELEASING.md) has the details, including the repository settings it needs.

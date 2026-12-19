@@ -1,0 +1,73 @@
+name: Pages
+
+# fredimachado.github.io/Centish: the amp in the browser. `soundor build web`
+# writes a static site with relative URLs, so it runs below /Centish/ as it
+# is: the Rust crate as WebAssembly in an AudioWorklet, the same editor, and
+# a dry guitar DI, a microphone (an audio interface appears as one) or an
+# audio file as its input. No headers or server code are needed.
+#
+# Release calls it once a release is published, with its tag; run it by hand
+# to deploy between releases (Actions → Pages → Run workflow, or
+# `gh workflow run pages.yml -f ref=main`). The repository's Settings → Pages
+# → Source must be "GitHub Actions".
+
+on:
+  workflow_call:
+    inputs:
+      cache:
+        description: Cache npm's download cache (disabled by Release)
+        type: boolean
+        default: true
+      ref:
+        description: The commit to build the site from
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      cache:
+        description: Cache npm's download cache
+        type: boolean
+        default: true
+      ref:
+        description: Branch, tag or commit to deploy
+        type: string
+        default: main
+
+# One deploy at a time; a newer one waits rather than cancelling.
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: ./.github/actions/setup
+        with:
+          cache: ${{ inputs.cache }}
+      - run: npm run build:web
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: .soundor/dist/web
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

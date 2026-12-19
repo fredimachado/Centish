@@ -1,0 +1,79 @@
+# Releasing
+
+How Centish is versioned and released. It follows the pattern of
+[Soundor Orbit](https://github.com/soundor/orbit) and
+[Soundor Prism](https://github.com/soundor/prism).
+
+## Versions
+
+Versions follow semver, judged by what users have saved:
+
+- **major**: a session or preset made with an earlier version no longer loads
+  as it did: a parameter removed, renamed or remapped, or state changed
+  without a migration. Before 1.0 these are minor releases.
+- **minor**: new parameters or features.
+- **patch**: fixes, and Soundor upgrades that change nothing users hear.
+
+The plugin's ID, `local.fredi.centish`, never changes: hosts know the plugin
+by the class IDs derived from it.
+
+## Releases
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org)
+(`feat:`, `fix:`, `chore:`; `!` or a `BREAKING CHANGE:` footer for a major).
+[release-please](https://github.com/googleapis/release-please) keeps a release
+pull request open with the next version in `package.json` (which
+`soundor.config.ts` reports to hosts) and `CHANGELOG.md`. Commits that are not
+conventional, like the ones before this pipeline, are left out of it; none
+opens a release until a `feat:` or `fix:` lands. To make the first release
+`0.1.0`, give that commit a `Release-As: 0.1.0` footer.
+
+Merging the release pull request tags `vX.Y.Z` and runs
+`.github/workflows/release.yml`:
+
+1. **check**: types, tests, rustfmt and Clippy of the tagged commit.
+2. **build**, on Linux x86_64, Windows x64 and macOS (Apple silicon and
+   Intel, since a VST3 is built for its machine's CPU): the release VST3,
+   validated by pluginval, and the standalone app, started once against the
+   packaged host. Each becomes a zip:
+   `Centish-<version>-<platform>-vst3.zip` and
+   `Centish-<version>-<platform>-standalone.zip`.
+3. **publish**: the zips, `SHA256SUMS` and their build provenance go to the
+   draft release, which is then published. Published releases are immutable,
+   so nothing is added afterwards.
+4. **pages**: the browser version is deployed from the tag
+   (`.github/workflows/pages.yml`).
+
+A run that stopped before publishing finishes from Actions → Release → Run
+workflow, with the draft's tag.
+
+## The standalone apps
+
+- **Windows**: `Centish.exe` (`standalone/Centish.cs`, compiled by
+  `standalone/package.ps1`), Soundor's host and `Centish.vst3`.
+- **macOS**: `Centish.app`, ad hoc signed, with the host and the plug-in in
+  its Resources. **Linux**: a `Centish` folder with the same. Both are started
+  by the launcher in `standalone/launcher`, assembled by
+  `tools/stage-standalone.mjs`.
+
+Centish Live (the ASIO player in `standalone/asio`) is a separate local build
+and is not part of a release.
+
+## The browser version
+
+`soundor build web` writes a static site with relative URLs to
+`.soundor/dist/web`; `pages.yml` publishes it to GitHub Pages. Run it by hand
+between releases from Actions → Pages → Run workflow.
+
+## Repository settings
+
+- **Settings → Pages → Source: GitHub Actions.**
+- **Settings → Actions → General → Workflow permissions**: allow GitHub
+  Actions to create and approve pull requests, or add a `RELEASE_PR_TOKEN`
+  secret (a token of a user or app) so Verify also runs on the release pull
+  request: a pull request that `GITHUB_TOKEN` opens starts no workflows.
+- **Branch protection on `main`**: require the `Verify` check.
+- Not set up: macOS Developer ID signing and notarization. Set
+  `SOUNDOR_MACOS_SIGNING_IDENTITY` and `CODESIGN_IDENTITY` in the build job
+  (after importing the certificate), and notarize the zips, to remove
+  Gatekeeper's first-launch warning.

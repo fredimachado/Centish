@@ -1,0 +1,37 @@
+name: Build and pack the VST3
+description: >
+  Build Centish's release VST3 for this runner's platform and zip it as a
+  release names it: Centish-<version>-<platform>-vst3.zip, the bundle
+  (Centish.vst3) at its root. A VST3 is built for the CPU of the machine
+  that builds it, so macOS has one build per architecture.
+
+inputs:
+  platform:
+    description: linux-x86_64, macos-arm64, macos-x86_64 or windows-x64
+    required: true
+outputs:
+  zip:
+    description: The zip's path
+    value: ${{ steps.pack.outputs.zip }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: npm run build:vst3
+    - id: pack
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        version=$(node -p "require('./package.json').version")
+        zip="$RUNNER_TEMP/Centish-$version-$PLATFORM-vst3.zip"
+        cd .soundor/dist/vst3
+        case "$RUNNER_OS" in
+          # The linker's .exp and .lib are build leftovers, not part of the plugin.
+          Windows) 7z a -tzip "$(cygpath -w "$zip")" "Centish.vst3" '-xr!*.exp' '-xr!*.lib' > /dev/null ;;
+          # ditto keeps the code signature and extended attributes zip drops.
+          macOS) ditto -c -k --keepParent "Centish.vst3" "$zip" ;;
+          *) zip -qry "$zip" "Centish.vst3" ;;
+        esac
+        echo "zip=$zip" >> "$GITHUB_OUTPUT"
