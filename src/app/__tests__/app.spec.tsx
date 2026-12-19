@@ -9,6 +9,7 @@ test('exposes a centered amp, all dials and switches', async () => {
     expect(screen.getByRole('adjustable', { name })).toBeDefined();
   }
   expect(parameters.double.get()).toBe(false);
+  expect(parameters.cab.get()).toBe(true);
   expect(parameters.bypass.get()).toBe(false);
   const user = userEvent.setup();
   await user.tab();
@@ -16,19 +17,25 @@ test('exposes a centered amp, all dials and switches', async () => {
   await user.tab();
   expect(screen.getByRole('togglebutton', { name: 'Bypass' })).toHaveFocus();
   await user.tab();
+  expect(screen.getByRole('togglebutton', { name: 'Cab' })).toHaveFocus();
+  await user.tab();
   expect(screen.getByRole('togglebutton', { name: 'Double' })).toHaveFocus();
 });
 
-test('changes both switches and resets the whole amp', async () => {
+test('switches the cab independently and resets the whole amp', async () => {
   await render(<App />);
   const user = userEvent.setup();
   await user.click(screen.getByRole('togglebutton', { name: 'Double' }));
+  await user.click(screen.getByRole('togglebutton', { name: 'Cab' }));
+  expect(parameters.cab.get()).toBe(false);
+  expect(parameters.bypass.get()).toBe(false);
   await user.click(screen.getByRole('togglebutton', { name: 'Bypass' }));
   expect(parameters.double.get()).toBe(true);
   expect(parameters.bypass.get()).toBe(true);
   testParameters.set('gain', 9);
   await user.click(screen.getByRole('button', { name: 'Reset' }));
   expect(parameters.gain.get()).toBe(4);
+  expect(parameters.cab.get()).toBe(true);
   expect(parameters.double.get()).toBe(false);
   expect(parameters.bypass.get()).toBe(false);
 });

@@ -16,13 +16,15 @@ Open **`release/Centish Live.exe`** with the AXE I/O connected. Keep the `Centis
 
 If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
 
-**Session recall** is automatic. Closing Live normally saves the seven amp knobs, Double, Bypass, input channel, Mute and last working buffer to `%APPDATA%\Centish\Live.xml`. Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous buffer for the next connection.
+**Session recall** is automatic. Closing Live normally saves the seven amp knobs, Cab, Double, Bypass, input channel, Mute and last working buffer to `%APPDATA%\Centish\Live.xml`. Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous buffer for the next connection.
 
 **Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. The recording player and DAW plug-in instances have independent settings.
 
 ### Recordings, Windows audio and DAWs
 
 Open **`release/Centish.exe`** with the adjacent `host` and `Centish.vst3` folders. This launcher uses Soundor’s native host. Both standalone apps use the same plug-in and editor.
+
+The two standalone launchers default to Soundor's CPU renderer to avoid a blank editor observed with ANGLE on Windows. This choice is local to each app. It leaves ASIO and the DAW's rendering settings alone. If a DAW also shows a blank editor, try setting `SOUNDOR_RENDERER=cpu` for that DAW process before launching it.
 
 - **Audition a DI** by dropping a WAV, FLAC or MP3 onto the executable and pressing Play. The file loops. For the supplied DI, leave both trims at 0 dB and engage Double for the album comparison.
 - **Use Windows audio** by choosing your device for Centish in **Windows Settings → System → Sound → Volume mixer → Apps**. On this machine the original host is routed to AXE I/O Line In 1/2 and Line Out 1/2. The *Microphone* source requires **Start audio** and **Play**. This path has additional Windows buffering even when the host displays 128 samples.
@@ -39,10 +41,17 @@ Open **`release/Centish.exe`** with the adjacent `host` and `Centish.vst3` folde
 | Treble | 5.0 | Moves the pick attack around 2.1 kHz. |
 | Presence | 5.0 | Controls the upper edge around 4 kHz. |
 | Output | 0 dB | Sets listening level after the amp and cabinet. |
+| Cab | On | Switches the built-in cabinet and microphone sound on both voices. Turn it off to feed an external cabinet IR. |
 | Double | Off | Adds a separately processed voice. Use stereo output for width. |
 | Bypass | Off | Crossfades to the dry input. The dry DI can peak higher than the amp. |
 
 The default bus takes a mono guitar and sends the same sample to both outputs. Stereo input is averaged before the amp. With Double on, the original amp stays left and the second plays right. A one-output host receives a level-compensated sum. For two recorded performances, run one instance per track with Double off and pan them apart.
+
+### Use an external cabinet impulse response
+
+In your DAW, insert **Centish → IR loader** on the guitar track. Turn **Cab** and **Bypass** off, load a guitar cabinet IR in the second plug-in and set its mix to 100% wet. For Double, use a loader that processes left and right independently. A mono loader will collapse the stereo width. Set the loader's output to taste.
+
+Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. The Live standalone feeds the AXE I/O directly and has no IR loader. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
 
 ## Listen and compare
 

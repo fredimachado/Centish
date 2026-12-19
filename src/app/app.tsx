@@ -12,6 +12,7 @@ function reset() {
     for (const dial of dials) dial.set(dial.info.default);
     p.double.set(false);
     p.bypass.set(false);
+    p.cab.set(true);
   });
 }
 
@@ -49,6 +50,7 @@ export function App() {
           <View style={{ flex: 1 }} />
           <Button onPress={reset} variant="ghost">Reset</Button>
           <Toggle parameter={p.bypass} color="coral" />
+          <Toggle parameter={p.cab} color="lime" />
           <Toggle parameter={p.double} color="lime" />
         </View>
         <View style={styles.controls}>

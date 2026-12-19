@@ -42,6 +42,9 @@ static class Centish
             WorkingDirectory = root, CreateNoWindow = true, UseShellExecute = false,
             RedirectStandardInput = true, RedirectStandardOutput = true
         };
+        // Match Live's editor renderer. Keep the setting local to the host.
+        if (String.IsNullOrEmpty(settings.EnvironmentVariables["SOUNDOR_RENDERER"]))
+            settings.EnvironmentVariables["SOUNDOR_RENDERER"] = "cpu";
         using (var host = Process.Start(settings))
         using (var output = new BinaryReader(host.StandardOutput.BaseStream))
         using (var input = new BinaryWriter(host.StandardInput.BaseStream))

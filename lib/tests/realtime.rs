@@ -22,10 +22,12 @@ fn processing_does_not_allocate() {
             processor.process(&[Vec::<f32>::new()]);
             processor.process(&channels);
             processor.set_parameter("double", 1.);
+            processor.set_parameter("cab", 0.);
             processor.set_parameter("bass", 10.);
             processor.set_parameter("gain", 8.);
             processor.process(&channels);
             processor.set_parameter("bypass", 1.);
+            processor.set_parameter("cab", 1.);
             processor.process(&channels);
             assert_eq!(
                 processor.allocations(),

@@ -4,6 +4,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 
 using namespace juce;
 
@@ -255,7 +256,7 @@ static String checkRecall (Player& first)
     const struct { const char* name; float value; } settings[] {
         { "Input", 0.625f }, { "Gain", 0.65f }, { "Bass", 0.42f }, { "Mid", 0.23f },
         { "Treble", 0.71f }, { "Presence", 0.59f }, { "Output", 0.5f },
-        { "Double", 1.0f }, { "Bypass", 1.0f }
+        { "Double", 1.0f }, { "Bypass", 1.0f }, { "Cab", 0.0f }
     };
     if (! file.replaceWithText ("<incomplete"))
         return "FAIL: cannot create test settings";
@@ -426,6 +427,10 @@ public:
 
     void initialise (const String& args) override
     {
+        // The ANGLE child window can stay blank on Windows. Select Soundor's
+        // software editor before loading the plug-in, just for this process.
+        if (SystemStats::getEnvironmentVariable ("SOUNDOR_RENDERER", {}).isEmpty())
+            _putenv_s ("SOUNDOR_RENDERER", "cpu");
         player = std::make_unique<Player>();
         const auto error = player->load();
         if (args.trim() == "--check")

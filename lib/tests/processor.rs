@@ -126,44 +126,110 @@ fn every_knob_changes_audio_and_the_eq_bands_boost_their_centres() {
 }
 
 #[test]
+fn cab_off_passes_highs_and_retains_amp_eq_and_both_voices() {
+    for rate in [44100., 48000., 96000.] {
+        let high: Vec<_> = (0..12000)
+            .map(|i| 0.08 * (TAU * 8000. * i as f32 / rate).sin())
+            .collect();
+        let bass: Vec<_> = (0..12000)
+            .map(|i| 0.08 * (TAU * 132. * i as f32 / rate).sin())
+            .collect();
+        let run = |size, cab, gain, low, x: &[f32]| {
+            TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate as f64)
+                .block_size(size)
+                .parameter("cab", cab)
+                .parameter("gain", gain)
+                .parameter("bass", low)
+                .parameter("double", 1.)
+                .build()
+                .process(&[x])
+        };
+        let speaker = run(127, 1., 4., 5., &high);
+        let raw = run(127, 0., 4., 5., &high);
+        for c in 0..2 {
+            let level = rms(&raw[c][6000..]);
+            assert!(
+                level > 0.025 && level > 4. * rms(&speaker[c][6000..]),
+                "{rate} {c} {level}"
+            );
+        }
+        assert_ne!(raw[0], raw[1]);
+        for n in [1, 4096] {
+            assert_eq!(raw, run(n, 0., 4., 5., &high));
+        }
+        let low = |gain, eq| rms(&run(127, 0., gain, eq, &bass)[0][6000..]);
+        assert!(low(4., 10.) > 2. * low(4., 0.));
+        assert!(low(7., 5.) > 1.25 * low(0., 5.));
+    }
+}
+
+#[test]
+fn cab_switch_fades_from_the_running_signal_in_both_directions() {
+    let x = chord(48000., 36000);
+    for (from, to) in [(1., 0.), (0., 1.)] {
+        let create = |cab| {
+            TestProcessor::<PluginProcessor>::new()
+                .parameter("cab", cab)
+                .build()
+        };
+        let original = create(from).process(&[&x]);
+        let target = create(to).process(&[&x]);
+        let mut changing = create(from);
+        let i = 4000;
+        changing.process(&[&x[..i]]);
+        changing.set_parameter("cab", to);
+        let y = changing.process(&[&x[i..]]);
+        assert!((y[0][0] - original[0][i]).abs() < 0.005);
+        let tail = x.len() - 512;
+        for (a, b) in y[0][tail - i..].iter().zip(&target[0][tail..]) {
+            assert!((a - b).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
 fn silence_extremes_bad_samples_and_tail() {
     for rate in [32000., 44100., 48000., 96000., 192000.] {
-        let mut p = TestProcessor::<PluginProcessor>::new()
-            .sample_rate(rate)
-            .parameters(|q| {
-                q.double = true;
-                q.input = 24.;
-                q.output = 12.;
-                q.gain = 10.;
-                q.treble = 10.;
-                q.mid = 10.;
-                q.bass = 10.;
-                q.presence = 10.;
-            })
-            .build();
-        assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
-        let mut x = chord(rate as f32, 12000);
-        for v in &mut x {
-            *v = v.signum();
+        for cab in [false, true] {
+            let mut p = TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate)
+                .parameters(|q| {
+                    q.cab = cab;
+                    q.double = true;
+                    q.input = 24.;
+                    q.output = 12.;
+                    q.gain = 10.;
+                    q.treble = 10.;
+                    q.mid = 10.;
+                    q.bass = 10.;
+                    q.presence = 10.;
+                })
+                .build();
+            assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
+            let mut x = chord(rate as f32, 12000);
+            for v in &mut x {
+                *v = v.signum();
+            }
+            x[..4].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX]);
+            let y = p.process(&[x]);
+            assert!(y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.));
+            assert!(rms(&y[0]) > 0.01);
+            let tail = p.process(&[vec![0.; (rate * 0.20) as usize]]);
+            for c in tail {
+                assert!(rms(&c[c.len() - 256..]) < 0.0001, "{rate}");
+            }
+            p.set_parameter("input", -24.);
+            p.set_parameter("output", -36.);
+            for id in ["bass", "mid", "treble", "presence", "gain"] {
+                p.set_parameter(id, 0.);
+            }
+            assert!(
+                p.process(&[chord(rate as f32, 16000)])
+                    .iter()
+                    .flatten()
+                    .all(|s| s.is_finite())
+            );
         }
-        x[..4].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX]);
-        let y = p.process(&[x]);
-        assert!(y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.));
-        assert!(rms(&y[0]) > 0.01);
-        let tail = p.process(&[vec![0.; (rate * 0.20) as usize]]);
-        for c in tail {
-            assert!(rms(&c[c.len() - 256..]) < 0.0001, "{rate}");
-        }
-        p.set_parameter("input", -24.);
-        p.set_parameter("output", -36.);
-        for id in ["bass", "mid", "treble", "presence", "gain"] {
-            p.set_parameter(id, 0.);
-        }
-        assert!(
-            p.process(&[chord(rate as f32, 16000)])
-                .iter()
-                .flatten()
-                .all(|s| s.is_finite())
-        );
     }
 }

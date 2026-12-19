@@ -1,14 +1,11 @@
 //! Mono guitar preamp, speaker voicing and a second, independent amp path.
-use crate::cabinet::{TRIM, VOICING};
+use crate::cabinet::Cabinet;
 use crate::double::SecondTake;
-use crate::filters::{Filter, Shape::*, cascade};
+use crate::filters::{Filter, Shape::*, approach, cascade};
 use soundor::prelude::*;
 
 fn linear(db: f32) -> f32 {
     10.0_f32.powf(db / 20.)
-}
-fn approach(rate: f32, seconds: f32) -> f32 {
-    -(-1. / (rate * seconds)).exp_m1()
 }
 fn saturate(x: f32) -> f32 {
     x / (1. + x * x).sqrt()
@@ -19,19 +16,13 @@ struct Amp {
     pre: [Filter; 3],
     coupling: Filter,
     anti_alias: [Filter; 3],
-    cabinet: Vec<Filter>,
+    cabinet: Cabinet,
+    dc_block: Filter,
     eq: [Filter; 4],
     previous: f32,
     level: f32,
     attack: f32,
     release: f32,
-    split: f32,
-    thump: Filter,
-    body: f32,
-    body_rate: f32,
-    low: f32,
-    edge: f32,
-    rms_rate: f32,
 }
 
 impl Amp {
@@ -47,29 +38,15 @@ impl Amp {
         self.coupling = Filter::new(rate * 4., 64., 0.66, High);
         self.anti_alias = [0.51764, std::f64::consts::FRAC_1_SQRT_2, 1.93185]
             .map(|q| Filter::new(rate * 4., (rate as f64 * 0.35).min(16500.), q, Low));
-        self.cabinet.clear();
-        self.cabinet.push(make(48., 0.75, High));
-        if other {
-            self.cabinet.push(make(91., 0.86, Bell(-1.4)));
-            self.cabinet.push(make(2900., 0.80, Bell(1.55)));
-        }
-        for &(hz, q, db) in VOICING {
-            self.cabinet.push(make(hz * pitch, q, Bell(db)));
-        }
-        // Eighth order acoustic roll-off above the cabinet's upper break-up.
-        for q in [0.50980, 0.60134, 0.89998, 2.56292] {
-            self.cabinet.push(make(4690. * pitch, q, Low));
-        }
+        self.cabinet.prepare(rate, other, pitch);
+        // The raw amp path needs its own DC rejection after asymmetric clipping.
+        self.dc_block = make(25., std::f64::consts::FRAC_1_SQRT_2, High);
         self.eq = [
             make(132., 0.86, Band),
             make(720., 0.8, Band),
             make(2120., 0.82, Band),
             make(3960., 1.2, Band),
         ];
-        self.thump = make(108., 0.81, Band);
-        self.body_rate = approach(rate, 0.085);
-        self.split = approach(rate, 1. / (std::f32::consts::TAU * 1160.));
-        self.rms_rate = approach(rate, 0.016);
         self.attack = approach(rate, 0.002);
         self.release = approach(rate, 0.085);
         self.reset();
@@ -81,20 +58,17 @@ impl Amp {
             .iter_mut()
             .chain([&mut self.coupling])
             .chain(&mut self.anti_alias)
-            .chain(&mut self.cabinet)
+            .chain([&mut self.dc_block])
             .chain(&mut self.eq)
         {
             f.clear();
         }
         self.level = 0.;
         self.previous = 0.;
-        self.low = 0.;
-        self.thump.clear();
-        self.body = 0.;
-        self.edge = 0.;
+        self.cabinet.reset();
     }
 
-    fn tick(&mut self, sample: f32, drive: f32, tone: [f32; 4]) -> f32 {
+    fn tick(&mut self, sample: f32, drive: f32, tone: [f32; 4], cab: f32) -> f32 {
         let next = cascade(&mut self.pre, sample);
         let mut y = 0.;
         // 4x oversampling across both nonlinear stages. Bias the first stage
@@ -106,31 +80,14 @@ impl Amp {
             y = cascade(&mut self.anti_alias, v2);
         }
         self.previous = next;
-        y = cascade(&mut self.cabinet, y) * TRIM;
-        // Level the pick band independently so the high strings keep their
-        // texture as the low strings bloom. The floor limits gain on tails.
-        self.low += (y - self.low) * self.split;
-        let hi = y - self.low;
-        self.edge += (hi * hi - self.edge) * self.rms_rate;
-        if self.edge < 1e-24 {
-            self.edge = 0.;
-        }
-        if self.low.abs() < 1e-20 {
-            self.low = 0.;
-        }
-        // A little extra speaker resonance at the front of a chord.
-        self.body += (y * y - self.body) * self.body_rate;
-        if self.body < 1e-24 {
-            self.body = 0.;
-        }
-        let punch = (1. - self.body * 110.).clamp(0., 1.);
-        y = self.low
-            + hi * 0.052 / (0.00042 + self.edge).sqrt()
-            + self.thump.tick(y) * punch * 1.15;
+        // Keep both paths warm so toggling Cab never starts with empty filters.
+        // Leave headroom for a downstream impulse response on the amp-only path.
+        let direct = self.dc_block.tick(y) * 0.1275;
+        y = crossfade(direct, self.cabinet.tick(y), cab);
         for (band, amount) in self.eq.iter_mut().zip(tone) {
             y += amount * band.tick(y);
         }
-        // Gentle bus compression after the mic, with no lookahead.
+        // Gentle bus compression after the tone controls, with no lookahead.
         let delta = y * y - self.level;
         self.level += delta
             * if delta > 0. {
@@ -151,6 +108,7 @@ struct Controls {
     drive: f32,
     tone: [f32; 4],
     output: f32,
+    cab: f32,
     double: f32,
     bypass: f32,
 }
@@ -162,6 +120,7 @@ impl Controls {
             drive: 11.5 * linear((p.gain - 4.) * 4.5),
             tone: [p.bass, p.mid, p.treble, p.presence].map(|v| linear((v - 5.) * 1.8) - 1.),
             output: linear(p.output),
+            cab: u8::from(p.cab) as f32,
             double: u8::from(p.double) as f32,
             bypass: u8::from(p.bypass) as f32,
         }
@@ -178,6 +137,7 @@ impl Controls {
         step(&mut self.input, target.input);
         step(&mut self.drive, target.drive);
         step(&mut self.output, target.output);
+        step(&mut self.cab, target.cab);
         step(&mut self.double, target.double);
         step(&mut self.bypass, target.bypass);
         for (s, v) in self.tone.iter_mut().zip(target.tone) {
@@ -236,9 +196,9 @@ impl PluginProcessor {
             self.gate = 0.;
         }
         let guitar = input * self.gate;
-        let one = self.amps[0].tick(guitar, c.drive, c.tone);
+        let one = self.amps[0].tick(guitar, c.drive, c.tone, c.cab);
         let other = self.extra.tick(guitar);
-        let two = self.amps[1].tick(other, c.drive, c.tone);
+        let two = self.amps[1].tick(other, c.drive, c.tone, c.cab);
         let (l, r) = if stereo_out {
             // Equal power through the centre of the crossfade.
             let blend = c.double;

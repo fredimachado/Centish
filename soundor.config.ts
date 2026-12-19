@@ -47,6 +47,7 @@ export default defineSoundorConfig({
       output: level('Output', -36, 12),
       double: { type: 'boolean', label: 'Double', default: false },
       bypass: { type: 'boolean', label: 'Bypass', default: false, role: 'bypass' },
+      cab: { type: 'boolean', label: 'Cab', default: true },
     },
   },
 });

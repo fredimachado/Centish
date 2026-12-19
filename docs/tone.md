@@ -11,6 +11,14 @@ The [MESA/Boogie Studio Preamp manual](https://mesa-boogie.imgix.net/media/User%
 3. A level-dependent high band stabilizes the upper harmonics as the chords change. A brief low resonance follows the attack. Bass, Mid, Treble and Presence shape the result before mild compression and the output trim. A soft ceiling guards the processed signal. Bypass returns the dry signal.
 4. Double uses a second preamp and cabinet path. Its input has a continuously interpolated 9–17 ms offset, small changes in pitch and level, and frequency-dependent phase shifts. The right cabinet is a little brighter. This approach draws on [Sound On Sound’s account of artificial guitar doubling](https://www.soundonsound.com/reviews/tc-electronic-mimiq-doubler) and the [fractional delay description by Julius O. Smith](https://www.dsprelated.com/freebooks/pasp/Delay_Line_Interpolation.html). The timing sequence is deterministic after reset. No sampled guitars, recorded impulse responses or reference playback are inside the amp.
 
+## Cabinet switch
+
+Cab starts on, including for saved sessions that predate the switch. The matched path contains the 48 Hz high-pass, fitted bell filters, speaker roll-off near 4.7 kHz, level-dependent treble and chord resonance. Both voices use their own cabinet filters.
+
+With Cab off, the signal comes from the oversampled amp after the anti-alias filter. A 25 Hz high-pass removes DC from asymmetric clipping. A fixed trim of 0.1275 keeps the full supplied mono DI within 0.1 dB RMS of the matched path before adding an external IR. Both paths feed the same four tone controls, compression and output protection. The switch uses the existing 6 ms smoothing time constant and keeps the filter histories running across changes.
+
+With Cab on, the updated release produced byte-identical mono and Double WAVs for the supplied DI compared with the original release.
+
 ## Measurements on the calibration clips
 
 The 44.1 kHz renders use the packaged Windows VST3 with the default controls and a 128-frame block size. The comparison uses two 2.08-second windows per file, starting at the DI times above and at 0.41 and 4.40 seconds in the reference. No normalizing, gain matching after rendering, time stretching or pitch correction was applied.

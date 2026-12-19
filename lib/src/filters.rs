@@ -65,3 +65,7 @@ pub fn cascade(filters: &mut [Filter], mut x: f32) -> f32 {
     }
     x
 }
+
+pub fn approach(rate: f32, seconds: f32) -> f32 {
+    -(-1. / (rate * seconds)).exp_m1()
+}

@@ -10,7 +10,7 @@ MONITOR fully toward DAW. Plug into Input 2 and open Centish Live.exe.
 It plays immediately through AXE IO ASIO outputs 1/2. Use 128 samples,
 amp Input 0 dB and Double off to start. If you hear clicks, try 256.
 The bottom bar can select Input 1 or 2. Mute silences the amp.
-Closing Live saves all knobs, Double, Bypass, input channel, buffer and
+Closing Live saves all knobs, Cab, Double, Bypass, input channel, buffer and
 Mute. The next launch restores them. If Unmute is shown, click it to
 hear the amp. Reset restores amp defaults and keeps routing and Mute.
 If the saved buffer is unavailable, Live uses the driver's preference.
@@ -40,6 +40,9 @@ A mono-in, stereo-out track lets you engage Double while playing.
 A mono-out track folds the two voices together. With two real takes, put
 Centish on each track, switch Double off and pan the tracks apart.
 
-The amp includes a cabinet response. Start without an external cab IR.
+Cab is on by default. For an external guitar cabinet IR, turn Cab off,
+leave Bypass off and put an IR loader after Centish in the DAW. Set it
+to 100% wet. Use a stereo loader with Double. Live has no IR loader.
+Reset turns the built-in Cab back on.
 The processed signal can be quieter than the dry DI. Watch your levels
 when switching Bypass on.
