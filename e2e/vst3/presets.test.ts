@@ -1,6 +1,8 @@
 import { launchPlugin, rms, sine, type Vst3Plugin } from '@soundor/vitest-e2e';
 import { expect, test } from 'vitest';
 
+import { session080B } from './fixtures/centish-0.8.0-b';
+
 // Presets, A/B and undo in the Debug build's editor, heard through the
 // processor. The preset names are factory-presets.ts's, in its order. The
 // user's own presets (Documents/Centish/Centish/Presets) follow them in the
@@ -136,4 +138,73 @@ test('Undo and Redo in the editor, and Ctrl+Z, change what the processor does', 
   await plugin.pointer.click(5, 590);
   await plugin.keyboard.press('Control+z');
   await expect(plugin.parameter('Lead')).toHaveNormalizedValue(1);
+});
+
+test('a 0.8.0 session restores B and the edited A behind it', async () => {
+  const plugin = await launchPlugin();
+  await plugin.host.recreate();
+  await plugin.host.setState(session080B());
+  await plugin.openEditor();
+
+  // B is showing before any A/B action, with its edited preset and shared setup.
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Open Crunch, modified')).toBeVisible();
+  expect((await plugin.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
+  expect((await plugin.parameter('Volume').get()).plain).toBeCloseTo(5);
+  expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(3);
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-40);
+  expect((await plugin.parameter('Spread').get()).plain).toBeCloseTo(6);
+  await expect(plugin.parameter('Cab')).toHaveNormalizedValue(0);
+  const b = await sound(plugin);
+  expect(rms(b)).toBeGreaterThan(0.005);
+
+  // Switching to A restores the hidden setup and its preset identity.
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'A', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
+  expect((await plugin.parameter('Treble').get()).plain).toBeCloseTo(2.5);
+  expect((await plugin.parameter('Volume').get()).plain).toBeCloseTo(4);
+  await expect(plugin.parameter('Lead Fat')).toHaveNormalizedValue(1);
+  await expect(plugin.parameter('Lead')).toHaveNormalizedValue(0);
+  expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(3);
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-40);
+  await expect(plugin.parameter('Cab')).toHaveNormalizedValue(0);
+  const a = await sound(plugin);
+  expect(rms(a)).toBeGreaterThan(0.005);
+  expect(change(a, b)).toBeGreaterThan(0.1);
+
+  // Undo returns to the restored B and stops: prior session history did not come back.
+  await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Open Crunch, modified')).toBeVisible();
+  await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
+  expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
+});
+
+test('restoring the same 0.8.0 session twice discards intervening edits', async () => {
+  const plugin = await launchPlugin();
+  await plugin.host.recreate();
+  await plugin.host.setState(session080B());
+  await plugin.openEditor();
+
+  // Edit both sides away from the captured values.
+  await plugin.parameter('Lead Drive').set({ plain: 1.5 });
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await plugin.parameter('Treble').set({ plain: 9.5 });
+  await plugin.getByRole('togglebutton', { name: 'Lead Fat', exact: true }).click();
+  expect((await plugin.parameter('Treble').get()).plain).toBeCloseTo(9.5);
+  await expect(plugin.parameter('Lead Fat')).toHaveNormalizedValue(0);
+
+  // Recreate and restore the original fixture bytes again.
+  await plugin.host.recreate();
+  await plugin.host.setState(session080B());
+  await plugin.openEditor();
+
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Open Crunch, modified')).toBeVisible();
+  expect((await plugin.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
+  expect((await plugin.parameter('Treble').get()).plain).toBeCloseTo(2.5);
+  await expect(plugin.parameter('Lead Fat')).toHaveNormalizedValue(1);
 });
