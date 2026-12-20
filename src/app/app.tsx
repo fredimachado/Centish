@@ -7,6 +7,7 @@ import { parameters as p } from 'soundor:parameters';
 import { root, type KeyboardEvent } from 'soundor:ui';
 
 import mark from '../../assets/centish-mark.svg';
+import { InputEqPanel } from './input-eq-panel';
 import { onHistoryKey } from './shortcuts';
 import { Toolbar } from './toolbar';
 
@@ -119,6 +120,7 @@ function InputPage(): JSX.Element {
         <Select parameter={p.boostType} width={160} />
         <Knob parameter={p.boostLevel} size="md" resetOnHome />
       </View>
+      <InputEqPanel />
     </View>
   );
 }

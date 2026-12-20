@@ -157,3 +157,85 @@ test('the Input page edits the host and follows automation', async () => {
   await expect(type).toHaveValueText('Neutral');
   await expect(level).toHaveValueText('12.0 dB');
 });
+
+test('the Input EQ controls and band handle edit the host and follow automation', async () => {
+  const plugin = await launchPlugin();
+  const inputTab = plugin.getByRole('radio', { name: 'Input', exact: true });
+  const ampTab = plugin.getByRole('radio', { name: 'Amp', exact: true });
+  await inputTab.click();
+  await expect(inputTab).toBeChecked();
+
+  const toggle = plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true });
+  const freq = plugin.getByRole('adjustable', { name: 'Frequency', exact: true });
+  const q = plugin.getByRole('adjustable', { name: 'Q', exact: true });
+  const gain = plugin.getByRole('adjustable', { name: 'Gain', exact: true });
+  const lowCut = plugin.getByRole('adjustable', { name: 'Low Cut', exact: true });
+  const highCut = plugin.getByRole('adjustable', { name: 'High Cut', exact: true });
+  const definition = plugin.getByRole('adjustable', { name: 'Definition', exact: true });
+  const marker = plugin.getByRole('adjustable', { name: 'Input EQ band', exact: true });
+
+  await expect(toggle).toBeVisible();
+  await expect(plugin.getByRole('radio', { name: 'Peaking', exact: true })).toBeChecked();
+  await expect(q).toHaveValueText('0.707');
+  await expect(gain).toHaveValueText('0.0 dB');
+  await expect(lowCut).toHaveValueText('Off');
+  await expect(highCut).toHaveValueText('Off');
+  await expect(definition).toHaveValueText('0.0');
+  await expect(plugin.getByRole('image', { name: 'Input EQ response', exact: true })).toBeVisible();
+  await expect(marker).toBeVisible();
+
+  // Switch on, pick Low Shelf, and adjust each knob.
+  await toggle.click();
+  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(1);
+  await plugin.getByRole('radio', { name: 'Low Shelf', exact: true }).click();
+  await expect(plugin.parameter('Type')).toHaveNormalizedValue(0.5);
+
+  await freq.drag({ deltaY: -40 });
+  await expect.poll(async () => (await plugin.parameter('Frequency').get()).plain).toBeGreaterThan(1200);
+  await q.drag({ deltaY: -60 });
+  await expect.poll(async () => (await plugin.parameter('Q').get()).plain).toBeGreaterThan(1);
+  await gain.drag({ deltaY: -40 });
+  await expect.poll(async () => (await plugin.parameter('Gain').get()).plain).toBeGreaterThan(1);
+  await lowCut.drag({ deltaY: -60 });
+  await expect.poll(async () => (await plugin.parameter('Low Cut').get()).plain).toBeGreaterThan(30);
+  await highCut.drag({ deltaY: 60 });
+  await expect.poll(async () => (await plugin.parameter('High Cut').get()).plain).toBeLessThan(18000);
+  await definition.drag({ deltaY: -40 });
+  await expect.poll(async () => (await plugin.parameter('Definition').get()).plain).toBeGreaterThan(1);
+
+  // Turning Input EQ off preserves all stored settings.
+  const storedGain = (await plugin.parameter('Gain').get()).plain;
+  await toggle.click();
+  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(0);
+  expect((await plugin.parameter('Gain').get()).plain).toBeCloseTo(storedGain, 1);
+
+  // Drag the band handle diagonally and confirm Frequency and Gain both follow in host and knobs.
+  await plugin.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(gain).toHaveValueText('0.0 dB');
+  await toggle.click();
+  await marker.drag({ deltaX: 55, deltaY: -45 });
+  const draggedFreq = (await plugin.parameter('Frequency').get()).plain;
+  const draggedGain = (await plugin.parameter('Gain').get()).plain;
+  expect(draggedFreq).toBeGreaterThan(1500);
+  expect(draggedGain).toBeGreaterThan(2);
+  await expect(gain).toHaveValueText((await plugin.parameter('Gain').get()).display!);
+  await expect(freq).toHaveValueText((await plugin.parameter('Frequency').get()).display!);
+
+  // Host automation updates Input EQ controls, including while hidden on Amp.
+  await ampTab.click();
+  await plugin.parameter('Type').set(1); // High Shelf
+  await plugin.parameter('Frequency').set({ plain: 3200 });
+  await plugin.parameter('Q').set({ plain: 4 });
+  await plugin.parameter('Gain').set({ plain: -5.5 });
+  await plugin.parameter('Low Cut').set({ plain: 20 });
+  await plugin.parameter('High Cut').set({ plain: 6500 });
+  await plugin.parameter('Definition').set({ plain: -4.2 });
+  await inputTab.click();
+
+  await expect(plugin.getByRole('radio', { name: 'High Shelf', exact: true })).toBeChecked();
+  await expect(q).toHaveValueText('4.000');
+  await expect(gain).toHaveValueText('-5.5 dB');
+  await expect(lowCut).toHaveValueText('Off');
+  await expect(highCut).toHaveValueText('6500.0 Hz');
+  await expect(definition).toHaveValueText('-4.2');
+});

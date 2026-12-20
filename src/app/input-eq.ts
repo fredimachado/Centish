@@ -1,5 +1,7 @@
+import type { parameters } from 'soundor:parameters';
+
 export type InputEqValues = {
-  readonly inEqType: 'peaking' | 'lowShelf' | 'highShelf';
+  readonly inEqType: ReturnType<typeof parameters.inEqType.get>;
   readonly inEqFreq: number;
   readonly inEqQ: number;
   readonly inEqGain: number;

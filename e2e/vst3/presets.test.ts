@@ -140,6 +140,12 @@ test('a saved session brings back both setups, the side showing and each preset'
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('4.5 dB');
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'High Shelf', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'Gain', exact: true })).toHaveValueText('-4.2 dB');
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('90.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('12000.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('-5.4');
   expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
   await plugin.getByRole('radio', { name: 'A', exact: true }).click();
   await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
@@ -157,6 +163,12 @@ test('a saved session brings back both setups, the side showing and each preset'
   expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(4.5, 1);
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('T808');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('17.3 dB');
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'Low Shelf', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'Gain', exact: true })).toHaveValueText('6.2 dB');
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('300.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('7000.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('4.5');
   expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
   // Undo history is not saved: the switch is the only step.
   await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
@@ -446,6 +458,14 @@ test.each([
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(presetMenu(plugin, bPreset)).toBeVisible();
   await expectNeutralInputEq(plugin);
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'Peaking', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'Q', exact: true })).toHaveValueText('0.707');
+  await expect(plugin.getByRole('adjustable', { name: 'Gain', exact: true })).toHaveValueText('0.0 dB');
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('Off');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('Off');
+  await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('0.0');
 
   // Move B away from defaults before switching to A to confirm A comes from migration.
   await plugin.parameter('Input EQ').set(1);
@@ -461,4 +481,11 @@ test.each([
   await expect(plugin.getByRole('radio', { name: 'A', exact: true })).toBeChecked();
   await expect(presetMenu(plugin, aPreset), `${label} hidden A preset`).toBeVisible();
   await expectNeutralInputEq(plugin);
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'Peaking', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'Q', exact: true })).toHaveValueText('0.707');
+  await expect(plugin.getByRole('adjustable', { name: 'Gain', exact: true })).toHaveValueText('0.0 dB');
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('Off');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('Off');
+  await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('0.0');
 });

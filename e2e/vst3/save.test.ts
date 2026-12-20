@@ -206,6 +206,14 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(110, 0);
   expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(8500, 0);
   expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(-5.1, 1);
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'High Shelf', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'Q', exact: true })).toHaveValueText('2.800');
+  await expect(plugin.getByRole('adjustable', { name: 'Gain', exact: true })).toHaveValueText('-4.5 dB');
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('110.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('8500.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('-5.1');
 
   // Loading the earlier user preset resets the omitted eight EQ parameters to neutral defaults.
   await presetMenu(plugin, name).click();
@@ -219,4 +227,8 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(20, 2);
   expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(20000, 0);
   expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(0, 2);
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'Peaking', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('Off');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('Off');
 });

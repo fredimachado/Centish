@@ -365,3 +365,84 @@ test('the Input page retains the boost through presets and A/B', async ({ page }
   await lower.getByRole('radio', { name: 'Amp', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Lead', exact: true })).toBeVisible();
 });
+
+test('the Input EQ responds to keyboard edits, switch, endpoints, Reset, A/B and plays demo DI', async ({ page }) => {
+  await page.goto('./');
+  const lower = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
+  const compare = page.getByRole('radiogroup', { name: 'Compare A/B', exact: true });
+
+  await lower.getByRole('radio', { name: 'Input', exact: true }).click();
+  const eqToggle = page.getByRole('button', { name: 'Input EQ', exact: true });
+  const eqType = page.getByRole('radiogroup', { name: 'Type', exact: true });
+  const freq = page.getByRole('slider', { name: 'Frequency', exact: true });
+  const q = page.getByRole('slider', { name: 'Q', exact: true });
+  const gain = page.getByRole('slider', { name: 'Gain', exact: true });
+  const lowCut = page.getByRole('slider', { name: 'Low Cut', exact: true });
+  const highCut = page.getByRole('slider', { name: 'High Cut', exact: true });
+  const definition = page.getByRole('slider', { name: 'Definition', exact: true });
+  const band = page.getByRole('slider', { name: 'Input EQ band', exact: true });
+
+  await expect(eqToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(eqType.getByRole('radio', { name: 'Peaking', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(q).toHaveAttribute('aria-valuetext', '0.707');
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(lowCut).toHaveAttribute('aria-valuetext', 'Off');
+  await expect(highCut).toHaveAttribute('aria-valuetext', 'Off');
+  await expect(definition).toHaveAttribute('aria-valuetext', '0.0');
+  await expect(band).toBeVisible();
+
+  // Keyboard edits on knobs, Off endpoints, Type, and band handle.
+  await eqToggle.click();
+  await expect(eqToggle).toHaveAttribute('aria-pressed', 'true');
+  await eqType.getByRole('radio', { name: 'Low Shelf', exact: true }).click();
+  await expect(eqType.getByRole('radio', { name: 'Low Shelf', exact: true })).toHaveAttribute('aria-checked', 'true');
+
+  await lowCut.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(lowCut).not.toHaveAttribute('aria-valuetext', 'Off');
+  await page.keyboard.press('Home');
+  await expect(lowCut).toHaveAttribute('aria-valuetext', 'Off');
+  await page.keyboard.press('ArrowUp');
+  const editedLowCut = (await lowCut.getAttribute('aria-valuetext'))!;
+
+  await highCut.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(highCut).not.toHaveAttribute('aria-valuetext', 'Off');
+  await page.keyboard.press('Home');
+  await expect(highCut).toHaveAttribute('aria-valuetext', 'Off');
+
+  await band.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
+  const editedFreq = (await freq.getAttribute('aria-valuetext'))!;
+  const editedGain = (await gain.getAttribute('aria-valuetext'))!;
+  expect(editedGain).not.toBe('0.0 dB');
+
+  // Turning Input EQ off preserves settings; turning it back on restores active EQ.
+  await eqToggle.click();
+  await expect(eqToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(gain).toHaveAttribute('aria-valuetext', editedGain);
+  await expect(lowCut).toHaveAttribute('aria-valuetext', editedLowCut);
+  await eqToggle.click();
+  await expect(eqToggle).toHaveAttribute('aria-pressed', 'true');
+
+  // Compare A/B retains distinct EQ states.
+  await compare.getByRole('radio', { name: 'B', exact: true }).click();
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(eqToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(gain).toHaveAttribute('aria-valuetext', '0.0 dB');
+  await expect(lowCut).toHaveAttribute('aria-valuetext', 'Off');
+
+  await compare.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(eqToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(freq).toHaveAttribute('aria-valuetext', editedFreq);
+  await expect(gain).toHaveAttribute('aria-valuetext', editedGain);
+  await expect(lowCut).toHaveAttribute('aria-valuetext', editedLowCut);
+
+  // Demo DI reaches the output meter while Input is selected with EQ active.
+  const output = page.getByRole('progressbar', { name: 'Output peak' });
+  await page.getByRole('button', { name: 'Play' }).click();
+  await expect
+    .poll(async () => Number(await output.getAttribute('aria-valuenow')), { timeout: 20_000 })
+    .toBeGreaterThan(-40);
+});
