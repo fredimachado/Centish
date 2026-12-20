@@ -11,7 +11,7 @@ Three controls:
 | Parameter | Kind | Range | Default |
 | --- | --- | --- | --- |
 | Input Boost | switch | off, on | off |
-| Boost Type | choice | Neutral, T808, AC Boost, RCB Boost, Treble Boost | Neutral |
+| Boost Type | choice | Neutral, T808, Super OD, AC Boost, RCB Boost, Treble Boost | Neutral |
 | Boost Level | dB | 0 to 24, step 0.1 | 12 |
 
 The 24 dB ceiling and the 12 dB default are design choices.
@@ -91,6 +91,60 @@ Vout/Va = 1 + Rf*Rp / (Rb*(Zz + Rp))                               Rf 1k
 ```
 
 Full treble peaks at +21.1 dB near 1.7 kHz. Full bass-side peaks at +11.5 dB near 520 Hz.
+
+## Super OD
+
+The Boss SD-1 Super Overdrive with drive at minimum and tone at noon. Values come from General Guitar Gadgets' schematic of the circuit, and a second schematic agrees. Confidence is good, with one caveat below.
+
+### Circuit
+
+| Stage | Parts | Corner or gain |
+| --- | --- | --- |
+| Input buffer | 0.047 µF, 10 kΩ, 470 kΩ bias | High-pass at 7.05 Hz |
+| Coupling to the clipping amp | 0.018 µF into 100 kΩ to Vref | High-pass at 88.4 Hz. The TS808 has 15.9 Hz here |
+| Clipping amp, non-inverting | 4.7 kΩ + 0.047 µF to Vref. Feedback 33 kΩ + 1 MΩ drive pot | Shelf with zero at 89.8 Hz and pole at 720.5 Hz, rising 18.1 dB |
+| Pre-tone low-pass | 10 kΩ series, 0.018 µF to Vref | 884 Hz unloaded |
+| Tone, non-inverting | 20 kΩ pot between the two op-amp inputs. Wiper to 0.027 µF + 470 Ω to ground. Feedback 10 kΩ with 0.01 µF across it | At noon, with the pre-tone network: zeros at 469.3 and 3654.7 Hz, poles at 402.4, 2367.6 and 1591.5 Hz |
+| Volume | 1 µF, 4.7 kΩ, 10 kΩ pot | High-pass at 10.8 Hz |
+
+Gain of the clipping amp is `1 + (33k + P) / 4.7k`, from 8.02 with the drive pot at zero.
+
+### Transfer function
+
+Every pole and zero is real, so the whole curve is first-order sections.
+
+```text
+H(s) = HP(7.05) * HP(88.4) * (1 + s/w1)/(1 + s/w2)
+     * (1 + s/w3)/(1 + s/w4) * (1 + s/w5)/(1 + s/w6) * LP(1591.5) * HP(10.8)
+
+w1 = 2*pi*89.8      w2 = 2*pi*720.5     clipping amp's shelf
+w3 = 2*pi*469.3     w4 = 2*pi*402.4     tone stage
+w5 = 2*pi*3654.7    w6 = 2*pi*2367.6    tone stage
+```
+
+Raw peak is +13.32 dB at 932 Hz. Multiply by −13.32 dB to put the peak at 0 dB. This cascade is the full circuit, exact within 0.01 dB.
+
+The 88.4 Hz pole and the 89.8 Hz zero cancel within 0.14 dB. Dropping both leaves a first-order high-pass at 720.5 Hz in their place, which is the SD-1's bass cut in one section.
+
+The tone stage's poles and zeros at noon come from two quadratics. With `Ra = Rb = 10k`, `Rp = 5k`, `t2 = (470 + Rp) * 27n`, `tf = 10k * 10n`:
+
+```text
+zeros   tf*t2*s^2 + (tf + t2 + 10k*27n*Rp/Rb)*s + 1 = 0
+poles   10k*18n*t2*s^2 + (10k*18n + t2 + 10k*27n*Rp/Ra)*s + 1 = 0,  and s = -1/tf
+```
+
+### Reference response, peak at 0 dB
+
+| Hz | 20 | 50 | 100 | 200 | 300 | 500 | 700 | 1000 | 1500 | 2000 | 3000 | 5000 | 7000 | 10000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| dB | −27.9 | −18.6 | −12.6 | −7.0 | −4.2 | −1.4 | −0.3 | 0.0 | −0.9 | −2.4 | −5.3 | −9.8 | −12.9 | −16.1 |
+
+The band within 3 dB of the peak runs from 362 Hz to 2215 Hz. Against the T808 the hump sits higher, 932 Hz against 791 Hz, and the bass is cut harder: 1.7 dB less at 100 Hz and 3.7 dB less at 50 Hz.
+
+### Caveats
+
+- General Guitar Gadgets' schematic shows the 0.01 µF across the tone stage's 10 kΩ, and their parts list for the same board leaves it out. The schematic and a second schematic agree, so the curve includes it. Without it the 1591.5 Hz pole goes, the tone stage has one zero at 563 Hz, and 5 kHz comes out roughly 4 dB brighter.
+- Some sources describe a small capacitor across the clipping amp's feedback. With drive at minimum it would sit across 33 kΩ, which puts its pole near 48 kHz for 100 pF. It does not change this curve.
 
 ## AC Boost
 
@@ -212,7 +266,6 @@ These were looked at on the same day and are not in scope. The numbers are kept 
 | Type | Circuit | What was found | Why it is out |
 | --- | --- | --- | --- |
 | T808 Mod | TS808 with 0.1 µF in place of 0.047 µF | Shelf moves to 28.6 and 339 Hz. Peak +17.8 dB at 544 Hz, 100 Hz 8.0 dB under the peak | Several mods exist and none is the agreed one |
-| Super OD | Boss SD-1 | High-pass at 88.4 Hz, shelf from 89.8 to 720 Hz rising 18.1 dB, third-order tone stage. Peak +13.3 dB at 932 Hz, 100 Hz 12.6 dB under | Two schematics agree, but a feedback capacitor is unresolved |
 | Full OD | Fulltone Full-Drive 2 | Shelf from 87.6 to 498 Hz rising 15.1 dB, low-pass at 860 Hz. Peak +10.3 dB at 642 Hz | Hand-drawn traces, unclear pot wiring |
 | Grinder | Fortin Grind, from clone schematics | Bass at unity, about +20 dB above 500 Hz. Fits a low shelf of −19.5 dB at 270 Hz, Q 0.5, plus a +4 dB peak at 850 Hz, Q 0.7 | No trace of an original and no measurement |
 | JP-2C Shred switch | Mesa/Boogie JP-2C | The manual describes it in words only | No schematic or measurement |
@@ -227,6 +280,7 @@ These were looked at on the same day and are not in scope. The numbers are kept 
 - Aion FX, [Tracing journal: Xotic AC Booster, RC Booster and Bass RC Booster](https://aionfx.com/blog/tracing-journal-xotic-ac-booster-rc-booster-and-bass-rc-booster/), with the [AC Booster](https://aionfx.com/app/files/schematics/xotic-ac-booster-trace-schematic.png) and [RC Booster](https://aionfx.com/app/files/schematics/xotic-rc-booster-trace-schematic.png) schematics
 - Xotic, [RC Booster](https://www.xotic.us/effects/rc-booster-2/)
 - ElectroSmash, [Dallas Rangemaster analysis](https://web.archive.org/web/2023/https://www.electrosmash.com/dallas-rangemaster), archived copy
-- General Guitar Gadgets, [SD-1 schematic](https://generalguitargadgets.com/pdf/ggg_its8_sd1_sc.pdf)
+- General Guitar Gadgets, [SD-1 schematic](https://generalguitargadgets.com/pdf/ggg_its8_sd1_sc.pdf) and [parts list](https://generalguitargadgets.com/pdf/ggg_its8_sd1_bom.pdf)
+- PCBWay, [Boss SD-1 Super Overdrive schematic](https://www.pcbway.com/project/shareproject/BOSS_SD_1_Super_Overdrive_73bf1fa1.html)
 - Bernard Duur, [Fulltone Full-Drive 2 MOSFET versions](https://bernardduur.blogspot.com/2024/01/fulltone-fulldrive-2-mosfet-versions.html)
 - PedalPCB, [Triangulum](https://docs.pedalpcb.com/project/PedalPCB-Triangulum.pdf) and [Isosceles](https://docs.pedalpcb.com/project/PedalPCB-Isosceles.pdf)
