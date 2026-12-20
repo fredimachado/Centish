@@ -2,6 +2,7 @@ import { launchPlugin, rms, sine, type Vst3Plugin } from '@soundor/vitest-e2e';
 import { expect, test } from 'vitest';
 
 import { session080B } from './fixtures/centish-0.8.0-b';
+import { sessionSchema2B } from './fixtures/centish-schema-2-b';
 
 // Presets, A/B and undo in the Debug build's editor, heard through the
 // processor. The preset names are factory-presets.ts's, in its order. The
@@ -247,4 +248,139 @@ test('restoring the same 0.8.0 session twice discards intervening edits', async 
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(12);
+});
+
+test('schema 2 restores both edited boost setups', async () => {
+  const plugin = await launchPlugin();
+  await plugin.host.recreate();
+  await plugin.host.setState(sessionSchema2B());
+  await plugin.openEditor();
+
+  // B is showing: Singing Lead with Lead Drive 8.0 and disabled boost at Treble Boost / 0.0 dB.
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Singing Lead, modified')).toBeVisible();
+  expect((await plugin.parameter('Lead Drive').get()).plain).toBeCloseTo(8);
+  expect((await plugin.parameter('Volume').get()).plain).toBeCloseTo(6.5);
+  expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(2.5);
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
+  expect((await plugin.parameter('Spread').get()).plain).toBeCloseTo(8.5);
+  await expect(plugin.parameter('Cab')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(1);
+  expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(0);
+  await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
+  await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('0.0 dB');
+  const b = await sound(plugin);
+  expect(rms(b)).toBeGreaterThan(0.005);
+
+  // Switching to A restores Clean Rhythm with Treble 3.5, Lead Fat On and enabled T808 / 17.5 dB.
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'A', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
+  expect((await plugin.parameter('Treble').get()).plain).toBeCloseTo(3.5);
+  expect((await plugin.parameter('Volume').get()).plain).toBeCloseTo(4);
+  await expect(plugin.parameter('Lead Fat')).toHaveNormalizedValue(1);
+  await expect(plugin.parameter('Lead')).toHaveNormalizedValue(0);
+  expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(2.5);
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
+  await expect(plugin.parameter('Cab')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
+  await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
+  expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(17.5);
+  await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('T808');
+  await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('17.5 dB');
+  const a = await sound(plugin);
+  expect(rms(a)).toBeGreaterThan(0.005);
+  expect(change(a, b)).toBeGreaterThan(0.1);
+
+  // Undo returns to B and stops: prior session history did not come back.
+  await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, 'Singing Lead, modified')).toBeVisible();
+  await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
+  expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
+});
+
+test('native sessions can be restored repeatedly without mixing setups', async () => {
+  const cases = [
+    {
+      name: 'v0.8.0',
+      load: session080B,
+      bPreset: 'Open Crunch, modified',
+      aPreset: 'Clean Rhythm, modified',
+      bLeadDrive: 6.5,
+      aTreble: 2.5,
+      bBoostOn: 0,
+      bBoostType: 0,
+      bBoostLevel: 12,
+      aBoostOn: 0,
+      aBoostType: 0,
+      aBoostLevel: 12,
+    },
+    {
+      name: 'schema-2',
+      load: sessionSchema2B,
+      bPreset: 'Singing Lead, modified',
+      aPreset: 'Clean Rhythm, modified',
+      bLeadDrive: 8,
+      aTreble: 3.5,
+      bBoostOn: 0,
+      bBoostType: 1,
+      bBoostLevel: 0,
+      aBoostOn: 1,
+      aBoostType: 0.25,
+      aBoostLevel: 17.5,
+    },
+  ] as const;
+
+  const plugin = await launchPlugin();
+  for (const fixture of cases) {
+    const first = fixture.load();
+    const second = fixture.load();
+    // Fixture loader returns fresh buffers each time.
+    expect(first.component).not.toBe(second.component);
+    expect(first.controller).not.toBe(second.controller);
+
+    await plugin.host.recreate();
+    await plugin.host.setState(first);
+    await plugin.openEditor();
+
+    // Mutate both sides and switch away.
+    await plugin.parameter('Lead Drive').set({ plain: 1.5 });
+    await plugin.parameter('Input Boost').set(1 - fixture.bBoostOn);
+    await plugin.parameter('Boost Level').set({ plain: 22 });
+    await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+    await plugin.parameter('Treble').set({ plain: 9.5 });
+    await plugin.parameter('Input Boost').set(1 - fixture.aBoostOn);
+    await plugin.parameter('Boost Level').set({ plain: 5 });
+
+    // Negative control: truncated state is rejected by the host.
+    await plugin.host.recreate();
+    await expect(plugin.host.setState({
+      component: second.component.subarray(0, 24),
+      controller: Buffer.alloc(0),
+    })).rejects.toThrow();
+
+    // Restore again and confirm original setups and empty history.
+    await plugin.host.recreate();
+    await plugin.host.setState(second);
+    await plugin.openEditor();
+
+    await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+    await expect(presetMenu(plugin, fixture.bPreset)).toBeVisible();
+    await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
+    expect((await plugin.parameter('Lead Drive').get()).plain).toBeCloseTo(fixture.bLeadDrive);
+    await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(fixture.bBoostOn);
+    await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(fixture.bBoostType);
+    expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(fixture.bBoostLevel);
+
+    await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+    await expect(presetMenu(plugin, fixture.aPreset)).toBeVisible();
+    expect((await plugin.parameter('Treble').get()).plain).toBeCloseTo(fixture.aTreble);
+    await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(fixture.aBoostOn);
+    await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(fixture.aBoostType);
+    expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(fixture.aBoostLevel);
+  }
 });
