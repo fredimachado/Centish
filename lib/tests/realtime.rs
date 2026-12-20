@@ -340,6 +340,14 @@ fn retargeting_and_resting_input_eq_does_not_allocate() {
                 .parameter("inLowCut", 220.)
                 .parameter("inHighCut", 6000.)
                 .parameter("definition", 4.)
+                .parameter("rightInEq", 1.)
+                .parameter("rightInEqType", 2.)
+                .parameter("rightInEqFreq", 2400.)
+                .parameter("rightInEqQ", 2.2)
+                .parameter("rightInEqGain", -7.)
+                .parameter("rightInLowCut", 140.)
+                .parameter("rightInHighCut", 4800.)
+                .parameter("rightDefinition", -5.)
                 .build();
 
             let mut offset = 0usize;
@@ -387,6 +395,29 @@ fn retargeting_and_resting_input_eq_does_not_allocate() {
                 ("inLowCut", 20., 1),
                 // Wake from rest, settle, and resample.
                 ("inEq", 1., 4800),
+                // Independently move Right EQ while Left runs, rest Right, sleep/wake Double,
+                // then rest both sides and edit both while resting.
+                ("rightInEqType", 0., 16),
+                ("rightInEqFreq", 600., 32),
+                ("rightInEqQ", 3.4, 63),
+                ("rightInEqGain", 10., 16),
+                ("rightInLowCut", 320., 32),
+                ("rightInHighCut", 3500., 1),
+                ("rightDefinition", 7., 63),
+                ("rightInEqType", 1., 8000),
+                ("rightInEq", 0., 4800),
+                ("rightInEqType", 2., 32),
+                ("rightInEqGain", -11., 16),
+                ("double", 0., 3600),
+                ("rightInEq", 1., 64),
+                ("rightInEqFreq", 1900., 32),
+                ("double", 1., 1024),
+                ("inEq", 0., 64),
+                ("rightInEq", 0., 4800),
+                ("inEqFreq", 1200., 32),
+                ("rightInEqFreq", 2800., 32),
+                ("inEq", 1., 64),
+                ("rightInEq", 1., 1024),
                 ("oversampling", 2., 1024),
                 ("oversampling", 0., 1024),
             ] {
@@ -400,6 +431,8 @@ fn retargeting_and_resting_input_eq_does_not_allocate() {
             assert_eq!(allocs, 0, "{layout} {block_size} reset");
             processor.set_parameter("inEqType", 1.);
             processor.set_parameter("inEqGain", 6.);
+            processor.set_parameter("rightInEqType", 2.);
+            processor.set_parameter("rightInEqGain", -8.);
             processor.process(&[Vec::<f32>::new()]);
             assert_eq!(processor.allocations(), 0, "{layout} {block_size} empty");
             run(&mut processor, &mut offset, 512, "restart");

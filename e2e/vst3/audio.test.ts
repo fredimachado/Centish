@@ -475,3 +475,161 @@ test('host automation routes both boost sets independently', async () => {
   expect(afterRightOff[1]!).toBeCloseToAudio(refOff[1]!);
   expect(change(afterRightOff[1]!, refRight[1]!)).toBeGreaterThan(0.05);
 });
+
+test('host automation routes both EQ sets independently', async () => {
+  const low = sine(110, { seconds: 0.5, amplitude: 0.12 });
+  const mid = sine(1000, { seconds: 0.5, amplitude: 0.08 });
+  const high = sine(4500, { seconds: 0.5, amplitude: 0.06 });
+  const input = low.map((v, i) => v + mid[i]! + high[i]!);
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+  const host = await launchHost();
+  const params = await host.getParameters();
+  const idOf = (title: string) => {
+    const found = params.find((entry) => entry.title === title);
+    expect(found, `missing host parameter ${title}`).toBeDefined();
+    return found!.id;
+  };
+  const ids = {
+    double: idOf('Double'),
+    lOn: idOf('Input EQ'),
+    lType: idOf('EQ Type'),
+    lFreq: idOf('EQ Frequency'),
+    lQ: idOf('EQ Q'),
+    lGain: idOf('EQ Gain'),
+    lLow: idOf('Low Cut'),
+    lHigh: idOf('High Cut'),
+    lDef: idOf('Definition'),
+    rOn: idOf('Input EQ R'),
+    rType: idOf('EQ Type R'),
+    rFreq: idOf('EQ Frequency R'),
+    rQ: idOf('EQ Q R'),
+    rGain: idOf('EQ Gain R'),
+    rLow: idOf('Low Cut R'),
+    rHigh: idOf('High Cut R'),
+    rDef: idOf('Definition R'),
+  };
+  expect(new Set(Object.values(ids)).size).toBe(17);
+
+  type EqNorm = {
+    on: number;
+    type: number;
+    freq: number;
+    q: number;
+    gain: number;
+    low: number;
+    high: number;
+    def: number;
+  };
+  const leftCfg: EqNorm = {
+    on: 1,
+    type: 0.5, // Low Shelf
+    freq: 0.45,
+    q: 0.4,
+    gain: 0.9, // strong boost
+    low: 0.35,
+    high: 0.85,
+    def: 0.8,
+  };
+  const rightCfg: EqNorm = {
+    on: 1,
+    type: 1.0, // High Shelf
+    freq: 0.72,
+    q: 0.75,
+    gain: 0.1, // strong cut
+    low: 0.1,
+    high: 0.55,
+    def: 0.15,
+  };
+  const rightAlt: EqNorm = {
+    on: 0,
+    type: 0,
+    freq: 0.5,
+    q: 0.5,
+    gain: 0.5,
+    low: 0,
+    high: 1,
+    def: 0.5,
+  };
+
+  const renderSymmetric = async (cfg: EqNorm) => {
+    const refHost = await launchHost();
+    const refParams = await refHost.getParameters();
+    const refId = (title: string) => refParams.find((entry) => entry.title === title)!.id;
+    const changes = [
+      { id: refId('Double'), value: 1, frameOffset: 0 },
+      { id: refId('Input EQ'), value: cfg.on, frameOffset: 0 },
+      { id: refId('EQ Type'), value: cfg.type, frameOffset: 0 },
+      { id: refId('EQ Frequency'), value: cfg.freq, frameOffset: 0 },
+      { id: refId('EQ Q'), value: cfg.q, frameOffset: 0 },
+      { id: refId('EQ Gain'), value: cfg.gain, frameOffset: 0 },
+      { id: refId('Low Cut'), value: cfg.low, frameOffset: 0 },
+      { id: refId('High Cut'), value: cfg.high, frameOffset: 0 },
+      { id: refId('Definition'), value: cfg.def, frameOffset: 0 },
+      { id: refId('Input EQ R'), value: cfg.on, frameOffset: 0 },
+      { id: refId('EQ Type R'), value: cfg.type, frameOffset: 0 },
+      { id: refId('EQ Frequency R'), value: cfg.freq, frameOffset: 0 },
+      { id: refId('EQ Q R'), value: cfg.q, frameOffset: 0 },
+      { id: refId('EQ Gain R'), value: cfg.gain, frameOffset: 0 },
+      { id: refId('Low Cut R'), value: cfg.low, frameOffset: 0 },
+      { id: refId('High Cut R'), value: cfg.high, frameOffset: 0 },
+      { id: refId('Definition R'), value: cfg.def, frameOffset: 0 },
+    ];
+    await refHost.reset();
+    return (await refHost.process({ inputs: [[input]], parameterChanges: changes })).outputs[0]!;
+  };
+
+  await host.reset();
+  const asym = (
+    await host.process({
+      inputs: [[input]],
+      parameterChanges: [
+        { id: ids.double, value: 1, frameOffset: 0 },
+        { id: ids.lOn, value: leftCfg.on, frameOffset: 0 },
+        { id: ids.lType, value: leftCfg.type, frameOffset: 0 },
+        { id: ids.lFreq, value: leftCfg.freq, frameOffset: 0 },
+        { id: ids.lQ, value: leftCfg.q, frameOffset: 0 },
+        { id: ids.lGain, value: leftCfg.gain, frameOffset: 0 },
+        { id: ids.lLow, value: leftCfg.low, frameOffset: 0 },
+        { id: ids.lHigh, value: leftCfg.high, frameOffset: 0 },
+        { id: ids.lDef, value: leftCfg.def, frameOffset: 0 },
+        { id: ids.rOn, value: rightCfg.on, frameOffset: 0 },
+        { id: ids.rType, value: rightCfg.type, frameOffset: 0 },
+        { id: ids.rFreq, value: rightCfg.freq, frameOffset: 0 },
+        { id: ids.rQ, value: rightCfg.q, frameOffset: 0 },
+        { id: ids.rGain, value: rightCfg.gain, frameOffset: 0 },
+        { id: ids.rLow, value: rightCfg.low, frameOffset: 0 },
+        { id: ids.rHigh, value: rightCfg.high, frameOffset: 0 },
+        { id: ids.rDef, value: rightCfg.def, frameOffset: 0 },
+      ],
+    })
+  ).outputs[0]!;
+
+  const refLeft = await renderSymmetric(leftCfg);
+  const refRight = await renderSymmetric(rightCfg);
+  const refOff = await renderSymmetric(rightAlt);
+  expect(change(refLeft[1]!, refRight[1]!)).toBeGreaterThan(0.05);
+  expect(asym[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(asym[1]!).toBeCloseToAudio(refRight[1]!);
+
+  // Automate ONLY Right off via host ParamIDs: Left stays identical, Right matches Off.
+  await host.reset();
+  const afterRightOff = (
+    await host.process({
+      inputs: [[input]],
+      parameterChanges: [
+        { id: ids.rOn, value: rightAlt.on, frameOffset: 0 },
+        { id: ids.rType, value: rightAlt.type, frameOffset: 0 },
+        { id: ids.rFreq, value: rightAlt.freq, frameOffset: 0 },
+        { id: ids.rQ, value: rightAlt.q, frameOffset: 0 },
+        { id: ids.rGain, value: rightAlt.gain, frameOffset: 0 },
+        { id: ids.rLow, value: rightAlt.low, frameOffset: 0 },
+        { id: ids.rHigh, value: rightAlt.high, frameOffset: 0 },
+        { id: ids.rDef, value: rightAlt.def, frameOffset: 0 },
+      ],
+    })
+  ).outputs[0]!;
+  expect(afterRightOff[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(afterRightOff[1]!).toBeCloseToAudio(refOff[1]!);
+  expect(change(afterRightOff[1]!, refRight[1]!)).toBeGreaterThan(0.05);
+});

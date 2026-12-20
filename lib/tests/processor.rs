@@ -2876,6 +2876,9 @@ fn off_input_eq_ignores_every_stored_setting() {
         .parameter("inputBoost", 1.)
         .parameter("boostType", 1.)
         .parameter("boostLevel", 12.)
+        .parameter("rightInputBoost", 1.)
+        .parameter("rightBoostType", 1.)
+        .parameter("rightBoostLevel", 12.)
         .build()
         .process(&[&x]);
 
@@ -2884,6 +2887,9 @@ fn off_input_eq_ignores_every_stored_setting() {
         .parameter("inputBoost", 1.)
         .parameter("boostType", 1.)
         .parameter("boostLevel", 12.)
+        .parameter("rightInputBoost", 1.)
+        .parameter("rightBoostType", 1.)
+        .parameter("rightBoostLevel", 12.)
         .parameter("inEq", 0.)
         .parameter("inEqType", 2.)
         .parameter("inEqFreq", 400.)
@@ -2892,6 +2898,14 @@ fn off_input_eq_ignores_every_stored_setting() {
         .parameter("inLowCut", 800.)
         .parameter("inHighCut", 1200.)
         .parameter("definition", -10.)
+        .parameter("rightInEq", 0.)
+        .parameter("rightInEqType", 1.)
+        .parameter("rightInEqFreq", 3000.)
+        .parameter("rightInEqQ", 3.5)
+        .parameter("rightInEqGain", -12.)
+        .parameter("rightInLowCut", 500.)
+        .parameter("rightInHighCut", 2000.)
+        .parameter("rightDefinition", 10.)
         .build();
     let y1 = p.process(&[&x[..4000]]);
     // Further live edits while resting cannot alter a single sample.
@@ -2902,6 +2916,13 @@ fn off_input_eq_ignores_every_stored_setting() {
     p.set_parameter("inLowCut", 20.);
     p.set_parameter("inHighCut", 20_000.);
     p.set_parameter("definition", 10.);
+    p.set_parameter("rightInEqType", 2.);
+    p.set_parameter("rightInEqFreq", 500.);
+    p.set_parameter("rightInEqQ", 4.);
+    p.set_parameter("rightInEqGain", 12.);
+    p.set_parameter("rightInLowCut", 700.);
+    p.set_parameter("rightInHighCut", 1500.);
+    p.set_parameter("rightDefinition", -10.);
     let y2 = p.process(&[&x[4000..]]);
     for ch in 0..2 {
         let mut combined = y1[ch].clone();
@@ -2921,6 +2942,7 @@ fn neutral_input_eq_does_not_change_a_sample() {
                     .parameter("oversampling", os)
                     .parameter("double", double)
                     .parameter("inEq", 0.)
+                    .parameter("rightInEq", 0.)
                     .build()
                     .process(&[&x]);
                 for kind in InEqType::ALL {
@@ -2936,6 +2958,14 @@ fn neutral_input_eq_does_not_change_a_sample() {
                         .parameter("inLowCut", 20.)
                         .parameter("inHighCut", 20_000.)
                         .parameter("definition", 0.)
+                        .parameter("rightInEq", 1.)
+                        .parameter("rightInEqType", f64::from(kind.index()))
+                        .parameter("rightInEqFreq", 640.)
+                        .parameter("rightInEqQ", 3.5)
+                        .parameter("rightInEqGain", 0.)
+                        .parameter("rightInLowCut", 20.)
+                        .parameter("rightInHighCut", 20_000.)
+                        .parameter("rightDefinition", 0.)
                         .build()
                         .process(&[&x]);
                     assert_eq!(on, off, "rate {rate} os {os} double {double} kind {kind:?}");
@@ -2961,6 +2991,11 @@ fn switching_input_eq_type_is_smooth_and_settles() {
                 .parameter("inEqFreq", 600.)
                 .parameter("inEqQ", 1.5)
                 .parameter("inEqGain", g)
+                .parameter("rightInEq", 1.)
+                .parameter("rightInEqType", kind)
+                .parameter("rightInEqFreq", 600.)
+                .parameter("rightInEqQ", 1.5)
+                .parameter("rightInEqGain", g)
                 .build()
         };
         let steady = [0., 1., 2.].map(|k| create(k, gain).process(&[&x]));
@@ -2969,6 +3004,7 @@ fn switching_input_eq_type_is_smooth_and_settles() {
             let mut p = create(from as f64, gain);
             let head = p.process(&[&x[..split]]);
             p.set_parameter("inEqType", to as f64);
+            p.set_parameter("rightInEqType", to as f64);
             let tail = p.process(&[&x[split..]]);
             assert!(
                 tail.iter()
@@ -3049,10 +3085,20 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
         .parameter("inLowCut", 200.)
         .parameter("inHighCut", 6000.)
         .parameter("definition", 4.)
+        .parameter("rightInEq", 1.)
+        .parameter("rightInEqType", 0.)
+        .parameter("rightInEqFreq", 800.)
+        .parameter("rightInEqQ", 2.0)
+        .parameter("rightInEqGain", 9.)
+        .parameter("rightInLowCut", 200.)
+        .parameter("rightInHighCut", 6000.)
+        .parameter("rightDefinition", 4.)
         .build();
     p.process(&[&x[..1024]]);
     p.set_parameter("inEq", 0.);
     p.set_parameter("inEqType", 1.);
+    p.set_parameter("rightInEq", 0.);
+    p.set_parameter("rightInEqType", 1.);
     p.process(&[&x[1024..1088]]); // mid-fade
     p.reset();
     p.set_parameter("inEq", 1.);
@@ -3063,6 +3109,14 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
     p.set_parameter("inLowCut", 320.);
     p.set_parameter("inHighCut", 9000.);
     p.set_parameter("definition", -5.);
+    p.set_parameter("rightInEq", 1.);
+    p.set_parameter("rightInEqType", 2.);
+    p.set_parameter("rightInEqFreq", 2400.);
+    p.set_parameter("rightInEqQ", 1.2);
+    p.set_parameter("rightInEqGain", -6.);
+    p.set_parameter("rightInLowCut", 320.);
+    p.set_parameter("rightInHighCut", 9000.);
+    p.set_parameter("rightDefinition", -5.);
     p.set_parameter("oversampling", 2.);
     p.set_parameter("double", 1.);
     p.set_parameter("spread", 14.);
@@ -3082,6 +3136,14 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
         .parameter("inLowCut", 320.)
         .parameter("inHighCut", 9000.)
         .parameter("definition", -5.)
+        .parameter("rightInEq", 1.)
+        .parameter("rightInEqType", 2.)
+        .parameter("rightInEqFreq", 2400.)
+        .parameter("rightInEqQ", 1.2)
+        .parameter("rightInEqGain", -6.)
+        .parameter("rightInLowCut", 320.)
+        .parameter("rightInHighCut", 9000.)
+        .parameter("rightDefinition", -5.)
         .parameter("oversampling", 2.)
         .parameter("double", 1.)
         .parameter("spread", 14.)
@@ -3092,6 +3154,7 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
     // Active EQ -> reset -> On->Off restart starts immediately dry.
     p.reset();
     p.set_parameter("inEq", 0.);
+    p.set_parameter("rightInEq", 0.);
     p.process(&[Vec::<f32>::new()]);
     let restarted_off = p.process(&[&x]);
     let fresh_off = amp()
@@ -3104,6 +3167,14 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
         .parameter("inLowCut", 320.)
         .parameter("inHighCut", 9000.)
         .parameter("definition", -5.)
+        .parameter("rightInEq", 0.)
+        .parameter("rightInEqType", 2.)
+        .parameter("rightInEqFreq", 2400.)
+        .parameter("rightInEqQ", 1.2)
+        .parameter("rightInEqGain", -6.)
+        .parameter("rightInLowCut", 320.)
+        .parameter("rightInHighCut", 9000.)
+        .parameter("rightDefinition", -5.)
         .parameter("oversampling", 2.)
         .parameter("double", 1.)
         .parameter("spread", 14.)
@@ -3116,6 +3187,9 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
     p.set_parameter("inEq", 1.);
     p.set_parameter("inEqType", 1.);
     p.set_parameter("inEqGain", 8.);
+    p.set_parameter("rightInEq", 1.);
+    p.set_parameter("rightInEqType", 1.);
+    p.set_parameter("rightInEqGain", 8.);
     let restarted_on = p.process(&[&x]);
     let fresh_on = amp()
         .sample_rate(rate)
@@ -3127,6 +3201,14 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
         .parameter("inLowCut", 320.)
         .parameter("inHighCut", 9000.)
         .parameter("definition", -5.)
+        .parameter("rightInEq", 1.)
+        .parameter("rightInEqType", 1.)
+        .parameter("rightInEqFreq", 2400.)
+        .parameter("rightInEqQ", 1.2)
+        .parameter("rightInEqGain", 8.)
+        .parameter("rightInLowCut", 320.)
+        .parameter("rightInHighCut", 9000.)
+        .parameter("rightDefinition", -5.)
         .parameter("oversampling", 2.)
         .parameter("double", 1.)
         .parameter("spread", 14.)
@@ -3156,6 +3238,14 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
                 .parameter("inLowCut", 220.)
                 .parameter("inHighCut", 7500.)
                 .parameter("definition", 4.)
+                .parameter("rightInEq", 1.)
+                .parameter("rightInEqType", 0.)
+                .parameter("rightInEqFreq", 800.)
+                .parameter("rightInEqQ", 1.8)
+                .parameter("rightInEqGain", 6.)
+                .parameter("rightInLowCut", 220.)
+                .parameter("rightInHighCut", 7500.)
+                .parameter("rightDefinition", 4.)
         };
         let mut baseline = Vec::new();
         for size in [4096, 127, 1] {
@@ -3220,6 +3310,14 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
                     .parameter("inLowCut", 220.)
                     .parameter("inHighCut", 7500.)
                     .parameter("definition", 4.)
+                    .parameter("rightInEq", 1.)
+                    .parameter("rightInEqType", f64::from(kind.index()))
+                    .parameter("rightInEqFreq", 800.)
+                    .parameter("rightInEqQ", 1.8)
+                    .parameter("rightInEqGain", 6.)
+                    .parameter("rightInLowCut", 220.)
+                    .parameter("rightInHighCut", 7500.)
+                    .parameter("rightDefinition", 4.)
                     .build();
                 assert!(
                     p.process(&[vec![0.; 512]])
@@ -3253,6 +3351,14 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
             .parameter("inLowCut", 180.)
             .parameter("inHighCut", 8000.)
             .parameter("definition", 3.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 1.)
+            .parameter("rightInEqFreq", 600.)
+            .parameter("rightInEqQ", 1.4)
+            .parameter("rightInEqGain", 6.)
+            .parameter("rightInLowCut", 180.)
+            .parameter("rightInHighCut", 8000.)
+            .parameter("rightDefinition", 3.)
             .build()
     };
     let steady = [0., 1., 2.].map(|os| create(os).process(&[&long]));
@@ -3291,16 +3397,23 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
         .parameter("inEqType", 0.)
         .parameter("inEqFreq", 800.)
         .parameter("inEqGain", 9.)
+        .parameter("rightInEq", 1.)
+        .parameter("rightInEqType", 0.)
+        .parameter("rightInEqFreq", 800.)
+        .parameter("rightInEqGain", 9.)
         .build();
     p.process(&[&x]);
     p.set_parameter("double", 0.);
     p.process(&[&x]); // voice 2 rests
     p.set_parameter("inEqType", 2.);
+    p.set_parameter("rightInEqType", 2.);
     let swap_n = shape_swap_frames(48000., 9.);
     p.process(&[&chord(48000., swap_n)]); // full shape transition while voice 2 rests
     p.set_parameter("inEq", 0.);
+    p.set_parameter("rightInEq", 0.);
     p.process(&[&x]); // global disable while voice 2 rests
     p.set_parameter("inEq", 1.);
+    p.set_parameter("rightInEq", 1.);
     p.set_parameter("double", 1.);
     let woken = p.process(&[&bright_chord(48000., 9600)]);
     assert!(
@@ -3323,6 +3436,9 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
                     .parameter("inputBoost", 1.)
                     .parameter("boostType", 1.)
                     .parameter("boostLevel", 24.)
+                    .parameter("rightInputBoost", 1.)
+                    .parameter("rightBoostType", 1.)
+                    .parameter("rightBoostLevel", 24.)
                     .parameter("inEq", 1.)
                     .parameter("inEqType", kind)
                     .parameter("inEqFreq", 1200.)
@@ -3331,6 +3447,14 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
                     .parameter("inLowCut", 300.)
                     .parameter("inHighCut", 4000.)
                     .parameter("definition", def)
+                    .parameter("rightInEq", 1.)
+                    .parameter("rightInEqType", kind)
+                    .parameter("rightInEqFreq", 1200.)
+                    .parameter("rightInEqQ", 4.)
+                    .parameter("rightInEqGain", gain)
+                    .parameter("rightInLowCut", 300.)
+                    .parameter("rightInHighCut", 4000.)
+                    .parameter("rightDefinition", def)
                     .build();
                 assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
                 let mut bad = square(rate as f32, 6000);
@@ -3366,6 +3490,9 @@ fn check_active_input_eq_tail_and_settle(kind: f64, gain: f64, def: f64) {
                     .parameter("inputBoost", 1.)
                     .parameter("boostType", 1.)
                     .parameter("boostLevel", 24.)
+                    .parameter("rightInputBoost", 1.)
+                    .parameter("rightBoostType", 1.)
+                    .parameter("rightBoostLevel", 24.)
                     .parameter("inEq", 1.)
                     .parameter("inEqType", kind)
                     .parameter("inEqFreq", 1200.)
@@ -3374,6 +3501,14 @@ fn check_active_input_eq_tail_and_settle(kind: f64, gain: f64, def: f64) {
                     .parameter("inLowCut", 300.)
                     .parameter("inHighCut", 4000.)
                     .parameter("definition", def)
+                    .parameter("rightInEq", 1.)
+                    .parameter("rightInEqType", kind)
+                    .parameter("rightInEqFreq", 1200.)
+                    .parameter("rightInEqQ", 4.)
+                    .parameter("rightInEqGain", gain)
+                    .parameter("rightInLowCut", 300.)
+                    .parameter("rightInHighCut", 4000.)
+                    .parameter("rightDefinition", def)
                     .build();
                 p.process(&[square(rate as f32, 12000)]);
                 let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
@@ -3433,6 +3568,14 @@ fn subsonic_high_q_peaking_input_eq_stays_bounded_and_settles_within_five_second
                     .parameter("inLowCut", 20.)
                     .parameter("inHighCut", 20_000.)
                     .parameter("definition", 0.)
+                    .parameter("rightInEq", 1.)
+                    .parameter("rightInEqType", 0.)
+                    .parameter("rightInEqFreq", 20.)
+                    .parameter("rightInEqQ", 4.)
+                    .parameter("rightInEqGain", 12.)
+                    .parameter("rightInLowCut", 20.)
+                    .parameter("rightInHighCut", 20_000.)
+                    .parameter("rightDefinition", 0.)
                     .build();
                 let driven = p.process(&[&burst]);
                 assert!(
@@ -3462,4 +3605,542 @@ fn subsonic_high_q_peaking_input_eq_stays_bounded_and_settles_within_five_second
         }
     }
     assert!(residue.is_empty(), "{}", residue.join("\n"));
+}
+
+#[test]
+fn input_eq_sides_match_independent_renders() {
+    type EqCfg = (bool, f64, f64, f64, f64, f64, f64, f64);
+    let run_pair = |rate: f64, left: EqCfg, right: EqCfg, x: &[f32]| -> Vec<Vec<f32>> {
+        amp()
+            .sample_rate(rate)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inEq", f64::from(u8::from(left.0)))
+            .parameter("inEqType", left.1)
+            .parameter("inEqFreq", left.2)
+            .parameter("inEqQ", left.3)
+            .parameter("inEqGain", left.4)
+            .parameter("inLowCut", left.5)
+            .parameter("inHighCut", left.6)
+            .parameter("definition", left.7)
+            .parameter("rightInEq", f64::from(u8::from(right.0)))
+            .parameter("rightInEqType", right.1)
+            .parameter("rightInEqFreq", right.2)
+            .parameter("rightInEqQ", right.3)
+            .parameter("rightInEqGain", right.4)
+            .parameter("rightInLowCut", right.5)
+            .parameter("rightInHighCut", right.6)
+            .parameter("rightDefinition", right.7)
+            .build()
+            .process(&[x])
+    };
+    let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+
+    for rate in [32000., 48000., 96000.] {
+        let frames = (rate * 0.1) as usize;
+        let x = bright_chord(rate as f32, frames);
+
+        // All four enable combinations with opposing shapes, gains, cuts and Definition.
+        for l_on in [false, true] {
+            for r_on in [false, true] {
+                let l = (l_on, 1., 600., 1.8, 10., 280., 7500., 6.);
+                let r = (r_on, 2., 2400., 2.6, -10., 90., 3200., -7.);
+                let asym = run_pair(rate, l, r, &x);
+                let ref_l = run_pair(rate, l, l, &x);
+                let ref_r = run_pair(rate, r, r, &x);
+                assert!(rms(&ref_l[0]) > 0.01 && rms(&ref_r[1]) > 0.01);
+                if l_on || r_on {
+                    assert!(
+                        relative(&ref_l[0][frames / 3..], &ref_r[0][frames / 3..]) > 0.05,
+                        "rate={rate} ({l_on},{r_on}): symmetric references must differ"
+                    );
+                }
+                assert!(
+                    bits_eq(&asym[0], &ref_l[0]),
+                    "rate={rate} ({l_on},{r_on}) ch 0"
+                );
+                assert!(
+                    bits_eq(&asym[1], &ref_r[1]),
+                    "rate={rate} ({l_on},{r_on}) ch 1"
+                );
+            }
+        }
+    }
+
+    // All three EQ types paired asymmetrically with opposing gains, cuts and Definition.
+    let x = bright_chord(48000., 6000);
+    for l_kind in [0., 1., 2.] {
+        let r_kind = (l_kind + 1.) % 3.;
+        let l = (true, l_kind, 750., 1.6, 11., 260., 12_000., 5.);
+        let r = (true, r_kind, 2200., 2.4, -11., 20., 3500., -6.);
+        let asym = run_pair(48000., l, r, &x);
+        let ref_l = run_pair(48000., l, l, &x);
+        let ref_r = run_pair(48000., r, r, &x);
+        assert!(relative(&ref_l[0][2000..], &ref_r[0][2000..]) > 0.05);
+        assert!(
+            bits_eq(&asym[0], &ref_l[0]),
+            "types ({l_kind},{r_kind}) ch 0"
+        );
+        assert!(
+            bits_eq(&asym[1], &ref_r[1]),
+            "types ({l_kind},{r_kind}) ch 1"
+        );
+    }
+}
+
+#[test]
+fn boost_and_eq_route_independently() {
+    let x = bright_chord(48000., 4800);
+    let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+    let run = |lb: bool, le: bool, rb: bool, re: bool| -> Vec<Vec<f32>> {
+        amp()
+            .sample_rate(48000.)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", f64::from(u8::from(lb)))
+            .parameter("boostType", 1.)
+            .parameter("boostLevel", 16.)
+            .parameter("inEq", f64::from(u8::from(le)))
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 650.)
+            .parameter("inEqQ", 1.8)
+            .parameter("inEqGain", 9.)
+            .parameter("inLowCut", 240.)
+            .parameter("inHighCut", 8000.)
+            .parameter("definition", 5.)
+            .parameter("rightInputBoost", f64::from(u8::from(rb)))
+            .parameter("rightBoostType", 4.)
+            .parameter("rightBoostLevel", 9.)
+            .parameter("rightInEq", f64::from(u8::from(re)))
+            .parameter("rightInEqType", 2.)
+            .parameter("rightInEqFreq", 2500.)
+            .parameter("rightInEqQ", 2.2)
+            .parameter("rightInEqGain", -9.)
+            .parameter("rightInLowCut", 100.)
+            .parameter("rightInHighCut", 3800.)
+            .parameter("rightDefinition", -6.)
+            .build()
+            .process(&[&x])
+    };
+    let sym_left_cfg = |b: bool, e: bool| -> Vec<Vec<f32>> {
+        amp()
+            .sample_rate(48000.)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", f64::from(u8::from(b)))
+            .parameter("boostType", 1.)
+            .parameter("boostLevel", 16.)
+            .parameter("inEq", f64::from(u8::from(e)))
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 650.)
+            .parameter("inEqQ", 1.8)
+            .parameter("inEqGain", 9.)
+            .parameter("inLowCut", 240.)
+            .parameter("inHighCut", 8000.)
+            .parameter("definition", 5.)
+            .parameter("rightInputBoost", f64::from(u8::from(b)))
+            .parameter("rightBoostType", 1.)
+            .parameter("rightBoostLevel", 16.)
+            .parameter("rightInEq", f64::from(u8::from(e)))
+            .parameter("rightInEqType", 1.)
+            .parameter("rightInEqFreq", 650.)
+            .parameter("rightInEqQ", 1.8)
+            .parameter("rightInEqGain", 9.)
+            .parameter("rightInLowCut", 240.)
+            .parameter("rightInHighCut", 8000.)
+            .parameter("rightDefinition", 5.)
+            .build()
+            .process(&[&x])
+    };
+    let sym_right_cfg = |b: bool, e: bool| -> Vec<Vec<f32>> {
+        amp()
+            .sample_rate(48000.)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", f64::from(u8::from(b)))
+            .parameter("boostType", 4.)
+            .parameter("boostLevel", 9.)
+            .parameter("inEq", f64::from(u8::from(e)))
+            .parameter("inEqType", 2.)
+            .parameter("inEqFreq", 2500.)
+            .parameter("inEqQ", 2.2)
+            .parameter("inEqGain", -9.)
+            .parameter("inLowCut", 100.)
+            .parameter("inHighCut", 3800.)
+            .parameter("definition", -6.)
+            .parameter("rightInputBoost", f64::from(u8::from(b)))
+            .parameter("rightBoostType", 4.)
+            .parameter("rightBoostLevel", 9.)
+            .parameter("rightInEq", f64::from(u8::from(e)))
+            .parameter("rightInEqType", 2.)
+            .parameter("rightInEqFreq", 2500.)
+            .parameter("rightInEqQ", 2.2)
+            .parameter("rightInEqGain", -9.)
+            .parameter("rightInLowCut", 100.)
+            .parameter("rightInHighCut", 3800.)
+            .parameter("rightDefinition", -6.)
+            .build()
+            .process(&[&x])
+    };
+
+    // Precompute the 4 single-side references per side and confirm all 4 states differ.
+    let left_refs = [
+        sym_left_cfg(false, false),
+        sym_left_cfg(true, false),
+        sym_left_cfg(false, true),
+        sym_left_cfg(true, true),
+    ];
+    let right_refs = [
+        sym_right_cfg(false, false),
+        sym_right_cfg(true, false),
+        sym_right_cfg(false, true),
+        sym_right_cfg(true, true),
+    ];
+    for i in 0..4 {
+        for j in (i + 1)..4 {
+            assert!(relative(&left_refs[i][0][1500..], &left_refs[j][0][1500..]) > 0.03);
+            assert!(relative(&right_refs[i][1][1500..], &right_refs[j][1][1500..]) > 0.03);
+        }
+    }
+
+    // All 16 enable combinations match their respective single-side complete Input references.
+    for mask in 0..16usize {
+        let lb = mask & 1 != 0;
+        let le = mask & 2 != 0;
+        let rb = mask & 4 != 0;
+        let re = mask & 8 != 0;
+        let out = run(lb, le, rb, re);
+        let li = usize::from(lb) | (usize::from(le) << 1);
+        let ri = usize::from(rb) | (usize::from(re) << 1);
+        assert!(bits_eq(&out[0], &left_refs[li][0]), "mask={mask:04b} ch 0");
+        assert!(bits_eq(&out[1], &right_refs[ri][1]), "mask={mask:04b} ch 1");
+    }
+}
+
+#[test]
+fn double_off_ignores_all_right_input_edits() {
+    let x = bright_chord(48000., 12000);
+    let make = || {
+        amp()
+            .sample_rate(48000.)
+            .parameter("double", 0.)
+            .parameter("gate", -40.)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", 1.)
+            .parameter("boostLevel", 12.)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 650.)
+            .parameter("inEqQ", 1.8)
+            .parameter("inEqGain", 7.)
+            .parameter("inLowCut", 200.)
+            .parameter("inHighCut", 7500.)
+            .parameter("definition", 4.)
+            .build()
+    };
+    let mut base = make();
+    let mut edited = make();
+
+    let right_moves: &[&[(&str, f64)]] = &[
+        &[
+            ("rightInputBoost", 1.),
+            ("rightBoostType", 4.),
+            ("rightBoostLevel", 24.),
+            ("rightInEq", 1.),
+            ("rightInEqType", 2.),
+            ("rightInEqFreq", 2800.),
+            ("rightInEqQ", 3.8),
+            ("rightInEqGain", -12.),
+            ("rightInLowCut", 600.),
+            ("rightInHighCut", 1800.),
+            ("rightDefinition", -10.),
+        ],
+        &[
+            ("rightInEqType", 0.),
+            ("rightInEqFreq", 400.),
+            ("rightInEqGain", 12.),
+            ("rightInLowCut", 20.),
+            ("rightInHighCut", 20_000.),
+            ("rightDefinition", 10.),
+        ],
+        &[("rightInputBoost", 0.), ("rightInEq", 0.)],
+        &[
+            ("rightInputBoost", 1.),
+            ("rightInEq", 1.),
+            ("rightInEqType", 1.),
+        ],
+    ];
+    let step_n = x.len() / right_moves.len();
+    for (i, moves) in right_moves.iter().enumerate() {
+        for &(id, val) in *moves {
+            edited.set_parameter(id, val);
+        }
+        let chunk = &x[i * step_n..(i + 1) * step_n];
+        let a = base.process(&[chunk]);
+        let b = edited.process(&[chunk]);
+        assert!(rms(&a[0]) > 0.01);
+        for ch in 0..2 {
+            assert!(
+                a[ch]
+                    .iter()
+                    .zip(&b[ch])
+                    .all(|(u, v)| u.to_bits() == v.to_bits()),
+                "step {i} ch {ch}: Right edit audible while Double off"
+            );
+        }
+        assert_eq!(base.stream("inputPeak"), edited.stream("inputPeak"));
+        assert_eq!(base.stream("outputPeak"), edited.stream("outputPeak"));
+        assert_eq!(base.stream("gateGain"), edited.stream("gateGain"));
+    }
+
+    // Also after reset with radical Right EQ-only edits (boost kept equal/Off), Double off output
+    // stays bit-identical, and enabling Double proves the stored Right EQ edits take effect on Right.
+    base.reset();
+    edited.reset();
+    edited.set_parameter("rightInputBoost", 0.);
+    edited.set_parameter("rightInEq", 1.);
+    edited.set_parameter("rightInEqType", 2.);
+    edited.set_parameter("rightInEqGain", -12.);
+    edited.set_parameter("rightInLowCut", 500.);
+    let a = base.process(&[&x[..4000]]);
+    let b = edited.process(&[&x[..4000]]);
+    for ch in 0..2 {
+        assert!(
+            a[ch]
+                .iter()
+                .zip(&b[ch])
+                .all(|(u, v)| u.to_bits() == v.to_bits()),
+            "post-reset ch {ch}: Right edit audible while Double off"
+        );
+    }
+
+    base.set_parameter("double", 1.);
+    edited.set_parameter("double", 1.);
+    let wa = base.process(&[&x[4000..9000]]);
+    let wb = edited.process(&[&x[4000..9000]]);
+    assert!(relative(&wa[1][2000..], &wb[1][2000..]) > 0.05);
+}
+
+#[test]
+fn side_eq_restart_and_resampling() {
+    let rate = 48000.;
+    let x = bright_chord(rate as f32, 6000);
+    let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+
+    // 1. Reset during asymmetric fades + empty block with decoy values + changed first real block.
+    let mut p = amp()
+        .sample_rate(rate)
+        .parameter("double", 1.)
+        .parameter("output", -12.)
+        .parameter("inEq", 1.)
+        .parameter("inEqType", 0.)
+        .parameter("inEqFreq", 700.)
+        .parameter("inEqGain", 9.)
+        .parameter("rightInEq", 1.)
+        .parameter("rightInEqType", 2.)
+        .parameter("rightInEqFreq", 2400.)
+        .parameter("rightInEqGain", -8.)
+        .build();
+    p.process(&[&x[..1024]]);
+    p.set_parameter("inEq", 0.);
+    p.set_parameter("rightInEqType", 1.);
+    p.process(&[&x[1024..1088]]); // mid-fade on both sides
+    assert_eq!(p.reset(), soundor::testing::Status::Ok);
+
+    // Empty block with decoy targets must NOT consume the pending restart!
+    p.set_parameter("inEq", 0.);
+    p.set_parameter("inEqType", 2.);
+    p.set_parameter("inEqGain", -12.);
+    p.set_parameter("rightInEq", 0.);
+    p.set_parameter("rightInEqType", 0.);
+    p.set_parameter("rightInEqGain", 12.);
+    p.process(&[Vec::<f32>::new()]);
+
+    // Actual first non-empty block sets asymmetric targets.
+    p.set_parameter("inEq", 1.);
+    p.set_parameter("inEqType", 1.);
+    p.set_parameter("inEqFreq", 500.);
+    p.set_parameter("inEqGain", 10.);
+    p.set_parameter("inLowCut", 260.);
+    p.set_parameter("rightInEq", 1.);
+    p.set_parameter("rightInEqType", 2.);
+    p.set_parameter("rightInEqFreq", 3000.);
+    p.set_parameter("rightInEqGain", -9.);
+    p.set_parameter("rightInHighCut", 4000.);
+    p.set_parameter("rightDefinition", -6.);
+    let restarted = p.process(&[&x]);
+
+    let fresh = amp()
+        .sample_rate(rate)
+        .parameter("double", 1.)
+        .parameter("output", -12.)
+        .parameter("inEq", 1.)
+        .parameter("inEqType", 1.)
+        .parameter("inEqFreq", 500.)
+        .parameter("inEqGain", 10.)
+        .parameter("inLowCut", 260.)
+        .parameter("rightInEq", 1.)
+        .parameter("rightInEqType", 2.)
+        .parameter("rightInEqFreq", 3000.)
+        .parameter("rightInEqGain", -9.)
+        .parameter("rightInHighCut", 4000.)
+        .parameter("rightDefinition", -6.)
+        .build()
+        .process(&[&x]);
+    assert!(
+        bits_eq(&restarted[0], &fresh[0]),
+        "asymmetric EQ restart Left"
+    );
+    assert!(
+        bits_eq(&restarted[1], &fresh[1]),
+        "asymmetric EQ restart Right"
+    );
+
+    // 2. Reprepare at another sample rate discards old filter designs and matches fresh bit-for-bit.
+    for next_rate in [96000., 44100.] {
+        let y_x = bright_chord(next_rate as f32, 4096);
+        p.prepare(next_rate, 512);
+        let got = p.process(&[&y_x]);
+        let fresh_r = amp()
+            .sample_rate(next_rate)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 500.)
+            .parameter("inEqGain", 10.)
+            .parameter("inLowCut", 260.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 2.)
+            .parameter("rightInEqFreq", 3000.)
+            .parameter("rightInEqGain", -9.)
+            .parameter("rightInHighCut", 4000.)
+            .parameter("rightDefinition", -6.)
+            .build()
+            .process(&[&y_x]);
+        assert!(bits_eq(&got[0], &fresh_r[0]), "reprepare {next_rate} Left");
+        assert!(bits_eq(&got[1], &fresh_r[1]), "reprepare {next_rate} Right");
+    }
+
+    // 3. Live oversampling change (4x -> 16x -> 8x) with asymmetric EQs settles smoothly to target.
+    let long = bright_chord(48000., 16_000);
+    let make_os = |os: f64| {
+        amp()
+            .sample_rate(48000.)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("oversampling", os)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 600.)
+            .parameter("inEqGain", 9.)
+            .parameter("inLowCut", 220.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 2.)
+            .parameter("rightInEqFreq", 2400.)
+            .parameter("rightInEqGain", -9.)
+            .parameter("rightInHighCut", 4200.)
+            .build()
+    };
+    let mut os_p = make_os(0.);
+    let steady_16 = make_os(2.).process(&[&long]);
+    let split = 4000;
+    os_p.process(&[&long[..split]]);
+    os_p.set_parameter("oversampling", 2.);
+    let after_os = os_p.process(&[&long[split..]]);
+    assert!(
+        after_os
+            .iter()
+            .flatten()
+            .all(|s| s.is_finite() && s.abs() <= 1.)
+    );
+    for ch in 0..2 {
+        let err = relative(&after_os[ch][6000..], &steady_16[ch][split + 6000..]);
+        assert!(err < 0.01, "asymmetric EQ oversampling ch {ch}: err {err}");
+    }
+}
+
+#[test]
+fn asymmetric_layouts_preserve_the_existing_fold() {
+    let rate = 48000.;
+    let x = bright_chord(rate as f32, 6000);
+    let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+    let build = |layout: &str, out_db: f64| {
+        amp()
+            .sample_rate(rate)
+            .named_layout(layout)
+            .parameter("double", 1.)
+            .parameter("output", out_db)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", 1.)
+            .parameter("boostLevel", 14.)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 600.)
+            .parameter("inEqGain", 9.)
+            .parameter("inLowCut", 250.)
+            .parameter("definition", 5.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", 4.)
+            .parameter("rightBoostLevel", 8.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 2.)
+            .parameter("rightInEqFreq", 2600.)
+            .parameter("rightInEqGain", -9.)
+            .parameter("rightInHighCut", 3600.)
+            .parameter("rightDefinition", -5.)
+    };
+
+    // 1. Below output protection, mono fold matches (guitar[0] + guitar[1]) * FRAC_1_SQRT_2.
+    let guitar = build("guitar", -12.).build().process(&[&x]);
+    let mono = build("mono", -12.).build().process(&[&x]);
+    assert!(peak(&guitar[0]) + peak(&guitar[1]) < 0.8 * 2_f32.sqrt());
+    assert!(relative(&guitar[0][2000..], &guitar[1][2000..]) > 0.1);
+    for i in 0..x.len() {
+        let expected = (guitar[0][i] + guitar[1][i]) * FRAC_1_SQRT_2;
+        assert!(
+            (mono[0][i] - expected).abs() < 1e-5,
+            "mono fold at {i}: got={} expected={expected}",
+            mono[0][i]
+        );
+    }
+
+    // 2. Above output protection (output +12 dB), mono sums BEFORE protect(), so mono peak stays
+    // strictly <= 1.0 (whereas summing after protect() would exceed 1.0 up to ~1.41).
+    let loud_guitar = build("guitar", 12.).build().process(&[&x]);
+    let loud_mono = build("mono", 12.).build().process(&[&x]);
+    assert!(peak(&loud_guitar[0]) > 0.85 && peak(&loud_guitar[1]) > 0.85);
+    assert!(peak(&loud_mono[0]) < 1.0, "mono exceeded limiter ceiling");
+    let sum_after_protect_peak = loud_guitar[0]
+        .iter()
+        .zip(&loud_guitar[1])
+        .map(|(a, b)| ((a + b) * FRAC_1_SQRT_2).abs())
+        .fold(0_f32, f32::max);
+    assert!(
+        sum_after_protect_peak > 1.05,
+        "test signal must saturate both voices so pre/post-protect sum separates"
+    );
+
+    // 3. Stereo input averages L/R before split, and Bypass preserves original distinct channels.
+    let in_l = bright_chord(rate as f32, 4096);
+    let in_r = sine(rate as f32, 330., 0.14, 4096);
+    let avg: Vec<f32> = in_l.iter().zip(&in_r).map(|(a, b)| (a + b) * 0.5).collect();
+    let stereo = build("stereo", -12.).build().process(&[&in_l, &in_r]);
+    let averaged = build("guitar", -12.).build().process(&[&avg]);
+    assert!(bits_eq(&stereo[0], &averaged[0]), "stereo avg ch 0");
+    assert!(bits_eq(&stereo[1], &averaged[1]), "stereo avg ch 1");
+
+    let bypassed = build("stereo", -12.)
+        .parameter("bypass", 1.)
+        .build()
+        .process(&[&in_l, &in_r]);
+    assert_eq!(bypassed, [in_l, in_r]);
 }
