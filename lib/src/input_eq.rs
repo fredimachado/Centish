@@ -219,12 +219,19 @@ impl InputEq {
     }
 
     #[cfg(test)]
+    pub(crate) fn sections_have_history(&self) -> [bool; 4] {
+        let pole_nonzero = |mut pole: OnePole| pole.tick(0.) != (0., 0.);
+        [
+            self.band.state != [0., 0.],
+            pole_nonzero(self.low_cut),
+            pole_nonzero(self.high_cut),
+            pole_nonzero(self.definition),
+        ]
+    }
+
+    #[cfg(test)]
     pub(crate) fn histories_are_zero(&self) -> bool {
-        let pole_zero = |mut pole: OnePole| pole.tick(0.) == (0., 0.);
-        self.band.state == [0., 0.]
-            && pole_zero(self.low_cut)
-            && pole_zero(self.high_cut)
-            && pole_zero(self.definition)
+        self.sections_have_history() == [false; 4]
     }
 }
 

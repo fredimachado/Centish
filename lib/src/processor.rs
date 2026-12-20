@@ -1718,9 +1718,9 @@ mod tests {
             frequency: 1000.,
             q: 1.0,
             gain: 6.,
-            low_cut: 20.,
-            high_cut: 20_000.,
-            definition: 0.,
+            low_cut: 80.,
+            high_cut: 9000.,
+            definition: -3.,
         };
         const WAKE_SETTINGS: EqSettings = EqSettings {
             kind: BandKind::LowShelf,
@@ -1777,9 +1777,10 @@ mod tests {
             assert_eq!(got0[0], ref0[0], "Case A warmup ch0");
             assert_eq!(got0[1], ref0[1], "Case A warmup ch1");
             for v in 0..2 {
-                assert!(
-                    !p.processor().amps[v].input_eq.histories_are_zero(),
-                    "voice {v} should be excited"
+                assert_eq!(
+                    p.processor().amps[v].input_eq.sections_have_history(),
+                    [true; 4],
+                    "Case A voice {v}: all four EQ sections must hold nonzero history before disable"
                 );
                 assert!(p.processor().amps[v].input_eq.work().ticks > 0);
                 assert_eq!(p.processor().amps[v].input_eq.applied(), Some(BEFORE_REST));
@@ -1942,6 +1943,13 @@ mod tests {
             p.process(&[&b0]);
             ref_chain.process(&b0, 1., 1., BEFORE_REST);
             pos += 1024;
+            for v in 0..2 {
+                assert_eq!(
+                    p.processor().amps[v].input_eq.sections_have_history(),
+                    [true; 4],
+                    "Case B voice {v}: all four EQ sections must hold nonzero history before rest"
+                );
+            }
             let before_double_off = [
                 p.processor().amps[0].input_eq.work(),
                 p.processor().amps[1].input_eq.work(),
