@@ -2,6 +2,7 @@
 use crate::cabinet::Cabinet;
 use crate::double::SecondTake;
 use crate::filters::{Filter, Shape::*, approach, cascade};
+use crate::gate::Gate;
 use crate::graphic::Graphic;
 use crate::preamp::{Knobs, Preamp};
 use soundor::choices::{Eq, Oversampling};
@@ -131,6 +132,7 @@ impl Amp {
 #[derive(Default)]
 struct Controls {
     input: f32,
+    threshold: f32,
     knobs: Knobs,
     eq: f32,
     sliders: [f32; 5],
@@ -147,6 +149,7 @@ impl Controls {
         let on = |flag: bool| u8::from(flag) as f32;
         Self {
             input: linear(p.input),
+            threshold: if p.gate == -90. { 0. } else { linear(p.gate) },
             knobs: Knobs {
                 volume: p.volume / 10.,
                 treble: p.treble / 10.,
@@ -185,6 +188,7 @@ impl Controls {
         let (k, t) = (&mut self.knobs, &target.knobs);
         for (x, to) in [
             (&mut self.input, target.input),
+            (&mut self.threshold, target.threshold),
             (&mut k.volume, t.volume),
             (&mut k.treble, t.treble),
             (&mut k.bass, t.bass),
@@ -232,11 +236,7 @@ pub struct PluginProcessor {
     /// The second voice is not computed while Double is off.
     resting: bool,
     stereo_in: bool,
-    envelope: f32,
-    gate: f32,
-    rise: f32,
-    fall: f32,
-    decay: f32,
+    expander: Gate,
     peaks: [f32; 2],
     meter_decay: f32,
 }
@@ -287,22 +287,7 @@ impl PluginProcessor {
         self.wait -= 1;
         let c = &self.controls;
         let input = (left + right) * 0.5 * c.input;
-        self.envelope = input.abs().max(self.envelope * self.decay);
-        if self.envelope < 1e-15 {
-            self.envelope = 0.;
-        }
-        // Soft expander between phrases. Gain stays open through the pick transient.
-        let open = ((self.envelope - 0.003) / 0.008).clamp(0., 1.);
-        self.gate += (open - self.gate)
-            * if open > self.gate {
-                self.rise
-            } else {
-                self.fall
-            };
-        if self.gate < 1e-12 {
-            self.gate = 0.;
-        }
-        let guitar = input * self.gate;
+        let guitar = self.expander.tick(input, c.threshold);
         let one = self.amps[0].tick(guitar * self.audible, c.eq, c.cab, self.send) * self.audible;
         let other = self.extra.tick(guitar, c.spread);
         let two = if c.double > 0. {
@@ -346,9 +331,7 @@ impl Processor for PluginProcessor {
         self.stereo_in = ctx.layout.main_input_channels() == 2;
         self.controls = Controls::from(ctx.params);
         self.smoothing = approach(rate, 0.006);
-        self.rise = approach(rate, 0.00025);
-        self.fall = approach(rate, 0.012);
-        self.decay = 1. - approach(rate, 0.016);
+        self.expander.prepare(rate);
         self.meter_decay = 1. - approach(rate, 0.22);
         self.voiced = Knobs {
             master: VOICED_MASTERS[0],
@@ -366,8 +349,7 @@ impl Processor for PluginProcessor {
         self.reset();
     }
     fn reset(&mut self) {
-        self.envelope = 0.;
-        self.gate = 0.;
+        self.expander.reset();
         self.wait = 0;
         self.audible = 1.;
         self.resting = false;
@@ -405,5 +387,6 @@ impl Processor for PluginProcessor {
         ctx.streams
             .output_peak
             .publish(20. * self.peaks[1].max(1e-6).log10());
+        ctx.streams.gate_gain.publish(self.expander.gain());
     }
 }

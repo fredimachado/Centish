@@ -24,6 +24,7 @@ test('a preset picked in the editor changes the sound and the host’s values, a
   const plugin = await launchPlugin();
   await expect(presetMenu(plugin, 'Default')).toBeVisible();
   await plugin.parameter('Input').set({ plain: 3 });
+  await plugin.parameter('Gate').set({ plain: -25 });
   const matched = await sound(plugin);
   const volume = (await plugin.parameter('Volume').get()).plain;
 
@@ -33,6 +34,7 @@ test('a preset picked in the editor changes the sound and the host’s values, a
   expect(loaded.plain).not.toBeCloseTo(volume);
   await expect(plugin.getByRole('adjustable', { name: 'Volume', exact: true })).toHaveValueText(loaded.display!);
   expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(3);
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
   await expect(plugin.parameter('Cab')).toHaveNormalizedValue(1);
   expect(change(matched, await sound(plugin))).toBeGreaterThan(0.1);
 
@@ -52,9 +54,11 @@ test('a preset picked in the editor changes the sound and the host’s values, a
 
 test('A and B in the editor each keep their sound and their preset', async () => {
   const plugin = await launchPlugin();
+  await plugin.parameter('Gate').set({ plain: -25 });
   const a = await sound(plugin);
   await plugin.getByRole('radio', { name: 'B', exact: true }).click();
   // B starts as A.
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
   expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
   await presetMenu(plugin, 'Default').click();
   await plugin.getByRole('menuitem', { name: 'No Equaliser', exact: true }).click();
@@ -65,14 +69,17 @@ test('A and B in the editor each keep their sound and their preset', async () =>
   await plugin.getByRole('radio', { name: 'A', exact: true }).click();
   await expect(presetMenu(plugin, 'Default')).toBeVisible();
   await expect(plugin.parameter('EQ')).toHaveNormalizedValue(0);
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
   expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
   await plugin.getByRole('radio', { name: 'B', exact: true }).click();
   await expect(presetMenu(plugin, 'No Equaliser')).toBeVisible();
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
   expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
 });
 
 test('a saved session brings back both setups, the side showing and each preset', async () => {
   const plugin = await launchPlugin();
+  await plugin.parameter('Gate').set({ plain: -25 });
   await plugin.getByRole('button', { name: 'Next preset', exact: true }).click();
   await plugin.getByRole('togglebutton', { name: 'Lead Fat', exact: true }).click();
   const a = await sound(plugin);
@@ -84,15 +91,18 @@ test('a saved session brings back both setups, the side showing and each preset'
   const saved = await plugin.host.getState();
 
   await plugin.host.recreate();
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-40);
   expect(change(b, await sound(plugin))).toBeGreaterThan(0.1);
   await plugin.host.setState(saved);
   await plugin.openEditor();
 
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(presetMenu(plugin, 'Singing Lead')).toBeVisible();
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
   expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
   await plugin.getByRole('radio', { name: 'A', exact: true }).click();
   await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
   expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
   // Undo history is not saved: the switch is the only step.
   await plugin.getByRole('button', { name: 'Undo', exact: true }).click();

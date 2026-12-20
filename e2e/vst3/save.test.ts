@@ -71,6 +71,7 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await plugin.getByRole('button', { name: 'Next preset', exact: true }).click();
   await plugin.getByRole('togglebutton', { name: 'Lead Fat', exact: true }).click();
   await plugin.parameter('Input').set({ plain: 3 });
+  await plugin.parameter('Gate').set({ plain: -25 });
 
   // Prefilled with the preset showing, selected: typing replaces it.
   await openDialog(plugin);
@@ -96,7 +97,7 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   const saved = read();
   expect(saved.name).toBe(name);
   expect(saved.parameters).toMatchObject({ leadFat: true });
-  for (const id of ['input', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass']) {
+  for (const id of ['input', 'gate', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass']) {
     expect(saved.parameters).not.toHaveProperty(id);
   }
 

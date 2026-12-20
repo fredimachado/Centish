@@ -2,6 +2,7 @@ mod cabinet;
 mod controller;
 mod double;
 mod filters;
+mod gate;
 mod graphic;
 mod network;
 mod preamp;
