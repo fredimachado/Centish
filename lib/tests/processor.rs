@@ -1,6 +1,6 @@
 use plugin::PluginProcessor;
 use soundor::Parameters;
-use soundor::choices::{BoostType, Eq, Oversampling};
+use soundor::choices::{BoostType, Eq, InEqType, Oversampling};
 use soundor::testing::{TestProcessor, TestProcessorBuilder};
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
@@ -35,6 +35,14 @@ fn panel(q: &mut Parameters) {
     q.input_boost = false;
     q.boost_type = BoostType::Neutral;
     q.boost_level = 12.;
+    q.in_eq = false;
+    q.in_eq_type = InEqType::Peaking;
+    q.in_eq_freq = 1000.;
+    q.in_eq_q = 0.707;
+    q.in_eq_gain = 0.;
+    q.in_low_cut = 20.;
+    q.in_high_cut = 20_000.;
+    q.definition = 0.;
 }
 
 /// Everything at maximum, both voices on. Leaves `cab` and `oversampling`.
@@ -430,6 +438,104 @@ fn every_control_changes_the_audio() {
                 b.build().process(&[&x])
             };
             let change = relative(&run_boost(set_a)[0][6000..], &run_boost(set_b)[0][6000..]);
+            if change < 0.02 {
+                weak.push(format!(
+                    "lead {lead}: {label} changes the output by {change}"
+                ));
+            }
+        }
+        // Input EQ: whole switch, Type, Frequency, Q, Gain, Low Cut, High Cut and Definition.
+        type EqCase = (
+            &'static str,
+            &'static [(&'static str, f64)],
+            &'static [(&'static str, f64)],
+        );
+        let eq_cases: &[EqCase] = &[
+            (
+                "inEq",
+                &[("inEq", 0.), ("inEqFreq", 600.), ("inEqGain", 9.)],
+                &[("inEq", 1.), ("inEqFreq", 600.), ("inEqGain", 9.)],
+            ),
+            (
+                "inEqType",
+                &[
+                    ("inEq", 1.),
+                    ("inEqType", 0.),
+                    ("inEqFreq", 500.),
+                    ("inEqGain", 10.),
+                ],
+                &[
+                    ("inEq", 1.),
+                    ("inEqType", 1.),
+                    ("inEqFreq", 500.),
+                    ("inEqGain", 10.),
+                ],
+            ),
+            (
+                "inEqFreq",
+                &[
+                    ("inEq", 1.),
+                    ("inEqType", 0.),
+                    ("inEqFreq", 160.),
+                    ("inEqGain", 10.),
+                ],
+                &[
+                    ("inEq", 1.),
+                    ("inEqType", 0.),
+                    ("inEqFreq", 3000.),
+                    ("inEqGain", 10.),
+                ],
+            ),
+            (
+                "inEqQ",
+                &[
+                    ("inEq", 1.),
+                    ("inEqType", 0.),
+                    ("inEqFreq", 330.),
+                    ("inEqQ", 0.2),
+                    ("inEqGain", 10.),
+                ],
+                &[
+                    ("inEq", 1.),
+                    ("inEqType", 0.),
+                    ("inEqFreq", 330.),
+                    ("inEqQ", 4.),
+                    ("inEqGain", 10.),
+                ],
+            ),
+            (
+                "inEqGain",
+                &[("inEq", 1.), ("inEqFreq", 330.), ("inEqGain", -12.)],
+                &[("inEq", 1.), ("inEqFreq", 330.), ("inEqGain", 12.)],
+            ),
+            (
+                "inLowCut",
+                &[("inEq", 1.), ("inLowCut", 20.)],
+                &[("inEq", 1.), ("inLowCut", 500.)],
+            ),
+            (
+                "inHighCut",
+                &[("inEq", 1.), ("inHighCut", 20_000.)],
+                &[("inEq", 1.), ("inHighCut", 1000.)],
+            ),
+            (
+                "definition",
+                &[("inEq", 1.), ("definition", -10.)],
+                &[("inEq", 1.), ("definition", 10.)],
+            ),
+        ];
+        for &(label, set_a, set_b) in eq_cases {
+            let run_eq = |pairs: &[(&str, f64)]| {
+                let mut b = shaped(amp())
+                    .parameter("lead", lead)
+                    .parameter("output", -12.)
+                    .parameter("eq", 1.);
+                for &(id, v) in pairs {
+                    b = b.parameter(id, v);
+                }
+                b.build().process(&[&x])
+            };
+            let change = relative(&run_eq(set_a)[0][6000..], &run_eq(set_b)[0][6000..]);
             if change < 0.02 {
                 weak.push(format!(
                     "lead {lead}: {label} changes the output by {change}"
@@ -1882,4 +1988,468 @@ fn loud_burst_with_ac_boost_settles_to_exact_zeros() {
 #[test]
 fn loud_burst_with_treble_boost_settles_to_exact_zeros() {
     check_boosted_loud_burst_settles(BoostType::TrebleBoost);
+}
+
+#[test]
+fn input_eq_range_contract_enforces_q_max_four() {
+    let mut p = Parameters::default();
+    assert!(soundor::testing::set_parameter(&mut p, "inEqQ", 4.0).is_ok());
+    assert_eq!(p.in_eq_q, 4.0);
+    assert!(soundor::testing::set_parameter(&mut p, "inEqQ", 4.001).is_err());
+    assert!(soundor::testing::set_parameter(&mut p, "inEqQ", 0.1).is_ok());
+    assert!(soundor::testing::set_parameter(&mut p, "inEqQ", 0.099).is_err());
+}
+
+#[test]
+fn off_input_eq_ignores_every_stored_setting() {
+    let x = bright_chord(48000., 8000);
+    let baseline = amp()
+        .parameter("double", 1.)
+        .parameter("inputBoost", 1.)
+        .parameter("boostType", 1.)
+        .parameter("boostLevel", 12.)
+        .build()
+        .process(&[&x]);
+
+    let mut p = amp()
+        .parameter("double", 1.)
+        .parameter("inputBoost", 1.)
+        .parameter("boostType", 1.)
+        .parameter("boostLevel", 12.)
+        .parameter("inEq", 0.)
+        .parameter("inEqType", 2.)
+        .parameter("inEqFreq", 400.)
+        .parameter("inEqQ", 4.)
+        .parameter("inEqGain", 12.)
+        .parameter("inLowCut", 800.)
+        .parameter("inHighCut", 1200.)
+        .parameter("definition", -10.)
+        .build();
+    let y1 = p.process(&[&x[..4000]]);
+    // Further live edits while resting cannot alter a single sample.
+    p.set_parameter("inEqType", 1.);
+    p.set_parameter("inEqFreq", 6000.);
+    p.set_parameter("inEqQ", 0.1);
+    p.set_parameter("inEqGain", -12.);
+    p.set_parameter("inLowCut", 20.);
+    p.set_parameter("inHighCut", 20_000.);
+    p.set_parameter("definition", 10.);
+    let y2 = p.process(&[&x[4000..]]);
+    for ch in 0..2 {
+        let mut combined = y1[ch].clone();
+        combined.extend(&y2[ch]);
+        assert_eq!(combined, baseline[ch], "off EQ changed ch {ch}");
+    }
+}
+
+#[test]
+fn neutral_input_eq_does_not_change_a_sample() {
+    for rate in RATES {
+        let x = bright_chord(rate as f32, 4096);
+        for os in [0., 1., 2.] {
+            for double in [0., 1.] {
+                let off = amp()
+                    .sample_rate(rate)
+                    .parameter("oversampling", os)
+                    .parameter("double", double)
+                    .parameter("inEq", 0.)
+                    .build()
+                    .process(&[&x]);
+                for kind in InEqType::ALL {
+                    let on = amp()
+                        .sample_rate(rate)
+                        .parameter("oversampling", os)
+                        .parameter("double", double)
+                        .parameter("inEq", 1.)
+                        .parameter("inEqType", f64::from(kind.index()))
+                        .parameter("inEqFreq", 640.)
+                        .parameter("inEqQ", 3.5)
+                        .parameter("inEqGain", 0.)
+                        .parameter("inLowCut", 20.)
+                        .parameter("inHighCut", 20_000.)
+                        .parameter("definition", 0.)
+                        .build()
+                        .process(&[&x]);
+                    assert_eq!(on, off, "rate {rate} os {os} double {double} kind {kind:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn switching_input_eq_type_is_smooth_and_settles() {
+    let rate = 48000.;
+    let x = bright_chord(rate as f32, 24000);
+    let split = 4800;
+    for gain in [9., -9.] {
+        let create = |kind: f64, g: f64| {
+            amp()
+                .sample_rate(rate)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("inEq", 1.)
+                .parameter("inEqType", kind)
+                .parameter("inEqFreq", 600.)
+                .parameter("inEqQ", 1.5)
+                .parameter("inEqGain", g)
+                .build()
+        };
+        let steady = [0., 1., 2.].map(|k| create(k, gain).process(&[&x]));
+        let neutral = create(0., 0.).process(&[&x]);
+        for (from, to) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+            let mut p = create(from as f64, gain);
+            let head = p.process(&[&x[..split]]);
+            p.set_parameter("inEqType", to as f64);
+            let tail = p.process(&[&x[split..]]);
+            assert!(
+                tail.iter()
+                    .flatten()
+                    .all(|s| s.is_finite() && s.abs() <= 1.)
+            );
+            for ch in 0..2 {
+                assert!(
+                    relative(&steady[from][ch][split..], &steady[to][ch][split..]) > 0.02,
+                    "gain {gain} {from}->{to} ch {ch}: steady shapes too similar"
+                );
+                let ref_step = step(&steady[from][ch])
+                    .max(step(&steady[to][ch]))
+                    .max(step(&neutral[ch]));
+                let mut joined = head[ch][split - 8..].to_vec();
+                joined.extend(&tail[ch][..9600]);
+                assert!(
+                    step(&joined) < 1.5 * ref_step,
+                    "gain {gain} {from}->{to} ch {ch}: step {} vs ref {}",
+                    step(&joined),
+                    ref_step
+                );
+                let end = tail[ch].len() - 4096;
+                let err = relative(&tail[ch][end..], &steady[to][ch][split + end..]);
+                assert!(err < 0.01, "gain {gain} {from}->{to} ch {ch}: err {err}");
+            }
+        }
+    }
+}
+
+#[test]
+fn input_eq_precedes_the_valves_and_leaves_input_detection_alone() {
+    let x = sum(
+        &sine(48000., 120., 0.015, 8000),
+        &sine(48000., 2500., 0.01, 8000),
+    );
+    let run = |eq_on: f64, low_cut: f64, gain: f64, def: f64| {
+        let mut p = amp()
+            .parameter("gate", -40.)
+            .parameter("eq", 1.) // graphic EQ Out
+            .parameter("output", -12.)
+            .parameter("inEq", eq_on)
+            .parameter("inEqFreq", 600.)
+            .parameter("inEqGain", gain)
+            .parameter("inLowCut", low_cut)
+            .parameter("definition", def)
+            .build();
+        let y = p.process(&[&x]);
+        (
+            y,
+            p.stream("inputPeak").unwrap(),
+            p.stream("gateGain").unwrap(),
+        )
+    };
+    let (dry, peak_dry, gate_dry) = run(0., 20., 0., 0.);
+    let (shaped_out, peak_eq, gate_eq) = run(1., 400., 12., 8.);
+    assert_eq!(peak_eq, peak_dry, "input EQ must not alter inputPeak");
+    assert_eq!(gate_eq, gate_dry, "input EQ must not alter gateGain");
+    assert!(
+        relative(&dry[0][4000..], &shaped_out[0][4000..]) > 0.1,
+        "input EQ must shape output even with graphic EQ Out"
+    );
+}
+
+#[test]
+fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
+    let rate = 48000.;
+    let x = bright_chord(rate as f32, 4096);
+
+    let mut p = amp()
+        .sample_rate(rate)
+        .parameter("double", 1.)
+        .parameter("inEq", 1.)
+        .parameter("inEqType", 0.)
+        .parameter("inEqFreq", 800.)
+        .parameter("inEqQ", 2.0)
+        .parameter("inEqGain", 9.)
+        .parameter("inLowCut", 200.)
+        .parameter("inHighCut", 6000.)
+        .parameter("definition", 4.)
+        .build();
+    p.process(&[&x[..1024]]);
+    p.set_parameter("inEq", 0.);
+    p.set_parameter("inEqType", 1.);
+    p.process(&[&x[1024..1088]]); // mid-fade
+    p.reset();
+    p.set_parameter("inEq", 1.);
+    p.set_parameter("inEqType", 2.);
+    p.set_parameter("inEqFreq", 2400.);
+    p.set_parameter("inEqQ", 1.2);
+    p.set_parameter("inEqGain", -6.);
+    p.set_parameter("inLowCut", 320.);
+    p.set_parameter("inHighCut", 9000.);
+    p.set_parameter("definition", -5.);
+    p.set_parameter("oversampling", 2.);
+    p.set_parameter("double", 1.);
+    p.set_parameter("spread", 14.);
+    // Empty blocks and repeated resets must not consume the pending restart.
+    p.process(&[Vec::<f32>::new()]);
+    p.reset();
+    p.process(&[Vec::<f32>::new()]);
+    let restarted = p.process(&[&x]);
+
+    let fresh = amp()
+        .sample_rate(rate)
+        .parameter("inEq", 1.)
+        .parameter("inEqType", 2.)
+        .parameter("inEqFreq", 2400.)
+        .parameter("inEqQ", 1.2)
+        .parameter("inEqGain", -6.)
+        .parameter("inLowCut", 320.)
+        .parameter("inHighCut", 9000.)
+        .parameter("definition", -5.)
+        .parameter("oversampling", 2.)
+        .parameter("double", 1.)
+        .parameter("spread", 14.)
+        .build()
+        .process(&[&x]);
+    assert_eq!(restarted, fresh, "changed shape restart differed");
+
+    // Active EQ -> reset -> On->Off restart starts immediately dry.
+    p.reset();
+    p.set_parameter("inEq", 0.);
+    p.process(&[Vec::<f32>::new()]);
+    let restarted_off = p.process(&[&x]);
+    let fresh_off = amp()
+        .sample_rate(rate)
+        .parameter("inEq", 0.)
+        .parameter("inEqType", 2.)
+        .parameter("inEqFreq", 2400.)
+        .parameter("inEqQ", 1.2)
+        .parameter("inEqGain", -6.)
+        .parameter("inLowCut", 320.)
+        .parameter("inHighCut", 9000.)
+        .parameter("definition", -5.)
+        .parameter("oversampling", 2.)
+        .parameter("double", 1.)
+        .parameter("spread", 14.)
+        .build()
+        .process(&[&x]);
+    assert_eq!(restarted_off, fresh_off, "On->Off restart differed");
+
+    // Off EQ -> reset -> Off->On restart starts immediately wet (no fade-in).
+    p.reset();
+    p.set_parameter("inEq", 1.);
+    p.set_parameter("inEqType", 1.);
+    p.set_parameter("inEqGain", 8.);
+    let restarted_on = p.process(&[&x]);
+    let fresh_on = amp()
+        .sample_rate(rate)
+        .parameter("inEq", 1.)
+        .parameter("inEqType", 1.)
+        .parameter("inEqFreq", 2400.)
+        .parameter("inEqQ", 1.2)
+        .parameter("inEqGain", 8.)
+        .parameter("inLowCut", 320.)
+        .parameter("inHighCut", 9000.)
+        .parameter("definition", -5.)
+        .parameter("oversampling", 2.)
+        .parameter("double", 1.)
+        .parameter("spread", 14.)
+        .build()
+        .process(&[&x]);
+    assert_eq!(restarted_on, fresh_on, "Off->On restart differed");
+}
+
+#[test]
+fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
+    let x = chord(48000., 4800);
+    // Block-size invariance, silence and reset across all shapes, oversampling and layouts.
+    for kind in InEqType::ALL {
+        for os in [0., 1., 2.] {
+            let mut baseline = Vec::new();
+            for size in [4096, 127, 1] {
+                let mut p = amp()
+                    .sample_rate(48000.)
+                    .block_size(size)
+                    .parameter("double", 1.)
+                    .parameter("oversampling", os)
+                    .parameter("inEq", 1.)
+                    .parameter("inEqType", f64::from(kind.index()))
+                    .parameter("inEqFreq", 800.)
+                    .parameter("inEqQ", 1.8)
+                    .parameter("inEqGain", 6.)
+                    .parameter("inLowCut", 220.)
+                    .parameter("inHighCut", 7500.)
+                    .parameter("definition", 4.)
+                    .build();
+                assert!(
+                    p.process(&[vec![0.; 512]])
+                        .iter()
+                        .flatten()
+                        .all(|&s| s == 0.)
+                );
+                p.reset();
+                let y = p.process(&[&x]);
+                if baseline.is_empty() {
+                    baseline = y.clone();
+                }
+                assert_eq!(y, baseline, "{kind:?} os {os} size {size}");
+            }
+        }
+    }
+
+    // Live oversampling change while EQ is active is smooth and settles.
+    let long = chord(48000., 19200);
+    let i = long.len() / 4;
+    let create = |os| {
+        amp()
+            .sample_rate(48000.)
+            .parameter("double", 1.)
+            .parameter("oversampling", os)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 600.)
+            .parameter("inEqQ", 1.4)
+            .parameter("inEqGain", 6.)
+            .parameter("inLowCut", 180.)
+            .parameter("inHighCut", 8000.)
+            .parameter("definition", 3.)
+            .build()
+    };
+    let steady = [0., 1., 2.].map(|os| create(os).process(&[&long]));
+    for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+        let mut p = create(from as f64);
+        let head = p.process(&[&long[..i]]);
+        p.set_parameter("oversampling", to as f64);
+        let y = p.process(&[&long[i..]]);
+        assert!(y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.));
+        for c in 0..2 {
+            let own = step(&steady[from][c]).max(step(&steady[to][c]));
+            let mut joined = head[c][i - 8..].to_vec();
+            joined.extend(&y[c][..1440]);
+            assert!(step(&joined) < 1.5 * own, "eq os {from}->{to} ch {c}");
+            let err = relative(&y[c][4800..5760], &steady[to][c][i + 4800..i + 5760]);
+            assert!(err < 0.01, "eq os {from}->{to} ch {c}: err {err}");
+        }
+    }
+
+    // Double rests, shape changes while voice two rests, global disable while voice two rests, then wake.
+    let mut p = amp()
+        .sample_rate(48000.)
+        .parameter("double", 1.)
+        .parameter("inEq", 1.)
+        .parameter("inEqType", 0.)
+        .parameter("inEqFreq", 800.)
+        .parameter("inEqGain", 9.)
+        .build();
+    p.process(&[&x]);
+    p.set_parameter("double", 0.);
+    p.process(&[&x]); // voice 2 rests
+    p.set_parameter("inEqType", 2.);
+    p.process(&[&x]); // shape changes while voice 2 rests
+    p.set_parameter("inEq", 0.);
+    p.process(&[&x]); // global disable while voice 2 rests
+    p.set_parameter("inEq", 1.);
+    p.set_parameter("double", 1.);
+    let woken = p.process(&[&bright_chord(48000., 9600)]);
+    assert!(
+        woken
+            .iter()
+            .flatten()
+            .all(|s| s.is_finite() && s.abs() <= 1.)
+    );
+    assert!(rms(&woken[0][4800..]) > 0.01 && rms(&woken[1][4800..]) > 0.01);
+
+    // Extreme shelves, both tilt signs, active boost, bad samples at every rate, cab and channel mode.
+    for rate in RATES {
+        for &(kind, gain, def) in &[(1., 12., 10.), (2., -12., -10.)] {
+            for cab in [0., 1.] {
+                let mut p = amp()
+                    .sample_rate(rate)
+                    .parameters(hot)
+                    .parameter("cab", cab)
+                    .parameter("gate", -90.)
+                    .parameter("inputBoost", 1.)
+                    .parameter("boostType", 1.)
+                    .parameter("boostLevel", 24.)
+                    .parameter("inEq", 1.)
+                    .parameter("inEqType", kind)
+                    .parameter("inEqFreq", 1200.)
+                    .parameter("inEqQ", 4.)
+                    .parameter("inEqGain", gain)
+                    .parameter("inLowCut", 300.)
+                    .parameter("inHighCut", 4000.)
+                    .parameter("definition", def)
+                    .build();
+                assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
+                let mut bad = square(rate as f32, 6000);
+                bad[..4].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX]);
+                bad[3000] = f32::MIN;
+                bad[3001] = f32::NAN;
+                let y = p.process(&[bad]);
+                assert!(
+                    y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.),
+                    "{rate} kind {kind} cab {cab}"
+                );
+                assert!(
+                    rms(&y[0]) > 0.01 && rms(&y[1]) > 0.01,
+                    "{rate} kind {kind} cab {cab}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn tail_dies_away_and_settles_with_active_input_eq() {
+    const TAIL_SECONDS: f64 = 0.7;
+    const TAIL_RMS: f32 = 1e-4;
+    const SETTLE_SECONDS: f64 = 4.;
+    for rate in [32000., 48000., 192000.] {
+        for &(kind, gain, def) in &[(1., 12., 10.), (2., -12., -10.)] {
+            for cab in [0., 1.] {
+                let mut p = amp()
+                    .sample_rate(rate)
+                    .parameters(hot)
+                    .parameter("cab", cab)
+                    .parameter("gate", -90.)
+                    .parameter("inputBoost", 1.)
+                    .parameter("boostType", 1.)
+                    .parameter("boostLevel", 24.)
+                    .parameter("inEq", 1.)
+                    .parameter("inEqType", kind)
+                    .parameter("inEqFreq", 1200.)
+                    .parameter("inEqQ", 4.)
+                    .parameter("inEqGain", gain)
+                    .parameter("inLowCut", 300.)
+                    .parameter("inHighCut", 4000.)
+                    .parameter("definition", def)
+                    .build();
+                p.process(&[square(rate as f32, 12000)]);
+                let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
+                let tail = p.process(&[vec![0.; n]]);
+                let idx07 = (rate * TAIL_SECONDS) as usize;
+                for (c, channel) in tail.iter().enumerate() {
+                    let level = rms(&channel[idx07 - 256..idx07]);
+                    assert!(
+                        level < TAIL_RMS,
+                        "rate {rate} kind {kind} cab {cab} ch {c}: RMS {level:.3e} after {TAIL_SECONDS} s"
+                    );
+                    let last = channel.iter().rposition(|&s| s != 0.).unwrap_or(0);
+                    assert!(
+                        (last as f64) < rate * SETTLE_SECONDS,
+                        "rate {rate} kind {kind} cab {cab} ch {c}: non-zero at {:.3} s",
+                        last as f64 / rate
+                    );
+                }
+            }
+        }
+    }
 }

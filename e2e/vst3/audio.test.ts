@@ -235,3 +235,93 @@ test('a host restart during a boost move starts at the current settings', async 
     expect(restarted[1]!).toBeCloseToAudio(expected[1]!);
   }
 });
+
+test('the input EQ shapes both voices, passes dry when off or neutral, and restarts cleanly', async () => {
+  const host = await launchHost();
+  const low = sine(110, { seconds: 0.5, amplitude: 0.12 });
+  const mid = sine(1000, { seconds: 0.5, amplitude: 0.08 });
+  const high = sine(4500, { seconds: 0.5, amplitude: 0.06 });
+  const input = low.map((v, i) => v + mid[i]! + high[i]!);
+  const run = async () => {
+    await host.reset();
+    await host.process({ frames: 8192 });
+    return (await host.process({ inputs: [[input]] })).outputs[0]!;
+  };
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+  await host.parameter('Double').set(1);
+  await host.parameter('Input EQ').set(0);
+  const offDefault = await run();
+  expect(rms(offDefault[0]!)).toBeGreaterThan(0.01);
+  expect(rms(offDefault[1]!)).toBeGreaterThan(0.01);
+
+  // Stored non-neutral EQ settings while Off leave both voices identical.
+  await host.parameter('Type').set(1); // High Shelf
+  await host.parameter('Frequency').set({ plain: 600 });
+  await host.parameter('Q').set({ plain: 3.5 });
+  await host.parameter('Gain').set({ plain: 12 });
+  await host.parameter('Low Cut').set({ plain: 500 });
+  await host.parameter('High Cut').set({ plain: 2000 });
+  await host.parameter('Definition').set({ plain: -10 });
+  const offExtreme = await run();
+  expect(offExtreme[0]!).toBeCloseToAudio(offDefault[0]!);
+  expect(offExtreme[1]!).toBeCloseToAudio(offDefault[1]!);
+
+  // Enabled with all sections neutral also matches Off.
+  await host.parameter('Input EQ').set(1);
+  await host.parameter('Gain').set({ plain: 0 });
+  await host.parameter('Low Cut').set({ plain: 20 });
+  await host.parameter('High Cut').set({ plain: 20000 });
+  await host.parameter('Definition').set({ plain: 0 });
+  const neutralOn = await run();
+  expect(neutralOn[0]!).toBeCloseToAudio(offDefault[0]!);
+  expect(neutralOn[1]!).toBeCloseToAudio(offDefault[1]!);
+
+  // Active band, cuts and Definition each clearly reshape both voices.
+  await host.parameter('Type').set(0); // Peaking
+  await host.parameter('Frequency').set({ plain: 1000 });
+  await host.parameter('Q').set({ plain: 1.5 });
+  await host.parameter('Gain').set({ plain: 12 });
+  const boosted = await run();
+  expect(change(offDefault[0]!, boosted[0]!)).toBeGreaterThan(0.05);
+  expect(change(offDefault[1]!, boosted[1]!)).toBeGreaterThan(0.05);
+
+  await host.parameter('Gain').set({ plain: 0 });
+  await host.parameter('Low Cut').set({ plain: 500 });
+  const cutLow = await run();
+  expect(change(offDefault[0]!, cutLow[0]!)).toBeGreaterThan(0.05);
+
+  await host.parameter('Low Cut').set({ plain: 20 });
+  await host.parameter('High Cut').set({ plain: 1500 });
+  const cutHigh = await run();
+  expect(change(offDefault[0]!, cutHigh[0]!)).toBeGreaterThan(0.02);
+
+  await host.parameter('High Cut').set({ plain: 20000 });
+  await host.parameter('Definition').set({ plain: 10 });
+  const tilted = await run();
+  expect(change(offDefault[0]!, tilted[0]!)).toBeGreaterThan(0.05);
+
+  // Host restart mid-fade starts immediately at the current EQ settings.
+  const moving = await launchHost();
+  await moving.parameter('Double').set(1);
+  await moving.parameter('Input EQ').set(1);
+  await moving.parameter('Type').set(0);
+  await moving.parameter('Frequency').set({ plain: 800 });
+  await moving.parameter('Gain').set({ plain: 10 });
+  await moving.process({ inputs: [[input.subarray(0, 4000)]] });
+  await moving.parameter('Type').set(0.5); // Low Shelf
+  await moving.parameter('Input EQ').set(0);
+  await moving.process({ inputs: [[input.subarray(4000, 4064)]] });
+  await moving.reset();
+  const restarted = (await moving.process({ inputs: [[input]] })).outputs[0]!;
+
+  const fresh = await launchHost();
+  await fresh.parameter('Double').set(1);
+  await fresh.parameter('Input EQ').set(0);
+  await fresh.parameter('Type').set(0.5);
+  await fresh.parameter('Frequency').set({ plain: 800 });
+  await fresh.parameter('Gain').set({ plain: 10 });
+  const expected = (await fresh.process({ inputs: [[input]] })).outputs[0]!;
+  expect(restarted[0]!).toBeCloseToAudio(expected[0]!);
+  expect(restarted[1]!).toBeCloseToAudio(expected[1]!);
+});

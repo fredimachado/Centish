@@ -37,6 +37,14 @@ const MOVES: &[&[(&str, f64)]] = &[
         ("inputBoost", 1.),
         ("boostType", 1.),
         ("boostLevel", 24.),
+        ("inEq", 1.),
+        ("inEqType", 0.),
+        ("inEqFreq", 800.),
+        ("inEqQ", 2.2),
+        ("inEqGain", 9.),
+        ("inLowCut", 260.),
+        ("inHighCut", 5500.),
+        ("definition", 6.),
     ],
     &[
         ("lead", 0.),
@@ -57,6 +65,13 @@ const MOVES: &[&[(&str, f64)]] = &[
         ("double", 0.),
         ("boostType", 2.),
         ("boostLevel", 0.),
+        ("inEqType", 1.),
+        ("inEqFreq", 300.),
+        ("inEqQ", 0.5),
+        ("inEqGain", -8.),
+        ("inLowCut", 20.),
+        ("inHighCut", 20_000.),
+        ("definition", -7.),
     ],
     &[
         ("bypass", 1.),
@@ -68,6 +83,13 @@ const MOVES: &[&[(&str, f64)]] = &[
         ("leadBright", 0.),
         ("boostType", 3.),
         ("boostLevel", 12.),
+        ("inEqType", 2.),
+        ("inEqFreq", 3200.),
+        ("inEqQ", 4.),
+        ("inEqGain", 12.),
+        ("inLowCut", 400.),
+        ("inHighCut", 4000.),
+        ("definition", 10.),
     ],
     &[
         ("bypass", 0.),
@@ -77,10 +99,31 @@ const MOVES: &[&[(&str, f64)]] = &[
         ("gate", -90.),
         ("boostType", 4.),
         ("boostLevel", 24.),
+        ("inEq", 0.),
+        ("inEqType", 0.),
+        ("inEqFreq", 1000.),
+        ("inEqGain", 0.),
     ],
-    &[("inputBoost", 0.), ("boostType", 0.), ("boostLevel", 6.)],
-    &[("boostType", 2.), ("boostLevel", 18.)],
-    &[("inputBoost", 1.), ("boostType", 1.), ("boostLevel", 15.)],
+    &[
+        ("inputBoost", 0.),
+        ("boostType", 0.),
+        ("boostLevel", 6.),
+        ("inEqFreq", 600.),
+        ("inEqQ", 1.5),
+        ("inEqGain", 5.),
+    ],
+    &[
+        ("boostType", 2.),
+        ("boostLevel", 18.),
+        ("inEq", 1.),
+        ("inEqType", 1.),
+    ],
+    &[
+        ("inputBoost", 1.),
+        ("boostType", 1.),
+        ("boostLevel", 15.),
+        ("inEqType", 2.),
+    ],
 ];
 
 #[test]
@@ -276,5 +319,83 @@ fn resetting_a_driven_boost_does_not_allocate() {
 
         processor.process(&[note.as_slice()]);
         assert_eq!(processor.allocations(), 0, "restart block {kind}");
+    }
+}
+
+#[test]
+fn retargeting_and_resting_input_eq_does_not_allocate() {
+    let input = input();
+    for layout in ["mono", "guitar", "stereo"] {
+        for block_size in [1, 63, 512, 4096] {
+            let mut processor = TestProcessor::<PluginProcessor>::new()
+                .named_layout(layout)
+                .sample_rate(48000.)
+                .block_size(block_size)
+                .parameter("double", 1.)
+                .parameter("inEq", 1.)
+                .parameter("inEqType", 0.)
+                .parameter("inEqFreq", 800.)
+                .parameter("inEqQ", 1.8)
+                .parameter("inEqGain", 9.)
+                .parameter("inLowCut", 220.)
+                .parameter("inHighCut", 6000.)
+                .parameter("definition", 4.)
+                .build();
+
+            let mut offset = 0usize;
+            let run = |processor: &mut TestProcessor<PluginProcessor>,
+                       offset: &mut usize,
+                       frames: usize,
+                       tag: &str| {
+                let end = (*offset + frames).min(input.len());
+                let slice = &input[*offset..end];
+                *offset = if end == input.len() { 0 } else { end };
+                let mut channels = vec![slice];
+                if layout == "stereo" {
+                    channels.push(slice);
+                }
+                let out = processor.process(&channels);
+                assert_eq!(processor.allocations(), 0, "{layout} {block_size} {tag}");
+                assert!(out.iter().flatten().all(|s| s.is_finite()));
+            };
+
+            // Rapid shape/setting retargets separated by 1, 16, 32, 63 frames + both Type legs.
+            run(&mut processor, &mut offset, 256, "warm");
+            for (id, value, frames) in [
+                ("inEqType", 1., 1),
+                ("inEqFreq", 2400., 16),
+                ("inEqType", 2., 32),
+                ("inEqQ", 4., 63),
+                ("inEqGain", -9., 16),
+                ("inLowCut", 450., 32),
+                ("inHighCut", 3200., 1),
+                ("definition", -8., 63),
+                // Complete Type transition + fade out into sustained rest.
+                ("inEqType", 0., 2400),
+                ("inEq", 0., 2400),
+                // Disabled edits while resting.
+                ("inEqType", 2., 63),
+                ("inEqFreq", 500., 32),
+                ("inEqGain", 12., 16),
+                ("inLowCut", 20., 1),
+                // Wake and resample.
+                ("inEq", 1., 512),
+                ("oversampling", 2., 1024),
+                ("oversampling", 0., 1024),
+            ] {
+                processor.set_parameter(id, value);
+                run(&mut processor, &mut offset, frames, id);
+            }
+
+            // Reset while driven, then restart on a non-empty block.
+            let (status, allocs) = count_allocations(|| processor.reset());
+            assert_eq!(status, Status::Ok);
+            assert_eq!(allocs, 0, "{layout} {block_size} reset");
+            processor.set_parameter("inEqType", 1.);
+            processor.set_parameter("inEqGain", 6.);
+            processor.process(&[Vec::<f32>::new()]);
+            assert_eq!(processor.allocations(), 0, "{layout} {block_size} empty");
+            run(&mut processor, &mut offset, 512, "restart");
+        }
     }
 }

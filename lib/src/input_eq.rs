@@ -1,4 +1,3 @@
-#![cfg(test)]
 //! Linear input EQ in double precision, ahead of the first valve.
 use crate::one_pole::OnePole;
 use std::f64::consts::PI;
