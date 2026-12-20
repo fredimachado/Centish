@@ -10,6 +10,50 @@ const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'L
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
+test('the scaled editor fits both pages and keeps pointer and keyboard editing aligned', async ({ page }) => {
+  test.setTimeout(120_000);
+  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.goto('./?embed');
+    const editor = page.locator('.soundor-viewport');
+    await expect(editor).toBeVisible();
+    const frame = await editor.boundingBox();
+    expect(frame).toMatchObject({ width, height });
+    for (const name of ['Amp', 'Input']) {
+      await page.getByRole('radio', { name, exact: true }).click();
+      const boxes = await editor.locator('[role="slider"], [role="button"], [role="radio"], [role="combobox"], [role="img"], [role="meter"]').evaluateAll(elements =>
+        elements.filter(element => element.getBoundingClientRect().width > 0).map(element => {
+          const rect = element.getBoundingClientRect();
+          return { name: element.getAttribute('aria-label') ?? element.textContent, x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+        }));
+      expect(boxes.length).toBeGreaterThan(20);
+      for (const box of boxes) {
+        expect(box.x, box.name ?? '').toBeGreaterThanOrEqual(0);
+        expect(box.y, box.name ?? '').toBeGreaterThanOrEqual(0);
+        expect(box.right, box.name ?? '').toBeLessThanOrEqual(width! + 1);
+        expect(box.bottom, box.name ?? '').toBeLessThanOrEqual(height! + 1);
+      }
+    }
+    const plot = page.getByRole('img', { name: 'Input EQ response', exact: true });
+    const graph = await plot.boundingBox();
+    expect(graph?.width).toBeCloseTo(328 * width! / 1200, 0);
+    const marker = page.getByRole('slider', { name: 'Input EQ band', exact: true });
+    await marker.focus();
+    await expect(marker).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(page.getByRole('slider', { name: 'EQ Gain', exact: true })).toHaveAttribute('aria-valuetext', '0.3 dB');
+    await page.getByRole('combobox', { name: 'Boost Type', exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: 'Treble Boost', exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Preset menu: / }).click();
+    await expect(page.getByRole('menuitem', { name: 'Singing Lead', exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Save preset', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Save preset', exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+  }
+});
+
 /** What every slider shows and which option of each choice is selected. */
 async function panel(page: Page) {
   const shown: Record<string, string | null> = {};

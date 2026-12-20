@@ -1,5 +1,126 @@
 import { launchPlugin, sine } from '@soundor/vitest-e2e';
+import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
+
+const editorSizes = [
+  [900, 540], [1200, 720], [1500, 900], [1800, 1080],
+  [2100, 1260], [2400, 1440], [3000, 1800], [3600, 2160],
+] as const;
+
+test('the editor opens at its design size and accepts every Live scale', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  expect(await plugin.openEditor({ scale: 1 })).toMatchObject({ width: 1200, height: 720, scale: 1 });
+  for (const [width, height] of editorSizes) {
+    expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height, scale: 1 });
+  }
+}, 120_000);
+
+test('editor constraints reject sizes beyond both limits', async () => {
+  const descriptor: unknown = JSON.parse(await readFile('.soundor/generated/runtimes/vst3/descriptor.json', 'utf8'));
+  expect(descriptor).toMatchObject({ editor: {
+    width: 1200, height: 720, minWidth: 900, minHeight: 540, maxWidth: 3600, maxHeight: 2160,
+  } });
+  const plugin = await launchPlugin({ scale: 1 });
+  expect(await plugin.host.resizeEditor(800, 480)).toMatchObject({ width: 900, height: 540 });
+  expect(await plugin.host.resizeEditor(4000, 2400)).toMatchObject({ width: 3600, height: 2160 });
+}, 120_000);
+
+test('all editor rows and both lower pages fit the design', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('adjustable', { name: 'Volume', exact: true }).waitFor();
+  for (const page of ['Amp', 'Input']) {
+    await plugin.getByRole('radio', { name: page, exact: true }).click();
+    const tree = await plugin.driver.getTree();
+    const root = tree.nodes.find(node => node.parent === null && node.children.length === 1);
+    const app = tree.nodes.find(node => node.ref.id === root?.children[0]);
+    expect(app?.bounds).toEqual({ x: 0, y: 0, width: 1200, height: 720 });
+    const rows = app?.children.map(id => tree.nodes.find(node => node.ref.id === id)?.bounds);
+    expect(rows).toEqual([
+      { x: 0, y: 0, width: 1200, height: 88 },
+      { x: 0, y: 88, width: 1200, height: 48 },
+      { x: 0, y: 136, width: 1200, height: 196 },
+      { x: 0, y: 332, width: 1200, height: 312 },
+      { x: 0, y: 644, width: 1200, height: 76 },
+    ]);
+    // Compare siblings only; nested controls and plot markers intentionally overlap their parents.
+    for (const parent of tree.nodes.filter(node => node.visible)) {
+      const children = tree.nodes.filter(node => node.parent === parent.ref.id && node.visible && node.bounds);
+      for (const child of children) {
+        if (!parent.bounds || !child.bounds) continue;
+        expect(child.bounds.x, child.ref.id).toBeGreaterThanOrEqual(parent.bounds.x - 1);
+        expect(child.bounds.y, child.ref.id).toBeGreaterThanOrEqual(parent.bounds.y - 1);
+        expect(child.bounds.x + child.bounds.width, child.ref.id).toBeLessThanOrEqual(parent.bounds.x + parent.bounds.width + 1);
+        expect(child.bounds.y + child.bounds.height, child.ref.id).toBeLessThanOrEqual(parent.bounds.y + parent.bounds.height + 1);
+      }
+    }
+    const rail = await plugin.getByRole('radiogroup', { name: 'Lower panel', exact: true }).getBounds();
+    expect(rail.x).toBe(24);
+    expect(rail.width).toBe(96);
+    for (const name of ['Input', 'Gate', 'Output']) {
+      const knob = await plugin.getByRole('adjustable', { name, exact: true }).getNode();
+      const cell = tree.nodes.find(node => node.ref.id === knob.parent);
+      expect(cell?.bounds?.width).toBe(96);
+    }
+    for (const name of ['Input peak', 'Output peak']) {
+      expect((await plugin.getByRole('meter', { name, exact: true }).getBounds()).width).toBe(300);
+    }
+    if (page === 'Input') {
+      const boost = await plugin.getByRole('togglebutton', { name: 'Input Boost', exact: true }).getNode();
+      expect(tree.nodes.find(node => node.ref.id === boost.parent)?.bounds?.width).toBe(232);
+      expect((await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).getBounds()).width).toBe(200);
+      expect((await plugin.getByRole('image', { name: 'Input EQ response', exact: true }).getBounds())).toMatchObject({ width: 328, height: 214 });
+    }
+  }
+}, 120_000);
+
+test('resizing preserves the active page and graph editing', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  const input = plugin.getByRole('radio', { name: 'Input', exact: true });
+  await input.click();
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height });
+    await expect(input).toBeChecked();
+    await plugin.parameter('EQ Frequency').set({ plain: 1000 });
+    await plugin.parameter('EQ Gain').set({ plain: 0 });
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Frequency', exact: true })).toHaveValueText('1000 Hz');
+    await plugin.getByRole('adjustable', { name: 'Input EQ band', exact: true }).drag({ deltaX: 30, deltaY: -20 });
+    await expect.poll(async () => (await plugin.parameter('EQ Frequency').get()).plain).toBeGreaterThan(1200);
+    await expect.poll(async () => (await plugin.parameter('EQ Gain').get()).plain).toBeGreaterThan(1);
+  }
+}, 120_000);
+
+test('editor controls remain usable at both limits and default', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height });
+    await plugin.getByRole('button', { name: 'Reset', exact: true }).click();
+    const cab = plugin.getByRole('togglebutton', { name: 'Cab', exact: true });
+    const before = (await plugin.parameter('Cab').get()).normalized;
+    await cab.press(' ');
+    await expect(cab).toHaveFocus();
+    await expect(plugin.parameter('Cab')).toHaveNormalizedValue(1 - before);
+    await plugin.getByRole('button', { name: 'Preset menu: Default', exact: true }).click();
+    await expect(plugin.getByRole('menuitem', { name: 'Singing Lead', exact: true })).toBeVisible();
+    await plugin.keyboard.press('Escape');
+    await plugin.getByRole('button', { name: 'Save preset', exact: true }).click();
+    await expect(plugin.getByRole('dialog', { name: 'Save preset', exact: true })).toBeVisible();
+    await plugin.keyboard.press('Escape');
+    await plugin.getByRole('radio', { name: 'Amp', exact: true }).click();
+    await plugin.parameter('EQ 750').set({ plain: 0 });
+    await plugin.getByRole('adjustable', { name: 'EQ 750', exact: true }).drag({ deltaY: -20 });
+    await expect.poll(async () => (await plugin.parameter('EQ 750').get()).plain).toBeGreaterThan(0);
+    await plugin.getByRole('radio', { name: '16x', exact: true }).press(' ');
+    await expect(plugin.parameter('Oversampling')).toHaveNormalizedValue(1);
+    await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+    await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).click();
+    await plugin.getByRole('menuitem', { name: 'Treble Boost', exact: true }).click();
+    await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(1);
+    await plugin.parameter('EQ Gain').set({ plain: -12 });
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Gain', exact: true })).toHaveValueText('-12.0 dB');
+    await plugin.parameter('EQ Q').set({ plain: 4 });
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Q', exact: true })).toHaveValueText('4.000');
+  }
+}, 120_000);
 
 test('dragging the Lead Drive knob changes the plugin and Reset recalls the matched setting', async () => {
   const plugin = await launchPlugin();
@@ -257,3 +378,4 @@ test('the Input EQ controls and band handle edit the host and follow automation'
   await expect(highCut).toHaveValueText('6500.0 Hz');
   await expect(definition).toHaveValueText('-4.2');
 });
+
