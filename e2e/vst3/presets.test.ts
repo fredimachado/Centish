@@ -391,6 +391,17 @@ test('schema 3 fixture restores its edited A and B', async () => {
     { name: 'Low Cut', a: 0.6922378005816024, b: 0.38447560116320495 },
     { name: 'High Cut', a: 0.6495607655709434, b: 0.829482217661603 },
     { name: 'Definition', a: 0.725, b: 0.22999999523162842 },
+    { name: 'Input Boost R', a: 1, b: 1 },
+    { name: 'Boost Type R', a: 0.25, b: 1 },
+    { name: 'Boost Level R', a: 0.7208333015441895, b: 0.1875 },
+    { name: 'Input EQ R', a: 1, b: 1 },
+    { name: 'EQ Type R', a: 0.5, b: 1 },
+    { name: 'EQ Frequency R', a: 0.5340199971093208, b: 0.7347066608853082 },
+    { name: 'EQ Q R', a: 0.7835365094898376, b: 0.9033107572623829 },
+    { name: 'EQ Gain R', a: 0.7583333253860474, b: 0.32500000794728595 },
+    { name: 'Low Cut R', a: 0.6922378005816024, b: 0.38447560116320495 },
+    { name: 'High Cut R', a: 0.6495607655709434, b: 0.829482217661603 },
+    { name: 'Definition R', a: 0.725, b: 0.22999999523162842 },
   ];
 
   const plugin = await launchPlugin();

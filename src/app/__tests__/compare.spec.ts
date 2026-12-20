@@ -264,6 +264,17 @@ test('a current session restores both boost and input EQ setups', () => {
     inLowCut: 180,
     inHighCut: 6500,
     definition: -3.2,
+    rightInputBoost: true,
+    rightBoostType: 'acBoost',
+    rightBoostLevel: 14.5,
+    rightInEq: true,
+    rightInEqType: 'highShelf',
+    rightInEqFreq: 3100,
+    rightInEqQ: Math.fround(2.1),
+    rightInEqGain: 3.5,
+    rightInLowCut: 110,
+    rightInHighCut: 11000,
+    rightDefinition: 2.2,
     preset: { source: 'factory', id: 'crunch' },
   };
   const b = {
@@ -279,10 +290,21 @@ test('a current session restores both boost and input EQ setups', () => {
     inLowCut: 300,
     inHighCut: 9000,
     definition: 4.1,
+    rightInputBoost: false,
+    rightBoostType: 'superOd',
+    rightBoostLevel: 6.2,
+    rightInEq: false,
+    rightInEqType: 'peaking',
+    rightInEqFreq: 950,
+    rightInEqQ: Math.fround(1.2),
+    rightInEqGain: -2.4,
+    rightInLowCut: 75,
+    rightInHighCut: 7800,
+    rightDefinition: -1.8,
   };
   const report = testState.restore({
     version: 1,
-    schema: 3,
+    schema: 4,
     preset: { source: 'factory', id: 'lead', name: lead.entry.name },
     parameters: { ...b, input: 3, cab: false },
     state: { compareSide: 'b', compareOther: a },
@@ -502,8 +524,8 @@ test('old parameters default and invalid boost values follow Soundor restoration
   parameters.boostLevel.set(15.5);
   for (const bad of [
     '{not json',
-    { version: 99, schema: 3, parameters: { inputBoost: false }, state: {} },
-    { version: 1, kind: 'preset', schema: 3, name: 'X', parameters: { inputBoost: false } },
+    { version: 99, schema: 4, parameters: { inputBoost: false }, state: {} },
+    { version: 1, kind: 'preset', schema: 4, name: 'X', parameters: { inputBoost: false } },
   ]) {
     expect(() => testState.restore(bad as never)).toThrow();
     expect(parameters.inputBoost.get()).toBe(true);
@@ -711,4 +733,153 @@ test('input EQ survives switch, copy, undo and redo', () => {
   expect(state.compareSide.get()).toBe('a');
   expectActiveEq(expectedA);
   expect(state.compareOther.get()).toMatchObject(expectedB);
+});
+
+const RELEASED_PARAMETER_IDS = [
+  'input', 'volume', 'treble', 'bass', 'mid', 'leadDrive', 'leadMaster', 'master',
+  'lead', 'rhythmBright', 'leadBright', 'leadFat',
+  'eq', 'eq80', 'eq240', 'eq750', 'eq2200', 'eq6600',
+  'output', 'double', 'spread', 'bypass', 'cab', 'oversampling', 'gate',
+  'inputBoost', 'boostType', 'boostLevel',
+  'inEq', 'inEqType', 'inEqFreq', 'inEqQ', 'inEqGain', 'inLowCut', 'inHighCut', 'definition',
+] as const;
+
+const RIGHT_INPUT_IDS = [
+  'rightInputBoost', 'rightBoostType', 'rightBoostLevel',
+  'rightInEq', 'rightInEqType', 'rightInEqFreq', 'rightInEqQ', 'rightInEqGain',
+  'rightInLowCut', 'rightInHighCut', 'rightDefinition',
+] as const;
+
+const SETUP_EXCLUSION_IDS = [
+  'input', 'gate', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass',
+] as const;
+
+const INPUT_ID_PAIRS = [
+  ['inputBoost', 'rightInputBoost'],
+  ['boostType', 'rightBoostType'],
+  ['boostLevel', 'rightBoostLevel'],
+  ['inEq', 'rightInEq'],
+  ['inEqType', 'rightInEqType'],
+  ['inEqFreq', 'rightInEqFreq'],
+  ['inEqQ', 'rightInEqQ'],
+  ['inEqGain', 'rightInEqGain'],
+  ['inLowCut', 'rightInLowCut'],
+  ['inHighCut', 'rightInHighCut'],
+  ['definition', 'rightDefinition'],
+] as const;
+
+test('the contract contains 47 parameters and 39 panel members', () => {
+  const expectedAll = [...RELEASED_PARAMETER_IDS, ...RIGHT_INPUT_IDS];
+  const actualAll = Object.keys(parameters);
+  expect(actualAll).toHaveLength(47);
+  expect(actualAll).toEqual(expectedAll);
+
+  const expectedPanel = expectedAll.filter(
+    id => !(SETUP_EXCLUSION_IDS as readonly string[]).includes(id),
+  );
+  expect(panelIds).toHaveLength(39);
+  expect([...panelIds].sort()).toEqual([...expectedPanel].sort());
+
+  for (const excluded of SETUP_EXCLUSION_IDS) {
+    expect(actualAll).toContain(excluded);
+    expect(panelIds).not.toContain(excluded);
+  }
+});
+
+test('a captured schema 4 setup contains both complete inputs', () => {
+  const crunch = preset('crunch');
+  loadPreset(crunch.entry);
+
+  const leftValues = {
+    inputBoost: true,
+    boostType: 't808',
+    boostLevel: Math.fround(17.3),
+    inEq: false,
+    inEqType: 'lowShelf',
+    inEqFreq: 800,
+    inEqQ: Math.fround(1.8),
+    inEqGain: Math.fround(6.2),
+    inLowCut: 300,
+    inHighCut: 7000,
+    definition: Math.fround(4.5),
+  } as const;
+
+  const rightValues = {
+    rightInputBoost: false,
+    rightBoostType: 'trebleBoost',
+    rightBoostLevel: Math.fround(4.5),
+    rightInEq: true,
+    rightInEqType: 'highShelf',
+    rightInEqFreq: 3200,
+    rightInEqQ: Math.fround(2.8),
+    rightInEqGain: Math.fround(-4.2),
+    rightInLowCut: 90,
+    rightInHighCut: 12000,
+    rightDefinition: Math.fround(-5.4),
+  } as const;
+
+  parameters.inputBoost.set(leftValues.inputBoost);
+  parameters.boostType.set(leftValues.boostType);
+  parameters.boostLevel.set(leftValues.boostLevel);
+  parameters.inEq.set(leftValues.inEq);
+  parameters.inEqType.set(leftValues.inEqType);
+  parameters.inEqFreq.set(leftValues.inEqFreq);
+  parameters.inEqQ.set(leftValues.inEqQ);
+  parameters.inEqGain.set(leftValues.inEqGain);
+  parameters.inLowCut.set(leftValues.inLowCut);
+  parameters.inHighCut.set(leftValues.inHighCut);
+  parameters.definition.set(leftValues.definition);
+
+  parameters.rightInputBoost.set(rightValues.rightInputBoost);
+  parameters.rightBoostType.set(rightValues.rightBoostType);
+  parameters.rightBoostLevel.set(rightValues.rightBoostLevel);
+  parameters.rightInEq.set(rightValues.rightInEq);
+  parameters.rightInEqType.set(rightValues.rightInEqType);
+  parameters.rightInEqFreq.set(rightValues.rightInEqFreq);
+  parameters.rightInEqQ.set(rightValues.rightInEqQ);
+  parameters.rightInEqGain.set(rightValues.rightInEqGain);
+  parameters.rightInLowCut.set(rightValues.rightInLowCut);
+  parameters.rightInHighCut.set(rightValues.rightInHighCut);
+  parameters.rightDefinition.set(rightValues.rightDefinition);
+
+  const snapshot = capture();
+  expect(snapshot).toMatchObject({
+    ...leftValues,
+    ...rightValues,
+    preset: { source: 'factory', id: 'crunch' },
+  });
+});
+
+test('every factory preset declares matching Left and Right inputs', () => {
+  const list = presets.list();
+  expect(list.map(entry => entry.ref.id)).toEqual([
+    'default', 'clean', 'breakup', 'crunch', 'lead', 'scoop', 'panel',
+  ]);
+  const expectedNeutral = {
+    inputBoost: false,
+    boostType: 'neutral',
+    boostLevel: 12,
+    inEq: false,
+    inEqType: 'peaking',
+    inEqFreq: 1000,
+    inEqQ: Math.fround(0.707),
+    inEqGain: 0,
+    inLowCut: 20,
+    inHighCut: 20000,
+    definition: 0,
+  } as const;
+
+  for (const entry of list) {
+    const exported = preset(entry.ref.id).expected;
+    for (const [leftId, rightId] of INPUT_ID_PAIRS) {
+      expect(leftId in exported, `${entry.ref.id}: ${leftId}`).toBe(true);
+      expect(rightId in exported, `${entry.ref.id}: ${rightId}`).toBe(true);
+      expect(exported[leftId], `${entry.ref.id}: ${leftId}`).toBe(expectedNeutral[leftId]);
+      expect(exported[rightId], `${entry.ref.id}: ${rightId} === ${leftId}`).toBe(exported[leftId]);
+    }
+  }
+  // Existing matched amp values remain unchanged.
+  expect(preset('clean').expected).toMatchObject({ volume: 4, lead: false, rhythmBright: true, master: 2.5 });
+  expect(preset('lead').expected).toMatchObject({ leadDrive: 7.5, leadFat: true, master: Math.fround(3.1) });
+  expect(preset('panel').expected).toMatchObject({ eq: 'out', eq80: 0, eq750: 0, master: Math.fround(3.6) });
 });

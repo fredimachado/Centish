@@ -1,6 +1,6 @@
 use plugin::PluginProcessor;
 use soundor::Parameters;
-use soundor::choices::{BoostType, Eq, InEqType, Oversampling};
+use soundor::choices::{BoostType, Eq, InEqType, Oversampling, RightBoostType, RightInEqType};
 use soundor::testing::{TestProcessor, TestProcessorBuilder};
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
@@ -43,6 +43,17 @@ fn panel(q: &mut Parameters) {
     q.in_low_cut = 20.;
     q.in_high_cut = 20_000.;
     q.definition = 0.;
+    q.right_input_boost = false;
+    q.right_boost_type = RightBoostType::Neutral;
+    q.right_boost_level = 12.;
+    q.right_in_eq = false;
+    q.right_in_eq_type = RightInEqType::Peaking;
+    q.right_in_eq_freq = 1000.;
+    q.right_in_eq_q = 0.707;
+    q.right_in_eq_gain = 0.;
+    q.right_in_low_cut = 20.;
+    q.right_in_high_cut = 20_000.;
+    q.right_definition = 0.;
 }
 
 /// Everything at maximum, both voices on. Leaves `cab` and `oversampling`.

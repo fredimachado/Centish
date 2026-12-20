@@ -15,6 +15,9 @@ export const frontPanel = {
   inputBoost: p.inputBoost, boostType: p.boostType, boostLevel: p.boostLevel,
   inEq: p.inEq, inEqType: p.inEqType, inEqFreq: p.inEqFreq, inEqQ: p.inEqQ,
   inEqGain: p.inEqGain, inLowCut: p.inLowCut, inHighCut: p.inHighCut, definition: p.definition,
+  rightInputBoost: p.rightInputBoost, rightBoostType: p.rightBoostType, rightBoostLevel: p.rightBoostLevel,
+  rightInEq: p.rightInEq, rightInEqType: p.rightInEqType, rightInEqFreq: p.rightInEqFreq, rightInEqQ: p.rightInEqQ,
+  rightInEqGain: p.rightInEqGain, rightInLowCut: p.rightInLowCut, rightInHighCut: p.rightInHighCut, rightDefinition: p.rightDefinition,
 } as const;
 
 type Key = keyof typeof frontPanel;
