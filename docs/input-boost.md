@@ -11,7 +11,7 @@ Three controls:
 | Parameter | Kind | Range | Default |
 | --- | --- | --- | --- |
 | Input Boost | switch | off, on | off |
-| Boost Type | choice | Neutral, T808, Super OD, AC Boost, RCB Boost, Treble Boost | Neutral |
+| Boost Type | choice | Neutral, T808, Super OD, AC Boost, Treble Boost | Neutral |
 | Boost Level | dB | 0 to 24, step 0.1 | 12 |
 
 The 24 dB ceiling and the 12 dB default are design choices.
@@ -184,36 +184,6 @@ These are from the full circuit, not the fitted cascade.
 
 The band within 3 dB of the peak runs from 227 Hz to 2125 Hz. Against the T808 the hump is wider and sits lower, with about 2 dB more at 100 Hz and at 5 kHz.
 
-## RCB Boost
-
-The Xotic RC Booster with drive at minimum and both EQ knobs centred. Values come from the same Aion FX trace. Confidence is good.
-
-### Circuit
-
-| Stage | Parts | Corner or gain |
-| --- | --- | --- |
-| Input buffer | 1 µF into 1 MΩ | High-pass at 0.16 Hz |
-| Gain stage, inverting | Input 1 µF + 22 kΩ. Feedback 47 kΩ + 250 kΩ drive pot, 150 pF across it | High-pass at 7.2 Hz. Gain 2.14 at minimum drive, which is 6.6 dB. Low-pass at 22.6 kHz |
-| Baxandall tone stack | Same values as the AC Booster, driven from the op-amp directly | Flat at centre |
-
-### Transfer function
-
-```text
-H(s) = 2.14 * HP(7.2) * LP(22575)
-```
-
-Exact for the ideal circuit. Multiply by −6.59 dB to put the level at 0 dB.
-
-### Reference response, level at 0 dB
-
-| Hz | 20 | 50 | 100 to 2000 | 3000 | 5000 | 7000 | 10000 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| dB | −0.5 | −0.1 | 0.0 | −0.1 | −0.2 | −0.4 | −0.8 |
-
-At these settings the RC Booster is flat. It differs from Neutral by 0.8 dB at 10 kHz, which nobody will hear through a high-gain amp and a cabinet. Either keep it as a near-copy of Neutral or leave it out.
-
-The pedal's character comes from its two EQ knobs, which this boost does not expose. For the record, each is about ±15 dB. Bass at full gives ±14.7 dB at 80 Hz and ±8 dB at 200 Hz. Treble at full gives ±5.5 dB at 2 kHz and ±15.5 dB at 10 kHz.
-
 ## Treble Boost
 
 The Dallas Rangemaster. Values come from ElectroSmash's analysis. Confidence is good for the circuit, with one caveat about the corner frequency.
@@ -261,11 +231,12 @@ The passband is already at 0 dB, so no scaling is needed. Boost Level supplies t
 
 ## Researched and left out
 
-These were looked at on the same day and are not in scope. The numbers are kept so the research need not be repeated. I did not recompute them.
+These were looked at on the same day and are not in scope. The numbers are kept so the research need not be repeated. I recomputed the RCB Boost row and none of the others.
 
 | Type | Circuit | What was found | Why it is out |
 | --- | --- | --- | --- |
 | T808 Mod | TS808 with 0.1 µF in place of 0.047 µF | Shelf moves to 28.6 and 339 Hz. Peak +17.8 dB at 544 Hz, 100 Hz 8.0 dB under the peak | Several mods exist and none is the agreed one |
+| RCB Boost | Xotic RC Booster, from the same Aion FX trace as the AC Booster | Gain stage with 1 µF + 22 kΩ at the input and 47 kΩ with 150 pF in the feedback, so `2.14 * HP(7.2) * LP(22575)` at minimum drive. Flat from 20 Hz to 2 kHz, 0.2 dB down at 5 kHz and 0.8 dB down at 10 kHz. Its two EQ knobs are about ±15 dB each | Well documented, but with its EQ flat it is Neutral to the ear |
 | Full OD | Fulltone Full-Drive 2 | Shelf from 87.6 to 498 Hz rising 15.1 dB, low-pass at 860 Hz. Peak +10.3 dB at 642 Hz | Hand-drawn traces, unclear pot wiring |
 | Grinder | Fortin Grind, from clone schematics | Bass at unity, about +20 dB above 500 Hz. Fits a low shelf of −19.5 dB at 270 Hz, Q 0.5, plus a +4 dB peak at 850 Hz, Q 0.7 | No trace of an original and no measurement |
 | JP-2C Shred switch | Mesa/Boogie JP-2C | The manual describes it in words only | No schematic or measurement |
