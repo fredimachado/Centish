@@ -1,11 +1,12 @@
 //! Mono guitar preamp, speaker voicing and a second, independent amp path.
+use crate::boost::Boost;
 use crate::cabinet::Cabinet;
 use crate::double::SecondTake;
 use crate::filters::{Filter, Shape::*, approach, cascade};
 use crate::gate::Gate;
 use crate::graphic::Graphic;
 use crate::preamp::{Knobs, Preamp};
-use soundor::choices::{Eq, Oversampling};
+use soundor::choices::{BoostType, Eq, Oversampling};
 use soundor::prelude::*;
 
 /// Volts at the amp's input jack for a full scale sample: a hot humbucker
@@ -129,10 +130,13 @@ impl Amp {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Controls {
     input: f32,
     threshold: f32,
+    boost_mix: f32,
+    boost_gain: f32,
+    boost_weights: [f32; 5],
     knobs: Knobs,
     eq: f32,
     sliders: [f32; 5],
@@ -150,6 +154,9 @@ impl Controls {
         Self {
             input: linear(p.input),
             threshold: if p.gate == -90. { 0. } else { linear(p.gate) },
+            boost_mix: on(p.input_boost),
+            boost_gain: linear(p.boost_level),
+            boost_weights: BoostType::ALL.map(|kind| on(kind == p.boost_type)),
             knobs: Knobs {
                 volume: p.volume / 10.,
                 treble: p.treble / 10.,
@@ -189,6 +196,8 @@ impl Controls {
         for (x, to) in [
             (&mut self.input, target.input),
             (&mut self.threshold, target.threshold),
+            (&mut self.boost_mix, target.boost_mix),
+            (&mut self.boost_gain, target.boost_gain),
             (&mut k.volume, t.volume),
             (&mut k.treble, t.treble),
             (&mut k.bass, t.bass),
@@ -211,6 +220,9 @@ impl Controls {
         }
         for (x, to) in self.sliders.iter_mut().zip(target.sliders) {
             step(x, to);
+        }
+        for (weight, to) in self.boost_weights.iter_mut().zip(target.boost_weights) {
+            step(weight, to);
         }
     }
 }
@@ -237,6 +249,8 @@ pub struct PluginProcessor {
     resting: bool,
     stereo_in: bool,
     expander: Gate,
+    boost: Boost,
+    settled: bool,
     peaks: [f32; 2],
     meter_decay: f32,
 }
@@ -288,6 +302,9 @@ impl PluginProcessor {
         let c = &self.controls;
         let input = (left + right) * 0.5 * c.input;
         let guitar = self.expander.tick(input, c.threshold);
+        let guitar = self
+            .boost
+            .tick(guitar, c.boost_mix, c.boost_gain, c.boost_weights);
         let one = self.amps[0].tick(guitar * self.audible, c.eq, c.cab, self.send) * self.audible;
         let other = self.extra.tick(guitar, c.spread);
         let two = if c.double > 0. {
@@ -332,6 +349,7 @@ impl Processor for PluginProcessor {
         self.controls = Controls::from(ctx.params);
         self.smoothing = approach(rate, 0.006);
         self.expander.prepare(rate);
+        self.boost.prepare(ctx.sample_rate);
         self.meter_decay = 1. - approach(rate, 0.22);
         self.voiced = Knobs {
             master: VOICED_MASTERS[0],
@@ -349,12 +367,13 @@ impl Processor for PluginProcessor {
         self.reset();
     }
     fn reset(&mut self) {
+        self.settled = false;
         self.expander.reset();
+        self.boost.reset();
         self.wait = 0;
         self.audible = 1.;
         self.resting = false;
         self.peaks = [0.; 2];
-        self.extra.reset(self.controls.spread);
         for amp in &mut self.amps {
             amp.reset();
         }
@@ -367,8 +386,22 @@ impl Processor for PluginProcessor {
             return;
         };
         let mut right = channels.next();
+        let restarting = !self.settled && !left.is_empty();
+        if restarting {
+            self.controls = target;
+            self.extra.reset(self.controls.spread);
+            if self.factor != self.want {
+                self.factor = self.want;
+                for amp in &mut self.amps {
+                    amp.resample(self.factor, &self.controls);
+                }
+            }
+            self.settled = true;
+        }
         for (i, l) in left.iter_mut().enumerate() {
-            self.controls.slide(&target, self.smoothing);
+            if !restarting {
+                self.controls.slide(&target, self.smoothing);
+            }
             let dry_l = clean(*l);
             let dry_r = if self.stereo_in {
                 right.as_ref().map_or(dry_l, |r| clean(r[i]))
@@ -388,5 +421,213 @@ impl Processor for PluginProcessor {
             .output_peak
             .publish(20. * self.peaks[1].max(1e-6).log10());
         ctx.streams.gate_gain.publish(self.expander.gain());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signal(rate: f64, n: usize) -> f32 {
+        let t = n as f64 / rate;
+        (0.2 * (std::f64::consts::TAU * 130. * t).sin()
+            + 0.1 * (std::f64::consts::TAU * 1800. * t).cos()) as f32
+    }
+
+    fn params(on: bool, kind: BoostType, level: f32) -> Parameters {
+        Parameters {
+            input_boost: on,
+            boost_type: kind,
+            boost_level: level,
+            ..Parameters::default()
+        }
+    }
+
+    #[test]
+    fn boost_controls_crossfade_running_outputs() {
+        for rate in [48000., 192000.] {
+            let a = approach(rate as f32, 0.006);
+            let settle = (rate * 0.1) as usize;
+            let short = (rate * 0.0015) as usize;
+            let ten_ms = (rate * 0.01) as usize;
+
+            let mut boost = Boost::default();
+            boost.prepare(rate);
+            let mut refs: [Boost; 5] = std::array::from_fn(|_| {
+                let mut b = Boost::default();
+                b.prepare(rate);
+                b
+            });
+            let mut controls = Controls::from(&params(true, BoostType::Neutral, 12.));
+
+            // Warm up at Neutral 12 dB.
+            let mut n = 0usize;
+            let warm = (rate * 0.05) as usize;
+            for _ in 0..warm {
+                let x = signal(rate, n);
+                let target = Controls::from(&params(true, BoostType::Neutral, 12.));
+                controls.slide(&target, a);
+                let _ = boost.tick(
+                    x,
+                    controls.boost_mix,
+                    controls.boost_gain,
+                    controls.boost_weights,
+                );
+                for (i, r) in refs.iter_mut().enumerate() {
+                    let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
+                    let _ = r.tick(x, 1., 1., w);
+                }
+                n += 1;
+            }
+
+            // Pick a transition instant where Neutral and T808 differ measurably.
+            let mut changed_sample = None;
+            while changed_sample.is_none() {
+                let x = signal(rate, n);
+                let ref_ys: [f64; 5] = std::array::from_fn(|i| {
+                    let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
+                    f64::from(refs[i].tick(x, 1., 1., w))
+                });
+                if (ref_ys[0] - ref_ys[1]).abs() > 0.05 {
+                    let target = Controls::from(&params(true, BoostType::T808, 12.));
+                    controls.slide(&target, a);
+                    let got = f64::from(boost.tick(
+                        x,
+                        controls.boost_mix,
+                        controls.boost_gain,
+                        controls.boost_weights,
+                    ));
+                    let expected_wet = ref_ys[0] * f64::from(1. - a) + ref_ys[1] * f64::from(a);
+                    let expected = expected_wet * f64::from(controls.boost_gain);
+                    assert!(
+                        (got - expected).abs() < 1e-4,
+                        "rate={rate} first step: got={got} expected={expected}"
+                    );
+                    changed_sample = Some(n);
+                } else {
+                    let _ = boost.tick(
+                        x,
+                        controls.boost_mix,
+                        controls.boost_gain,
+                        controls.boost_weights,
+                    );
+                }
+                n += 1;
+            }
+
+            // Continue transition to T808 for 10 ms checking weighted reference agreement,
+            // then interrupt to Super OD, repeat target, move level to 24 dB and back to 0 dB.
+            let stages: &[(bool, BoostType, f32, usize)] = &[
+                (true, BoostType::T808, 12., ten_ms),
+                (true, BoostType::SuperOd, 12., short),
+                (true, BoostType::TrebleBoost, 12., short),
+                (true, BoostType::TrebleBoost, 12., settle),
+                (true, BoostType::TrebleBoost, 24., settle),
+                (true, BoostType::TrebleBoost, 0., settle),
+            ];
+            for &(on, kind, level, count) in stages {
+                let target = Controls::from(&params(on, kind, level));
+                let mut prev = 0f32;
+                let mut max_step = 0f32;
+                for k in 0..count {
+                    let x = signal(rate, n);
+                    controls.slide(&target, a);
+                    let got = boost.tick(
+                        x,
+                        controls.boost_mix,
+                        controls.boost_gain,
+                        controls.boost_weights,
+                    );
+                    let ref_ys: [f64; 5] = std::array::from_fn(|i| {
+                        let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
+                        f64::from(refs[i].tick(x, 1., 1., w))
+                    });
+                    let wet: f64 = ref_ys
+                        .iter()
+                        .zip(controls.boost_weights)
+                        .map(|(&y, w)| y * f64::from(w))
+                        .sum();
+                    let expected = f64::from(x)
+                        + f64::from(controls.boost_mix)
+                            * (wet * f64::from(controls.boost_gain) - f64::from(x));
+                    assert!(
+                        (f64::from(got) - expected).abs() < 2e-4,
+                        "rate={rate} kind={kind:?} level={level} k={k}: got={got} expected={expected}"
+                    );
+                    if k > 0 && k < ten_ms {
+                        max_step = max_step.max((got - prev).abs());
+                    }
+                    prev = got;
+                    n += 1;
+                }
+                assert!(max_step.is_finite());
+            }
+
+            // Settled at Treble Boost 0 dB (within f32 smoother precision, including at 192 kHz).
+            assert!(
+                (controls.boost_weights[BoostType::TrebleBoost.index() as usize] - 1.).abs() < 1e-4,
+                "rate={rate} weight={:?}",
+                controls.boost_weights
+            );
+            assert!(
+                (controls.boost_gain - 1.).abs() < 1e-4,
+                "rate={rate} gain={}",
+                controls.boost_gain
+            );
+
+            // Disable and settle: boost reaches exact mix 0 and returns exact input.
+            let off_target = Controls::from(&params(false, BoostType::TrebleBoost, 24.));
+            for _ in 0..settle {
+                let x = signal(rate, n);
+                controls.slide(&off_target, a);
+                let _ = boost.tick(
+                    x,
+                    controls.boost_mix,
+                    controls.boost_gain,
+                    controls.boost_weights,
+                );
+                n += 1;
+            }
+            assert_eq!(controls.boost_mix, 0., "rate={rate} did not snap to 0");
+            for x in [0f32, -0., 0.37, -0.81] {
+                assert_eq!(
+                    boost
+                        .tick(
+                            x,
+                            controls.boost_mix,
+                            controls.boost_gain,
+                            controls.boost_weights
+                        )
+                        .to_bits(),
+                    x.to_bits()
+                );
+            }
+
+            // Re-enable from rest: matches a freshly reset Boost under the exact same fade.
+            let on_target = Controls::from(&params(true, BoostType::T808, 12.));
+            let mut fresh = Boost::default();
+            fresh.prepare(rate);
+            let mut fresh_controls = controls;
+            for _ in 0..settle {
+                let x = signal(rate, n);
+                controls.slide(&on_target, a);
+                fresh_controls.slide(&on_target, a);
+                assert_eq!(
+                    boost.tick(
+                        x,
+                        controls.boost_mix,
+                        controls.boost_gain,
+                        controls.boost_weights
+                    ),
+                    fresh.tick(
+                        x,
+                        fresh_controls.boost_mix,
+                        fresh_controls.boost_gain,
+                        fresh_controls.boost_weights
+                    )
+                );
+                n += 1;
+            }
+        }
     }
 }

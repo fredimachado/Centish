@@ -329,6 +329,41 @@ fn every_control_changes_the_audio() {
                 "lead {lead}: gate reference {reference}, change {change}"
             ));
         }
+        // Input Boost switch (with nonzero Level), Type (while on) and Level (while on).
+        for (label, set_a, set_b) in [
+            (
+                "inputBoost",
+                [("inputBoost", 0.), ("boostType", 0.), ("boostLevel", 12.)],
+                [("inputBoost", 1.), ("boostType", 0.), ("boostLevel", 12.)],
+            ),
+            (
+                "boostType",
+                [("inputBoost", 1.), ("boostType", 0.), ("boostLevel", 12.)],
+                [("inputBoost", 1.), ("boostType", 1.), ("boostLevel", 12.)],
+            ),
+            (
+                "boostLevel",
+                [("inputBoost", 1.), ("boostType", 0.), ("boostLevel", 0.)],
+                [("inputBoost", 1.), ("boostType", 0.), ("boostLevel", 24.)],
+            ),
+        ] {
+            let run_boost = |pairs: [(&str, f64); 3]| {
+                let mut b = shaped(amp())
+                    .parameter("lead", lead)
+                    .parameter("output", -12.)
+                    .parameter("eq", 1.);
+                for (id, v) in pairs {
+                    b = b.parameter(id, v);
+                }
+                b.build().process(&[&x])
+            };
+            let change = relative(&run_boost(set_a)[0][6000..], &run_boost(set_b)[0][6000..]);
+            if change < 0.02 {
+                weak.push(format!(
+                    "lead {lead}: {label} changes the output by {change}"
+                ));
+            }
+        }
     }
     assert!(weak.is_empty(), "{}", weak.join("\n"));
 }
@@ -1079,4 +1114,681 @@ fn bypass_preserves_a_signal_the_gate_closes() {
     assert_eq!(peak(&wet[0]), 0.);
     assert_eq!(peak(&wet[1]), 0.);
     assert_eq!(active.stream("gateGain"), Some(0.));
+}
+
+#[test]
+fn boost_off_ignores_type_and_level_on_both_voices() {
+    let x = bright_chord(48000., 12000);
+    let reference = amp()
+        .parameter("double", 1.)
+        .parameter("inputBoost", 0.)
+        .parameter("boostType", 0.)
+        .parameter("boostLevel", 12.)
+        .build()
+        .process(&[&x]);
+    assert!(rms(&reference[0]) > 0.01 && rms(&reference[1]) > 0.01);
+
+    for kind in BoostType::ALL {
+        for level in [0., 12., 24.] {
+            let y = amp()
+                .parameter("double", 1.)
+                .parameter("inputBoost", 0.)
+                .parameter("boostType", f64::from(kind.index()))
+                .parameter("boostLevel", level)
+                .build()
+                .process(&[&x]);
+            assert_eq!(y, reference, "kind={kind:?} level={level}");
+        }
+    }
+
+    // Moving Type and Level mid-stream while off leaves both channels identical.
+    let mut moving = amp()
+        .parameter("double", 1.)
+        .parameter("inputBoost", 0.)
+        .build();
+    let mut out: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+    for (i, (kind, level)) in [(1., 24.), (4., 0.), (2., 18.5), (3., 24.)]
+        .into_iter()
+        .enumerate()
+    {
+        moving.set_parameter("boostType", kind);
+        moving.set_parameter("boostLevel", level);
+        let chunk = moving.process(&[&x[i * 3000..(i + 1) * 3000]]);
+        out[0].extend(&chunk[0]);
+        out[1].extend(&chunk[1]);
+    }
+    assert_eq!(out[0], reference[0]);
+    assert_eq!(out[1], reference[1]);
+}
+
+#[test]
+fn boost_changes_both_voices_before_the_valves() {
+    let x = bright_chord(48000., 12000);
+    for lead in [1., 0.] {
+        let run = |on, kind: BoostType, level| {
+            amp()
+                .parameter("lead", lead)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("inputBoost", on)
+                .parameter("boostType", f64::from(kind.index()))
+                .parameter("boostLevel", level)
+                .build()
+                .process(&[&x])
+        };
+        let off = run(0., BoostType::Neutral, 12.);
+        let neutral_0 = run(1., BoostType::Neutral, 0.);
+        let neutral_12 = run(1., BoostType::Neutral, 12.);
+        for c in 0..2 {
+            assert!(
+                relative(&neutral_0[c][6000..], &neutral_12[c][6000..]) > 0.05,
+                "lead {lead} ch {c}: Neutral 0 vs 12 dB"
+            );
+            assert!(
+                relative(&off[c][6000..], &neutral_12[c][6000..]) > 0.05,
+                "lead {lead} ch {c}: Off vs Neutral 12 dB"
+            );
+        }
+        for kind in [
+            BoostType::T808,
+            BoostType::SuperOd,
+            BoostType::AcBoost,
+            BoostType::TrebleBoost,
+        ] {
+            let shaped = run(1., kind, 12.);
+            for c in 0..2 {
+                assert!(
+                    relative(&neutral_12[c][6000..], &shaped[c][6000..]) > 0.03,
+                    "lead {lead} ch {c}: Neutral vs {kind:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn boost_does_not_open_the_gate_or_move_the_input_meter() {
+    // 0.012 sits below -20 dB's lower knee (~0.0273), while +24 dB would push it to ~0.19.
+    let quiet = sine(48000., 220., 0.012, 12000);
+    for kind in BoostType::ALL {
+        let mut boosted = amp()
+            .sample_rate(48000.)
+            .parameter("gate", -20.)
+            .parameter("double", 1.)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", f64::from(kind.index()))
+            .parameter("boostLevel", 24.)
+            .build();
+        let y = boosted.process(&[&quiet]);
+        assert_eq!(peak(&y[0]), 0., "{kind:?} ch 0");
+        assert_eq!(peak(&y[1]), 0., "{kind:?} ch 1");
+        assert_eq!(boosted.stream("gateGain"), Some(0.), "{kind:?}");
+    }
+
+    // Above threshold: boost changes the amp output, never the input meter or gate detector.
+    let loud = sine(48000., 220., 0.15, 12000);
+    let mut dry = amp()
+        .sample_rate(48000.)
+        .parameter("gate", -40.)
+        .parameter("double", 1.)
+        .parameter("inputBoost", 0.)
+        .build();
+    let y_dry = dry.process(&[&loud]);
+    let meter_dry = dry.stream("inputPeak").unwrap();
+    let gate_dry = dry.stream("gateGain").unwrap();
+
+    let mut hot_boost = amp()
+        .sample_rate(48000.)
+        .parameter("gate", -40.)
+        .parameter("double", 1.)
+        .parameter("inputBoost", 1.)
+        .parameter("boostType", f64::from(BoostType::T808.index()))
+        .parameter("boostLevel", 24.)
+        .build();
+    let y_hot = hot_boost.process(&[&loud]);
+    assert!(rms(&y_hot[0][6000..]) > 0.01 && rms(&y_hot[1][6000..]) > 0.01);
+    assert!(relative(&y_dry[0][6000..], &y_hot[0][6000..]) > 0.05);
+    assert_eq!(hot_boost.stream("inputPeak").unwrap(), meter_dry);
+    assert_eq!(hot_boost.stream("gateGain").unwrap(), gate_dry);
+}
+
+#[test]
+fn neutral_gain_matches_more_input_with_gate_off() {
+    let x = bright_chord(48000., 12000);
+    for lead in [0., 1.] {
+        let mut via_boost = amp()
+            .sample_rate(48000.)
+            .parameter("lead", lead)
+            .parameter("gate", -90.)
+            .parameter("double", 1.)
+            .parameter("input", 0.)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", f64::from(BoostType::Neutral.index()))
+            .parameter("boostLevel", 12.)
+            .build();
+        let y_boost = via_boost.process(&[&x]);
+
+        let mut via_input = amp()
+            .sample_rate(48000.)
+            .parameter("lead", lead)
+            .parameter("gate", -90.)
+            .parameter("double", 1.)
+            .parameter("input", 12.)
+            .parameter("inputBoost", 0.)
+            .build();
+        let y_input = via_input.process(&[&x]);
+
+        for c in 0..2 {
+            assert!(rms(&y_input[c][6000..]) > 0.01, "lead {lead} ch {c}");
+            let err = relative(&y_boost[c][6000..], &y_input[c][6000..]);
+            assert!(err < 1e-3, "lead {lead} ch {c}: relative error {err}");
+        }
+        let meter_diff =
+            via_input.stream("inputPeak").unwrap() - via_boost.stream("inputPeak").unwrap();
+        assert!(
+            (meter_diff - 12.).abs() < 0.1,
+            "lead {lead} meter diff {meter_diff}"
+        );
+    }
+}
+
+#[test]
+fn boost_switch_level_and_type_moves_are_smooth() {
+    let rate = 48000.;
+    let x = bright_chord(rate, 24000);
+    let switch_at = 4800;
+
+    // Both switch directions and level endpoints.
+    for (id, from, to) in [
+        ("inputBoost", 0., 1.),
+        ("inputBoost", 1., 0.),
+        ("boostLevel", 0., 24.),
+        ("boostLevel", 24., 0.),
+    ] {
+        let make = |value| {
+            amp()
+                .sample_rate(f64::from(rate))
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", f64::from(BoostType::T808.index()))
+                .parameter("boostLevel", 12.)
+                .parameter(id, value)
+                .build()
+        };
+        let orig = make(from).process(&[&x]);
+        let targ = make(to).process(&[&x]);
+        let mut changing = make(from);
+        let head = changing.process(&[&x[..switch_at]]);
+        changing.set_parameter(id, to);
+        let tail = changing.process(&[&x[switch_at..]]);
+        assert!(
+            tail.iter()
+                .flatten()
+                .all(|s| s.is_finite() && s.abs() <= 1.)
+        );
+        let own = step(&orig[0]).max(step(&targ[0]));
+        let mut joined = head[0][switch_at - 8..].to_vec();
+        joined.extend(&tail[0][..480]);
+        assert!(
+            step(&joined) < 1.5 * own,
+            "{id} {from}->{to}: jump {} vs own {own}",
+            step(&joined)
+        );
+        let check_from = 12000;
+        let err = relative(&tail[0][check_from..], &targ[0][switch_at + check_from..]);
+        assert!(err < 0.02, "{id} {from}->{to}: settled err {err}");
+    }
+
+    // Every ordered pair of distinct boost types.
+    let steady: Vec<Vec<Vec<f32>>> = BoostType::ALL
+        .iter()
+        .map(|kind| {
+            amp()
+                .sample_rate(f64::from(rate))
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", f64::from(kind.index()))
+                .parameter("boostLevel", 12.)
+                .build()
+                .process(&[&x])
+        })
+        .collect();
+
+    for from in BoostType::ALL {
+        for to in BoostType::ALL {
+            if from == to {
+                continue;
+            }
+            let mut changing = amp()
+                .sample_rate(f64::from(rate))
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", f64::from(from.index()))
+                .parameter("boostLevel", 12.)
+                .build();
+            let head = changing.process(&[&x[..switch_at]]);
+            changing.set_parameter("boostType", f64::from(to.index()));
+            let tail = changing.process(&[&x[switch_at..]]);
+            assert!(
+                tail.iter()
+                    .flatten()
+                    .all(|s| s.is_finite() && s.abs() <= 1.)
+            );
+            let own =
+                step(&steady[from.index() as usize][0]).max(step(&steady[to.index() as usize][0]));
+            let mut joined = head[0][switch_at - 8..].to_vec();
+            joined.extend(&tail[0][..480]);
+            assert!(
+                step(&joined) < 1.5 * own,
+                "{from:?}->{to:?}: jump {} vs own {own}",
+                step(&joined)
+            );
+            let check_from = 12000;
+            let err = relative(
+                &tail[0][check_from..],
+                &steady[to.index() as usize][0][switch_at + check_from..],
+            );
+            assert!(err < 0.02, "{from:?}->{to:?}: settled err {err}");
+        }
+    }
+
+    // Rapid retargeting before prior fades finish converges cleanly to the final type.
+    let mut rapid = amp()
+        .sample_rate(f64::from(rate))
+        .parameter("inputBoost", 1.)
+        .parameter("boostType", 0.)
+        .parameter("boostLevel", 12.)
+        .build();
+    let mut pos = 0;
+    let mut rendered = Vec::new();
+    for (kind, frames) in [(0., 4800), (1., 32), (2., 24), (4., 48), (3., 19096)] {
+        rapid.set_parameter("boostType", kind);
+        let chunk = rapid.process(&[&x[pos..pos + frames]]);
+        assert!(
+            chunk
+                .iter()
+                .flatten()
+                .all(|s| s.is_finite() && s.abs() <= 1.)
+        );
+        rendered.extend(&chunk[0]);
+        pos += frames;
+    }
+    let err = relative(
+        &rendered[18000..],
+        &steady[BoostType::AcBoost.index() as usize][0][18000..],
+    );
+    assert!(err < 0.02, "rapid retarget settled err {err}");
+}
+
+#[test]
+fn reset_during_a_boost_move_starts_at_the_target() {
+    let x = bright_chord(48000., 12000);
+    for (id, from, to) in [
+        ("boostType", 0., 1.),
+        ("boostLevel", 0., 24.),
+        ("inputBoost", 0., 1.),
+        ("inputBoost", 1., 0.),
+    ] {
+        let build = |value| {
+            amp()
+                .parameter("double", 1.)
+                .parameter("inputBoost", 1.)
+                .parameter(id, value)
+                .build()
+        };
+
+        let mut changing = build(from);
+        changing.process(&[&x[..4000]]);
+        changing.set_parameter(id, to);
+        // 64 frames is ~1.33 ms into the 6 ms smoother.
+        let mid_fade = changing.process(&[&x[4000..4064]]);
+        assert_eq!(changing.reset(), soundor::testing::Status::Ok);
+
+        let expected = build(to).process(&[&x]);
+        assert!(rms(&expected[0]) > 0.);
+        assert!(rms(&expected[1]) > 0.);
+        assert_eq!(changing.process(&[&x]), expected, "{id} {from}->{to}");
+
+        // Live change without reset still slides rather than jumping instantaneously.
+        let mut live = build(from);
+        live.process(&[&x[..4000]]);
+        live.set_parameter(id, to);
+        let still_sliding = live.process(&[&x[4000..4064]]);
+        assert_eq!(still_sliding, mid_fade);
+        let jumped = build(to).process(&[&x[..4064]]);
+        assert_ne!(still_sliding[0], jumped[0][4000..4064], "{id} {from}->{to}");
+    }
+}
+
+#[test]
+fn reset_initializes_the_whole_panel_from_the_next_audio_block() {
+    let x = bright_chord(48000., 12000);
+
+    let mut p = amp()
+        .parameter("output", 0.)
+        .parameter("volume", 3.)
+        .parameter("treble", 3.)
+        .parameter("eq", 0.)
+        .parameter("eq750", -8.)
+        .parameter("double", 0.)
+        .parameter("spread", 3.)
+        .parameter("gate", -20.)
+        .parameter("oversampling", 0.)
+        .build();
+    p.process(&[&x[..4000]]);
+    p.set_parameter("output", -12.);
+    p.set_parameter("volume", 8.);
+    p.set_parameter("treble", 9.);
+    p.set_parameter("eq750", 8.);
+    p.set_parameter("double", 1.);
+    p.set_parameter("spread", 18.);
+    p.set_parameter("gate", -90.);
+    p.set_parameter("oversampling", 2.);
+    p.process(&[&x[4000..4064]]);
+
+    assert_eq!(p.reset(), soundor::testing::Status::Ok);
+    // Intermediate values during an empty block must not consume the pending restart.
+    p.set_parameter("output", -24.);
+    p.set_parameter("spread", 10.);
+    p.set_parameter("oversampling", 1.);
+    p.process(&[Vec::<f32>::new()]);
+
+    // Another reset before audio resumes still leaves initialization pending.
+    assert_eq!(p.reset(), soundor::testing::Status::Ok);
+    p.set_parameter("output", -6.);
+    p.set_parameter("volume", 7.5);
+    p.set_parameter("treble", 7.);
+    p.set_parameter("eq750", 4.);
+    p.set_parameter("double", 1.);
+    p.set_parameter("spread", 15.);
+    p.set_parameter("gate", -40.);
+    p.set_parameter("oversampling", 2.);
+    p.set_parameter("inputBoost", 1.);
+    p.set_parameter("boostType", f64::from(BoostType::SuperOd.index()));
+    p.set_parameter("boostLevel", 14.5);
+
+    let expected = amp()
+        .parameter("output", -6.)
+        .parameter("volume", 7.5)
+        .parameter("treble", 7.)
+        .parameter("eq", 0.)
+        .parameter("eq750", 4.)
+        .parameter("double", 1.)
+        .parameter("spread", 15.)
+        .parameter("gate", -40.)
+        .parameter("oversampling", 2.)
+        .parameter("inputBoost", 1.)
+        .parameter("boostType", f64::from(BoostType::SuperOd.index()))
+        .parameter("boostLevel", 14.5)
+        .build()
+        .process(&[&x]);
+    assert!(rms(&expected[0]) > 0.01 && rms(&expected[1]) > 0.01);
+    assert_eq!(p.process(&[&x]), expected);
+}
+
+#[test]
+fn boost_reset_rate_changes_and_block_splits_are_deterministic() {
+    for kind in BoostType::ALL {
+        let rate = 48000.;
+        let x = bright_chord(rate as f32, 4800);
+        let mut baseline = Vec::new();
+        for size in [4096, 127, 1] {
+            let mut p = amp()
+                .sample_rate(rate)
+                .block_size(size)
+                .parameter("double", 1.)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", f64::from(kind.index()))
+                .parameter("boostLevel", 15.)
+                .build();
+            p.process(&[Vec::<f32>::new()]);
+            let y = p.process(&[&x]);
+            if baseline.is_empty() {
+                baseline = y.clone();
+            }
+            assert_eq!(y, baseline, "{kind:?} size {size}");
+            assert_eq!(p.reset(), soundor::testing::Status::Ok);
+            assert_eq!(p.reset(), soundor::testing::Status::Ok);
+            assert_eq!(p.process(&[&x]), baseline, "{kind:?} reset size {size}");
+        }
+
+        let mut p = amp()
+            .sample_rate(44100.)
+            .parameter("double", 1.)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", f64::from(kind.index()))
+            .parameter("boostLevel", 15.)
+            .build();
+        p.process(&[&bright_chord(44100., 4096)]);
+        for next_rate in [96000., 48000.] {
+            let y_x = bright_chord(next_rate as f32, 4096);
+            p.prepare(next_rate, 512);
+            let fresh = amp()
+                .sample_rate(next_rate)
+                .parameter("double", 1.)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", f64::from(kind.index()))
+                .parameter("boostLevel", 15.)
+                .build()
+                .process(&[&y_x]);
+            assert_eq!(p.process(&[&y_x]), fresh, "{kind:?} reprepare {next_rate}");
+        }
+    }
+}
+
+#[test]
+fn boost_and_bypass_preserve_the_original_stereo_di() {
+    let left = bright_chord(48000., 6000);
+    let right = sine(48000., 440., 0.12, 6000);
+    for kind in BoostType::ALL {
+        let mut p = amp()
+            .named_layout("stereo")
+            .parameter("bypass", 1.)
+            .parameter("double", 1.)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", f64::from(kind.index()))
+            .parameter("boostLevel", 24.)
+            .build();
+        assert_eq!(
+            p.process(&[&left, &right]),
+            [left.clone(), right.clone()],
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn boosted_all_layouts_oversampling_and_extreme_bounds() {
+    // Silence, reset and block-size invariance across every boost type and oversampling factor.
+    let x = chord(48000., 4800);
+    for kind in BoostType::ALL {
+        for os in [0., 1., 2.] {
+            let mut baseline = Vec::new();
+            for size in [4096, 127, 1] {
+                let mut p = amp()
+                    .sample_rate(48000.)
+                    .block_size(size)
+                    .parameter("double", 1.)
+                    .parameter("oversampling", os)
+                    .parameter("inputBoost", 1.)
+                    .parameter("boostType", f64::from(kind.index()))
+                    .parameter("boostLevel", 15.)
+                    .build();
+                assert!(
+                    p.process(&[vec![0.; 512]])
+                        .iter()
+                        .flatten()
+                        .all(|&s| s == 0.)
+                );
+                p.reset();
+                let y = p.process(&[&x]);
+                if baseline.is_empty() {
+                    baseline = y.clone();
+                }
+                assert_eq!(y, baseline, "{kind:?} os {os} size {size}");
+            }
+        }
+    }
+
+    // Live oversampling change with a running shaped boost is smooth and settles.
+    let long = chord(48000., 19200);
+    let i = long.len() / 4;
+    let create = |os| {
+        amp()
+            .sample_rate(48000.)
+            .parameter("double", 1.)
+            .parameter("oversampling", os)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", f64::from(BoostType::T808.index()))
+            .parameter("boostLevel", 12.)
+            .build()
+    };
+    let steady = [0., 1., 2.].map(|os| create(os).process(&[&long]));
+    for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+        let mut p = create(from as f64);
+        let head = p.process(&[&long[..i]]);
+        p.set_parameter("oversampling", to as f64);
+        let y = p.process(&[&long[i..]]);
+        assert!(y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.));
+        for c in 0..2 {
+            let own = step(&steady[from][c]).max(step(&steady[to][c]));
+            let mut joined = head[c][i - 8..].to_vec();
+            joined.extend(&y[c][..1440]);
+            assert!(step(&joined) < 1.5 * own, "boosted os {from}->{to} ch {c}");
+            let err = relative(&y[c][4800..5760], &steady[to][c][i + 4800..i + 5760]);
+            assert!(err < 0.01, "boosted os {from}->{to} ch {c}: err {err}");
+        }
+    }
+
+    // Bad samples, extreme +24 dB boost and moving back to minimum at every rate, cab and voice.
+    for rate in RATES {
+        for kind in BoostType::ALL {
+            for cab in [0., 1.] {
+                for lead in [1., 0.] {
+                    let mut p = amp()
+                        .sample_rate(rate)
+                        .parameters(hot)
+                        .parameter("cab", cab)
+                        .parameter("lead", lead)
+                        .parameter("gate", -90.)
+                        .parameter("inputBoost", 1.)
+                        .parameter("boostType", f64::from(kind.index()))
+                        .parameter("boostLevel", 24.)
+                        .build();
+                    assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
+                    let mut bad = square(rate as f32, 6000);
+                    bad[..4].copy_from_slice(&[
+                        f32::NAN,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        f32::MAX,
+                    ]);
+                    bad[3000] = f32::MIN;
+                    bad[3001] = f32::NAN;
+                    let y = p.process(&[bad]);
+                    assert!(
+                        y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.),
+                        "{rate} {kind:?} cab {cab} lead {lead}"
+                    );
+                    assert!(
+                        rms(&y[0]) > 0.01 && rms(&y[1]) > 0.01,
+                        "{rate} {kind:?} cab {cab} lead {lead}"
+                    );
+                    p.set_parameter("boostType", 0.);
+                    p.set_parameter("boostLevel", 0.);
+                    p.set_parameter("inputBoost", 0.);
+                    let y = p.process(&[chord(rate as f32, 4096)]);
+                    assert!(
+                        y.iter().flatten().all(|s| s.is_finite()),
+                        "{rate} {kind:?} cab {cab} lead {lead}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tail_dies_away_with_boost_at_maximum_settings() {
+    const TAIL_SECONDS: f64 = 0.7;
+    const TAIL_RMS: f32 = 1e-4;
+    let mut loud = Vec::new();
+    for kind in BoostType::ALL {
+        for rate in RATES {
+            for cab in [0., 1.] {
+                let mut p = amp()
+                    .sample_rate(rate)
+                    .parameters(hot)
+                    .parameter("cab", cab)
+                    .parameter("gate", -90.)
+                    .parameter("inputBoost", 1.)
+                    .parameter("boostType", f64::from(kind.index()))
+                    .parameter("boostLevel", 24.)
+                    .build();
+                p.process(&[square(rate as f32, 12000)]);
+                let tail = p.process(&[vec![0.; (rate * TAIL_SECONDS) as usize]]);
+                for (c, channel) in tail.iter().enumerate() {
+                    let level = rms(&channel[channel.len() - 256..]);
+                    if level >= TAIL_RMS {
+                        loud.push(format!(
+                            "{kind:?} {rate} Hz, cab {cab}, ch {c}: RMS {level:.3e} after {TAIL_SECONDS} s"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(loud.is_empty(), "{}", loud.join("\n"));
+}
+
+fn check_boosted_loud_burst_settles(kind: BoostType) {
+    const SETTLE_SECONDS: f64 = 4.;
+    let mut residue = Vec::new();
+    for rate in RATES {
+        for cab in [0., 1.] {
+            let mut p = amp()
+                .sample_rate(rate)
+                .parameters(hot)
+                .parameter("cab", cab)
+                .parameter("gate", -90.)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", f64::from(kind.index()))
+                .parameter("boostLevel", 24.)
+                .build();
+            p.process(&[square(rate as f32, 12000)]);
+            let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
+            let tail = p.process(&[vec![0.; n]]);
+            for (c, channel) in tail.iter().enumerate() {
+                let last = channel.iter().rposition(|&s| s != 0.).unwrap_or(0);
+                if last as f64 >= rate * SETTLE_SECONDS {
+                    let end = &channel[n - (rate * 0.1) as usize..];
+                    residue.push(format!(
+                        "{kind:?} {rate} Hz, cab {cab}, ch {c}: non-zero at {:.3} s, \
+                         peak of the last 0.1 s {:.3e}",
+                        last as f64 / rate,
+                        peak(end)
+                    ));
+                }
+            }
+        }
+    }
+    assert!(residue.is_empty(), "{}", residue.join("\n"));
+}
+
+#[test]
+fn loud_burst_with_neutral_boost_settles_to_exact_zeros() {
+    check_boosted_loud_burst_settles(BoostType::Neutral);
+}
+#[test]
+fn loud_burst_with_t808_boost_settles_to_exact_zeros() {
+    check_boosted_loud_burst_settles(BoostType::T808);
+}
+#[test]
+fn loud_burst_with_super_od_boost_settles_to_exact_zeros() {
+    check_boosted_loud_burst_settles(BoostType::SuperOd);
+}
+#[test]
+fn loud_burst_with_ac_boost_settles_to_exact_zeros() {
+    check_boosted_loud_burst_settles(BoostType::AcBoost);
+}
+#[test]
+fn loud_burst_with_treble_boost_settles_to_exact_zeros() {
+    check_boosted_loud_burst_settles(BoostType::TrebleBoost);
 }

@@ -106,3 +106,103 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     expect((await second.parameter('Boost Level').get()).plain).toBeCloseTo(19.7);
   }
 });
+
+test('the input boost drives both voices and leaves bypass dry', async () => {
+  const host = await launchHost();
+  const base = tone();
+  // Mix bass and upper harmonics so all five voicings separate cleanly.
+  const high = sine(1800, { seconds: 0.5, amplitude: 0.06 });
+  const input = base.map((v, i) => v + high[i]!);
+  const run = async () => {
+    await host.reset();
+    await host.process({ frames: 8192 });
+    return (await host.process({ inputs: [[input]] })).outputs[0]!;
+  };
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+  await host.parameter('Double').set(1);
+  await host.parameter('Input Boost').set(0);
+  await host.parameter('Boost Type').set(0);
+  await host.parameter('Boost Level').set({ plain: 0 });
+  const offDefault = await run();
+  expect(rms(offDefault[0]!)).toBeGreaterThan(0.01);
+  expect(rms(offDefault[1]!)).toBeGreaterThan(0.01);
+
+  // Changing Type and Level while off leaves both channels untouched.
+  await host.parameter('Boost Type').set(1); // Treble Boost
+  await host.parameter('Boost Level').set({ plain: 24 });
+  const offExtreme = await run();
+  expect(offExtreme[0]!).toBeCloseToAudio(offDefault[0]!);
+  expect(offExtreme[1]!).toBeCloseToAudio(offDefault[1]!);
+
+  // Neutral at 0 dB matches Off; raising Level changes the distorted output.
+  await host.parameter('Input Boost').set(1);
+  await host.parameter('Boost Type').set(0); // Neutral
+  await host.parameter('Boost Level').set({ plain: 0 });
+  const neutral0 = await run();
+  expect(neutral0[0]!).toBeCloseToAudio(offDefault[0]!);
+  expect(neutral0[1]!).toBeCloseToAudio(offDefault[1]!);
+
+  await host.parameter('Boost Level').set({ plain: 12 });
+  const neutral12 = await run();
+  expect(change(neutral0[0]!, neutral12[0]!)).toBeGreaterThan(0.05);
+  expect(change(neutral0[1]!, neutral12[1]!)).toBeGreaterThan(0.05);
+
+  // Each shaped voicing differs from Neutral on both voices.
+  for (const pos of [0.25, 0.5, 0.75, 1]) {
+    await host.parameter('Boost Type').set(pos);
+    const shaped = await run();
+    expect(change(neutral12[0]!, shaped[0]!)).toBeGreaterThan(0.02);
+    expect(change(neutral12[1]!, shaped[1]!)).toBeGreaterThan(0.02);
+  }
+
+  // Bypass returns the DI dry even with boost maxed.
+  await host.parameter('Boost Type').set(0.25); // T808
+  await host.parameter('Boost Level').set({ plain: 24 });
+  await host.parameter('Bypass').set(1);
+  const dry = await run();
+  expect(dry[0]!).toBeCloseToAudio(input);
+
+  // Recreate and restore an enabled non-default boost session without an editor.
+  await host.parameter('Bypass').set(0);
+  await host.parameter('Boost Type').set(0.5); // Super OD
+  await host.parameter('Boost Level').set({ plain: 15.5 });
+  const before = await run();
+  const state = await host.getState();
+
+  await host.recreate();
+  await host.setState(state);
+  const after = await run();
+  expect(change(before[0]!, after[0]!)).toBeLessThan(1e-3);
+  expect(change(before[1]!, after[1]!)).toBeLessThan(1e-3);
+});
+
+test('a host restart during a boost move starts at the current settings', async () => {
+  const input = tone();
+  for (const [name, from, to] of [
+    ['Boost Type', 0, 0.25],
+    ['Boost Level', 0, 1],
+  ] as const) {
+    const moving = await launchHost();
+    await moving.parameter('Double').set(1);
+    await moving.parameter('Input Boost').set(1);
+    await moving.parameter(name).set(from);
+    await moving.process({ inputs: [[input.subarray(0, 4000)]] });
+    await moving.parameter(name).set(to);
+    await moving.process({ inputs: [[input.subarray(4000, 4064)]] });
+    await moving.reset();
+    // Immediate render with no settling silence.
+    const restarted = (await moving.process({ inputs: [[input]] })).outputs[0]!;
+
+    const fresh = await launchHost();
+    await fresh.parameter('Double').set(1);
+    await fresh.parameter('Input Boost').set(1);
+    await fresh.parameter(name).set(to);
+    const expected = (await fresh.process({ inputs: [[input]] })).outputs[0]!;
+
+    expect(rms(expected[0]!)).toBeGreaterThan(0.01);
+    expect(rms(expected[1]!)).toBeGreaterThan(0.01);
+    expect(restarted[0]!).toBeCloseToAudio(expected[0]!);
+    expect(restarted[1]!).toBeCloseToAudio(expected[1]!);
+  }
+});

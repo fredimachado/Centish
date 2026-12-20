@@ -10,7 +10,7 @@ fn input() -> Vec<f32> {
 
 /// Panel moves, each followed by long enough to finish smoothing, so that
 /// every stage of the circuit and the equaliser is rebuilt while counted.
-const MOVES: [&[(&str, f64)]; 4] = [
+const MOVES: &[&[(&str, f64)]] = &[
     &[
         ("double", 1.),
         ("cab", 0.),
@@ -34,6 +34,9 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("gate", -90.),
         ("output", -6.),
         ("spread", 20.),
+        ("inputBoost", 1.),
+        ("boostType", 1.),
+        ("boostLevel", 24.),
     ],
     &[
         ("lead", 0.),
@@ -52,6 +55,8 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("rhythmBright", 0.),
         ("leadFat", 0.),
         ("double", 0.),
+        ("boostType", 2.),
+        ("boostLevel", 0.),
     ],
     &[
         ("bypass", 1.),
@@ -61,6 +66,8 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("spread", 3.),
         ("gate", -40.),
         ("leadBright", 0.),
+        ("boostType", 3.),
+        ("boostLevel", 12.),
     ],
     &[
         ("bypass", 0.),
@@ -68,7 +75,12 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("eq240", 10.),
         ("input", -12.),
         ("gate", -90.),
+        ("boostType", 4.),
+        ("boostLevel", 24.),
     ],
+    &[("inputBoost", 0.), ("boostType", 0.), ("boostLevel", 6.)],
+    &[("boostType", 2.), ("boostLevel", 18.)],
+    &[("inputBoost", 1.), ("boostType", 1.), ("boostLevel", 15.)],
 ];
 
 #[test]
@@ -107,27 +119,32 @@ fn changing_oversampling_does_not_allocate() {
     for layout in ["mono", "guitar", "stereo"] {
         for block_size in [1, 63, 4096] {
             for gate in [-90., -40., -20.] {
-                let mut processor = TestProcessor::<PluginProcessor>::new()
-                    .named_layout(layout)
-                    .block_size(block_size)
-                    .parameter("gate", gate)
-                    .parameter("double", 1.)
-                    .parameter("oversampling", 0.)
-                    .build();
-                let mut channels = vec![input.as_slice()];
-                if layout == "stereo" {
-                    channels.push(input.as_slice());
-                }
-                processor.process(&[Vec::<f32>::new()]);
-                processor.process(&channels);
-                for (factor, option) in [(16, 2.), (8, 1.)] {
-                    processor.set_parameter("oversampling", option);
+                for boost_on in [0., 1.] {
+                    let mut processor = TestProcessor::<PluginProcessor>::new()
+                        .named_layout(layout)
+                        .block_size(block_size)
+                        .parameter("gate", gate)
+                        .parameter("double", 1.)
+                        .parameter("oversampling", 0.)
+                        .parameter("inputBoost", boost_on)
+                        .parameter("boostType", 1.)
+                        .parameter("boostLevel", 18.)
+                        .build();
+                    let mut channels = vec![input.as_slice()];
+                    if layout == "stereo" {
+                        channels.push(input.as_slice());
+                    }
+                    processor.process(&[Vec::<f32>::new()]);
                     processor.process(&channels);
-                    assert_eq!(
-                        processor.allocations(),
-                        0,
-                        "{layout} block size {block_size} gate {gate}, changing to {factor}x"
-                    );
+                    for (factor, option) in [(16, 2.), (8, 1.)] {
+                        processor.set_parameter("oversampling", option);
+                        processor.process(&channels);
+                        assert_eq!(
+                            processor.allocations(),
+                            0,
+                            "{layout} block size {block_size} gate {gate} boost {boost_on}, changing to {factor}x"
+                        );
+                    }
                 }
             }
         }
@@ -148,5 +165,102 @@ fn reset_after_a_note_does_not_allocate() {
 
         assert_eq!(status, Status::Ok, "Gate {gate}");
         assert_eq!(allocations, 0, "Gate {gate}");
+    }
+}
+
+#[test]
+fn retargeting_a_running_boost_does_not_allocate() {
+    let input = input();
+    for layout in ["mono", "guitar", "stereo"] {
+        for block_size in [1, 63, 512, 4096] {
+            let mut processor = TestProcessor::<PluginProcessor>::new()
+                .named_layout(layout)
+                .sample_rate(48000.)
+                .block_size(block_size)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", 0.)
+                .parameter("double", 1.)
+                .build();
+
+            let mut offset = 0;
+            for (kind, frames) in [
+                (0., 512),
+                (1., 32),
+                (2., 16),
+                (4., 63),
+                (3., 1),
+                (0., 32),
+                (1., 16),
+            ] {
+                processor.set_parameter("boostType", kind);
+                let samples = &input[offset..offset + frames];
+                let mut channels = vec![samples];
+                if layout == "stereo" {
+                    channels.push(samples);
+                }
+                let output = processor.process(&channels);
+                assert_eq!(processor.allocations(), 0, "{layout} {block_size} {kind}");
+                assert!(output.iter().flatten().all(|sample| sample.is_finite()));
+                offset += frames;
+            }
+
+            // Interrupted level move and disable/re-enable sequence.
+            for (id, value, frames) in [
+                ("boostLevel", 24., 32),
+                ("boostLevel", 0., 16),
+                ("inputBoost", 0., 48),
+                ("inputBoost", 1., 32),
+                ("boostLevel", 15., 1024),
+            ] {
+                processor.set_parameter(id, value);
+                let samples = &input[offset..offset + frames];
+                let mut channels = vec![samples];
+                if layout == "stereo" {
+                    channels.push(samples);
+                }
+                let output = processor.process(&channels);
+                assert_eq!(
+                    processor.allocations(),
+                    0,
+                    "{layout} {block_size} {id}={value}"
+                );
+                assert!(output.iter().flatten().all(|sample| sample.is_finite()));
+                offset += frames;
+            }
+            let tail = &input[offset..offset + 1024];
+            let mut channels = vec![tail];
+            if layout == "stereo" {
+                channels.push(tail);
+            }
+            let output = processor.process(&channels);
+            assert_eq!(processor.allocations(), 0, "{layout} {block_size} tail");
+            assert!(output.iter().flatten().any(|sample| sample.abs() > 0.01));
+        }
+    }
+}
+
+#[test]
+fn resetting_a_driven_boost_does_not_allocate() {
+    let note = input();
+    for kind in 0..5 {
+        let mut processor = TestProcessor::<PluginProcessor>::new()
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", f64::from(kind))
+            .parameter("boostLevel", 18.)
+            .parameter("double", 1.)
+            .build();
+        processor.process(&[note.as_slice()]);
+        let (status, allocations) = count_allocations(|| processor.reset());
+        assert_eq!(status, Status::Ok, "boostType {kind}");
+        assert_eq!(allocations, 0, "boostType {kind}");
+
+        processor.set_parameter("boostType", f64::from((kind + 1) % 5));
+        processor.set_parameter("boostLevel", 6.);
+        processor.set_parameter("spread", 14.);
+        processor.process(&[Vec::<f32>::new()]);
+        assert_eq!(processor.allocations(), 0, "empty block {kind}");
+
+        processor.process(&[note.as_slice()]);
+        assert_eq!(processor.allocations(), 0, "restart block {kind}");
     }
 }

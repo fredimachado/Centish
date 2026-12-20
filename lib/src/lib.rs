@@ -1,4 +1,3 @@
-#[cfg(test)]
 mod boost;
 mod cabinet;
 mod controller;
@@ -7,7 +6,6 @@ mod filters;
 mod gate;
 mod graphic;
 mod network;
-#[cfg(test)]
 mod one_pole;
 mod preamp;
 mod processor;
