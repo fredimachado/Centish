@@ -2405,6 +2405,17 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
     }
 
     // Double rests, shape changes while voice two rests, global disable while voice two rests, then wake.
+    let shape_swap_frames = |rate: f64, gain_db: f64| -> usize {
+        const SMOOTH_SECONDS: f64 = 0.006;
+        const SNAP: f64 = 1e-5;
+        const REFRESH: usize = 16;
+        let a = f64::from(1_f32 - (-1_f32 / (rate as f32 * SMOOTH_SECONDS as f32)).exp());
+        let decay = (1. - a).ln();
+        let fade_out = ((SNAP / gain_db.abs().max(1.)).ln() / decay).ceil() as usize + 1;
+        let fade_in = (SNAP.ln() / decay).ceil() as usize + 1;
+        // Both legs plus margin for the neutral-refresh swap and final settled refresh.
+        fade_out + fade_in + 4 * REFRESH
+    };
     let mut p = amp()
         .sample_rate(48000.)
         .parameter("double", 1.)
@@ -2417,7 +2428,8 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
     p.set_parameter("double", 0.);
     p.process(&[&x]); // voice 2 rests
     p.set_parameter("inEqType", 2.);
-    p.process(&[&chord(48000., 7200)]); // full shape transition while voice 2 rests
+    let swap_n = shape_swap_frames(48000., 9.);
+    p.process(&[&chord(48000., swap_n)]); // full shape transition while voice 2 rests
     p.set_parameter("inEq", 0.);
     p.process(&[&x]); // global disable while voice 2 rests
     p.set_parameter("inEq", 1.);
@@ -2537,6 +2549,7 @@ fn subsonic_high_q_peaking_input_eq_stays_bounded_and_settles_within_five_second
     for rate in RATES {
         let burst = sine(rate as f32, 20., 0.5, (rate * 0.25) as usize);
         let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
+        let silence = vec![0.; n];
         for cab in [0., 1.] {
             for gate in [-90., -40.] {
                 let mut p = amp()
@@ -2561,7 +2574,7 @@ fn subsonic_high_q_peaking_input_eq_stays_bounded_and_settles_within_five_second
                         .all(|s| s.is_finite() && s.abs() <= 1.),
                     "{rate} Hz cab {cab} gate {gate}: burst out of bounds"
                 );
-                let tail = p.process(&[vec![0.; n]]);
+                let tail = p.process(&[&silence]);
                 assert!(
                     tail.iter()
                         .flatten()

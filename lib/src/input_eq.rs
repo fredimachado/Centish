@@ -214,6 +214,11 @@ impl InputEq {
     }
 
     #[cfg(test)]
+    pub(crate) fn applied(&self) -> Option<Settings> {
+        self.applied
+    }
+
+    #[cfg(test)]
     pub(crate) fn histories_are_zero(&self) -> bool {
         let pole_zero = |mut pole: OnePole| pole.tick(0.) == (0., 0.);
         self.band.state == [0., 0.]

@@ -1288,15 +1288,304 @@ mod tests {
         assert_eq!(p.processor().controls.input_eq.gain, -5.);
     }
 
+    /// Independent single-voice amp pipeline shared by the placement, switch-fade
+    /// and wake tests. Never calls `Amp::tick` or `Amp::refresh`: the caller owns
+    /// the `InputEq` settings and wet/dry mix trajectory.
+    struct RefVoice {
+        oversample: usize,
+        images: [Filter; 3],
+        input_eq: InputEq,
+        preamp: Preamp,
+        graphic: Graphic,
+        anti_alias: [Filter; 3],
+        dc_block: Filter,
+        cabinet: Cabinet,
+        tail: LeadTail,
+        previous: f32,
+        level: f32,
+        attack: f32,
+        release: f32,
+    }
+
+    impl RefVoice {
+        fn new(rate: f32, other: bool, oversample: usize, controls: &Controls) -> Self {
+            let fast = rate * oversample as f32;
+            let anti_alias = [0.51764, std::f64::consts::FRAC_1_SQRT_2, 1.93185]
+                .map(|q| Filter::new(fast, (f64::from(rate) * 0.35).min(16500.), q, Low));
+            let mut input_eq = InputEq::default();
+            input_eq.prepare(f64::from(fast));
+            let mut preamp = Preamp::default();
+            preamp.prepare(f64::from(fast), other, controls.knobs);
+            preamp.reset();
+            preamp.set(controls.knobs);
+            preamp.flush();
+            let mut graphic = Graphic::default();
+            graphic.prepare(f64::from(fast));
+            graphic.set(controls.sliders);
+            let mut cabinet = Cabinet::default();
+            cabinet.prepare(rate, other, if other { 1.016 } else { 1. });
+            let mut tail = LeadTail::default();
+            tail.prepare(rate);
+            Self {
+                oversample,
+                images: anti_alias,
+                input_eq,
+                preamp,
+                graphic,
+                anti_alias,
+                dc_block: Filter::new(rate, 25., std::f64::consts::FRAC_1_SQRT_2, High),
+                cabinet,
+                tail,
+                previous: 0.,
+                level: 0.,
+                attack: approach(rate, 0.002),
+                release: approach(rate, 0.085),
+            }
+        }
+
+        fn reset(&mut self) {
+            self.input_eq.reset();
+            self.preamp.reset();
+            self.graphic.reset();
+            for f in self
+                .images
+                .iter_mut()
+                .chain(&mut self.anti_alias)
+                .chain([&mut self.dc_block])
+            {
+                f.clear();
+            }
+            self.previous = 0.;
+            self.level = 0.;
+            self.cabinet.reset();
+            self.tail.reset();
+        }
+
+        fn set_eq(&mut self, settings: EqSettings) {
+            self.input_eq.set(settings);
+        }
+
+        fn rest_eq(&mut self) {
+            self.input_eq.rest();
+        }
+
+        fn tick(&mut self, sample: f32, controls: &Controls, send: f32, mix: f64) -> f32 {
+            let step = (sample - self.previous) / self.oversample as f32;
+            let eq = f64::from(controls.eq);
+            let mut y = 0_f32;
+            for k in 1..=self.oversample {
+                let x = cascade(&mut self.images, self.previous + step * k as f32);
+                let volts = f64::from(x * INPUT_VOLTS);
+                let grid = if mix == 0. {
+                    volts
+                } else {
+                    let wet = self.input_eq.tick(volts);
+                    if mix == 1. {
+                        wet
+                    } else {
+                        volts + mix * (wet - volts)
+                    }
+                };
+                let v = self.preamp.tick(grid);
+                let v = v + eq * (self.graphic.tick(v) - v);
+                y = cascade(&mut self.anti_alias, v as f32);
+            }
+            self.previous = sample;
+            let y = y * send;
+            let direct = self.dc_block.tick(y) * DIRECT;
+            let y = crossfade(direct, self.cabinet.tick(y), controls.cab);
+            let delta = y * y - self.level;
+            self.level += delta
+                * if delta > 0. {
+                    self.attack
+                } else {
+                    self.release
+                };
+            if self.level < 1e-25 {
+                self.level = 0.;
+            }
+            let y = y / (1. + 10. * self.level).sqrt() / send;
+            let k = controls.knobs;
+            self.tail
+                .tick(sample, y, k.lead * (2. * k.lead_drive - 1.).max(0.))
+        }
+    }
+
+    /// Independent two-voice reference processor built on `RefVoice`, using
+    /// caller-supplied literal `EqSettings` and never calling
+    /// `PluginProcessor::frame`, `Amp::tick` or `Amp::refresh`.
+    struct RefChain {
+        gate: Gate,
+        extra: SecondTake,
+        voices: [RefVoice; 2],
+        controls: Controls,
+        send: f32,
+        alpha: f32,
+        eq_mix: f64,
+        double: f32,
+        voice1_resting: bool,
+    }
+
+    impl RefChain {
+        fn new(rate: f64, base_params: &Parameters, initial_eq: Option<EqSettings>) -> Self {
+            let controls = Controls::from(base_params);
+            let oversample = factor(base_params.oversampling);
+            let voiced = Knobs {
+                master: VOICED_MASTERS[0],
+                lead_master: VOICED_MASTERS[1],
+                lead: 1.,
+                ..Knobs::default()
+            }
+            .passed();
+            let send = (voiced / controls.knobs.passed()) as f32;
+            let mut gate = Gate::default();
+            gate.prepare(rate as f32);
+            gate.reset();
+            let mut extra = SecondTake::default();
+            extra.prepare(rate as f32, controls.spread);
+            extra.reset(controls.spread);
+            let mut voices = [
+                RefVoice::new(rate as f32, false, oversample, &controls),
+                RefVoice::new(rate as f32, true, oversample, &controls),
+            ];
+            let voice1_resting = controls.double == 0.;
+            if let Some(eq) = initial_eq {
+                voices[0].set_eq(eq);
+                if !voice1_resting {
+                    voices[1].set_eq(eq);
+                }
+            }
+            Self {
+                gate,
+                extra,
+                voices,
+                controls,
+                send,
+                alpha: approach(rate as f32, 0.006),
+                eq_mix: controls.input_eq_mix,
+                double: controls.double,
+                voice1_resting,
+            }
+        }
+
+        fn tick_sample(
+            &mut self,
+            sample: f32,
+            eq_mix: f64,
+            double: f32,
+            wake_eq: EqSettings,
+        ) -> [f32; 2] {
+            let guitar = self
+                .gate
+                .tick(sample * self.controls.input, self.controls.threshold);
+            if eq_mix == 0. {
+                self.voices[0].rest_eq();
+            } else if self.voices[0].input_eq.is_resting() {
+                self.voices[0].set_eq(wake_eq);
+            }
+            let one = self.voices[0].tick(guitar, &self.controls, self.send, eq_mix);
+            let other = self.extra.tick(guitar, self.controls.spread);
+            let two = if double > 0. {
+                if self.voice1_resting {
+                    self.voice1_resting = false;
+                    self.voices[1].reset();
+                    if eq_mix > 0. {
+                        self.voices[1].set_eq(wake_eq);
+                    }
+                } else if eq_mix == 0. {
+                    self.voices[1].rest_eq();
+                } else if self.voices[1].input_eq.is_resting() {
+                    self.voices[1].set_eq(wake_eq);
+                }
+                self.voices[1].tick(other, &self.controls, self.send, eq_mix)
+            } else {
+                if !self.voice1_resting {
+                    self.voice1_resting = true;
+                    self.voices[1].rest_eq();
+                }
+                0.
+            };
+            let l = protect(one * self.controls.output);
+            let r = protect(
+                crossfade(one, two, double) / (1. - 2. * double * (1. - double)).sqrt()
+                    * self.controls.output,
+            );
+            [l, r]
+        }
+
+        fn process(
+            &mut self,
+            samples: &[f32],
+            target_eq_mix: f64,
+            target_double: f32,
+            wake_eq: EqSettings,
+        ) -> [Vec<f32>; 2] {
+            let mut out = [
+                Vec::with_capacity(samples.len()),
+                Vec::with_capacity(samples.len()),
+            ];
+            for &sample in samples {
+                if self.eq_mix == 0. {
+                    if target_eq_mix > 0. {
+                        let d = target_eq_mix - self.eq_mix;
+                        self.eq_mix = if d.abs() < 1e-5 * target_eq_mix.abs().max(1.) {
+                            target_eq_mix
+                        } else {
+                            self.eq_mix + f64::from(self.alpha) * d
+                        };
+                    }
+                } else {
+                    let d = target_eq_mix - self.eq_mix;
+                    self.eq_mix = if d.abs() < 1e-5 * target_eq_mix.abs().max(1.) {
+                        target_eq_mix
+                    } else {
+                        self.eq_mix + f64::from(self.alpha) * d
+                    };
+                }
+                let dd = target_double - self.double;
+                self.double = if dd.abs() < 1e-5 * target_double.abs().max(1.) {
+                    target_double
+                } else {
+                    self.double + self.alpha * dd
+                };
+                let [l, r] = self.tick_sample(sample, self.eq_mix, self.double, wake_eq);
+                out[0].push(l);
+                out[1].push(r);
+            }
+            out
+        }
+    }
+
     #[test]
     fn input_eq_switch_fades_in_both_directions() {
         // Drive the actual PluginProcessor / Amp::tick through enable (at a non-refresh offset),
         // mid-fade-in reversal, mid-fade-out reversal, and full fade-out to rest, comparing every
-        // sample against an independent reference pipeline using an independent 6 ms mix trajectory.
+        // sample against the shared independent reference pipeline using an independent 6 ms mix
+        // trajectory.
         let rate = 48000_f64;
-        let oversample = 8usize;
-        let fast = rate * oversample as f64;
         let alpha = 1. - (-1. / (0.006 * rate)).exp();
+        const ACTIVE_SETTINGS: EqSettings = EqSettings {
+            kind: BandKind::Peaking,
+            frequency: 800.,
+            q: 1.6,
+            gain: 9.,
+            low_cut: 260.,
+            high_cut: 5000.,
+            definition: 5.,
+        };
+
+        let base_params = Parameters {
+            double: false,
+            gate: -90.,
+            cab: false,
+            eq: Eq::Out,
+            lead: false,
+            volume: 3.,
+            master: 4.,
+            output: 0.,
+            in_eq: false,
+            ..Default::default()
+        };
 
         let mut p = soundor::testing::TestProcessor::<PluginProcessor>::new()
             .sample_rate(rate)
@@ -1311,13 +1600,15 @@ mod tests {
             .parameter("output", 0.)
             .parameter("inEq", 0.)
             .parameter("inEqType", 0.)
-            .parameter("inEqFreq", 800.)
-            .parameter("inEqQ", 1.6)
-            .parameter("inEqGain", 9.)
-            .parameter("inLowCut", 260.)
-            .parameter("inHighCut", 5000.)
-            .parameter("definition", 5.)
+            .parameter("inEqFreq", ACTIVE_SETTINGS.frequency)
+            .parameter("inEqQ", ACTIVE_SETTINGS.q)
+            .parameter("inEqGain", ACTIVE_SETTINGS.gain)
+            .parameter("inLowCut", ACTIVE_SETTINGS.low_cut)
+            .parameter("inHighCut", ACTIVE_SETTINGS.high_cut)
+            .parameter("definition", ACTIVE_SETTINGS.definition)
             .build();
+
+        let mut ref_chain = RefChain::new(rate, &base_params, None);
 
         // Warm up 16 samples (1 full refresh) + 7 samples so the enable happens off-refresh.
         let warm_n = (REFRESH + 7) as usize;
@@ -1326,107 +1617,8 @@ mod tests {
         assert_ne!(p.processor().wait, 0, "must enable at a non-refresh sample");
         assert!(p.processor().amps[0].input_eq.is_resting());
 
-        // Build an independent reference matching the amp's exact post-warmup state: run the same
-        // warmup dry through independent components (never sharing Amp::tick's mixing code).
-        let base_controls = p.processor().controls;
-        let active_settings = base_controls.input_eq;
-        let send = p.processor().send;
-        let mut ref_images = p.processor().amps[0].images;
-        let mut ref_aa = p.processor().amps[0].anti_alias;
-        let mut ref_dc = p.processor().amps[0].dc_block;
-        // Reset filter states and replay the same warmup so every stage matches sample-for-sample.
-        for f in ref_images
-            .iter_mut()
-            .chain(&mut ref_aa)
-            .chain([&mut ref_dc])
-        {
-            f.clear();
-        }
-        let mut ref_gate = Gate::default();
-        ref_gate.prepare(rate as f32);
-        ref_gate.reset();
-        let mut ref_preamp = Preamp::default();
-        ref_preamp.prepare(fast, false, base_controls.knobs);
-        ref_preamp.reset();
-        ref_preamp.set(base_controls.knobs);
-        ref_preamp.flush();
-        let mut ref_graphic = Graphic::default();
-        ref_graphic.prepare(fast);
-        ref_graphic.set(base_controls.sliders);
-        let mut ref_cab = Cabinet::default();
-        ref_cab.prepare(rate as f32, false, 1.);
-        let mut ref_tail = LeadTail::default();
-        ref_tail.prepare(rate as f32);
-        let mut ref_eq = InputEq::default();
-        ref_eq.prepare(fast);
-        ref_eq.set(active_settings);
-        let attack = p.processor().amps[0].attack;
-        let release = p.processor().amps[0].release;
-        let mut ref_prev = 0_f32;
-        let mut ref_level = 0_f32;
-        let mut ref_mix = 0.0_f64;
-
-        let step_ref_sample = |sample: f32,
-                               mix: f64,
-                               ref_prev: &mut f32,
-                               ref_level: &mut f32,
-                               ref_gate: &mut Gate,
-                               ref_images: &mut [Filter; 3],
-                               ref_eq: &mut InputEq,
-                               ref_preamp: &mut Preamp,
-                               ref_graphic: &mut Graphic,
-                               ref_aa: &mut [Filter; 3],
-                               ref_dc: &mut Filter,
-                               ref_cab: &mut Cabinet,
-                               ref_tail: &mut LeadTail|
-         -> f32 {
-            let guitar = ref_gate.tick(sample, base_controls.threshold);
-            let step = (guitar - *ref_prev) / oversample as f32;
-            let mut y = 0_f32;
-            for k in 1..=oversample {
-                let x = cascade(ref_images, *ref_prev + step * k as f32);
-                let volts = f64::from(x * INPUT_VOLTS);
-                let grid = if mix == 0. {
-                    volts
-                } else {
-                    let wet = ref_eq.tick(volts);
-                    volts + mix * (wet - volts)
-                };
-                let v = ref_preamp.tick(grid);
-                let _ = ref_graphic.tick(v); // graphic EQ is Out (eq == 0)
-                y = cascade(ref_aa, v as f32);
-            }
-            *ref_prev = guitar;
-            let y = y * send;
-            let direct = ref_dc.tick(y) * DIRECT;
-            let _ = ref_cab.tick(y); // Cab is Off
-            let delta = direct * direct - *ref_level;
-            *ref_level += delta * if delta > 0. { attack } else { release };
-            if *ref_level < 1e-25 {
-                *ref_level = 0.;
-            }
-            let y = direct / (1. + 10. * *ref_level).sqrt() / send;
-            let k = base_controls.knobs;
-            let out = ref_tail.tick(guitar, y, k.lead * (2. * k.lead_drive - 1.).max(0.));
-            protect(out * base_controls.output)
-        };
-
         for (i, &s) in warm.iter().enumerate() {
-            let exp = step_ref_sample(
-                s,
-                0.,
-                &mut ref_prev,
-                &mut ref_level,
-                &mut ref_gate,
-                &mut ref_images,
-                &mut ref_eq,
-                &mut ref_preamp,
-                &mut ref_graphic,
-                &mut ref_aa,
-                &mut ref_dc,
-                &mut ref_cab,
-                &mut ref_tail,
-            );
+            let [exp, _] = ref_chain.tick_sample(s, 0., 0., ACTIVE_SETTINGS);
             assert_eq!(warm_out[0][i], exp, "warmup mismatch at {i}");
         }
 
@@ -1439,6 +1631,7 @@ mod tests {
             };
         };
 
+        let mut ref_mix = 0.0_f64;
         let mut sample_idx = warm_n;
         let stages: &[(&str, f64, usize)] = &[
             // 1. Enable at non-refresh sample, partial fade-in (~2.5 ms).
@@ -1466,21 +1659,7 @@ mod tests {
             let mut max_err = 0_f32;
             for (k, &s) in block.iter().enumerate() {
                 step_mix(&mut ref_mix, to_mix);
-                let exp = step_ref_sample(
-                    s,
-                    ref_mix,
-                    &mut ref_prev,
-                    &mut ref_level,
-                    &mut ref_gate,
-                    &mut ref_images,
-                    &mut ref_eq,
-                    &mut ref_preamp,
-                    &mut ref_graphic,
-                    &mut ref_aa,
-                    &mut ref_dc,
-                    &mut ref_cab,
-                    &mut ref_tail,
-                );
+                let [exp, _] = ref_chain.tick_sample(s, ref_mix, 0., ACTIVE_SETTINGS);
                 let err = (got[0][k] - exp).abs();
                 max_err = max_err.max(err);
                 assert!(
@@ -1531,6 +1710,43 @@ mod tests {
         let make_block = |start: usize, n: usize| -> Vec<f32> {
             (start..start + n).map(|i| signal(rate, i)).collect()
         };
+        // Literal settings written directly in the test (never read back from the
+        // processor or from Controls): every field changes while resting so stale
+        // settings on wake are immediately visible.
+        const BEFORE_REST: EqSettings = EqSettings {
+            kind: BandKind::Peaking,
+            frequency: 1000.,
+            q: 1.0,
+            gain: 6.,
+            low_cut: 20.,
+            high_cut: 20_000.,
+            definition: 0.,
+        };
+        const WAKE_SETTINGS: EqSettings = EqSettings {
+            kind: BandKind::LowShelf,
+            frequency: 300.,
+            q: 1.5,
+            gain: 9.,
+            low_cut: 120.,
+            high_cut: 6000.,
+            definition: 4.,
+        };
+        let wake_edits = [
+            ("inEqType", 1.),
+            ("inEqFreq", WAKE_SETTINGS.frequency),
+            ("inEqQ", WAKE_SETTINGS.q),
+            ("inEqGain", WAKE_SETTINGS.gain),
+            ("inLowCut", WAKE_SETTINGS.low_cut),
+            ("inHighCut", WAKE_SETTINGS.high_cut),
+            ("definition", WAKE_SETTINGS.definition),
+        ];
+
+        let base_params = Parameters {
+            double: true,
+            in_eq: true,
+            ..Default::default()
+        };
+
         let build_active = || {
             soundor::testing::TestProcessor::<PluginProcessor>::new()
                 .sample_rate(rate)
@@ -1538,320 +1754,383 @@ mod tests {
                 .parameter("double", 1.)
                 .parameter("inEq", 1.)
                 .parameter("inEqType", 0.)
-                .parameter("inEqFreq", 800.)
-                .parameter("inEqQ", 1.8)
-                .parameter("inEqGain", 9.)
-                .parameter("inLowCut", 260.)
-                .parameter("inHighCut", 5000.)
-                .parameter("definition", 5.)
+                .parameter("inEqFreq", BEFORE_REST.frequency)
+                .parameter("inEqQ", BEFORE_REST.q)
+                .parameter("inEqGain", BEFORE_REST.gain)
+                .parameter("inLowCut", BEFORE_REST.low_cut)
+                .parameter("inHighCut", BEFORE_REST.high_cut)
+                .parameter("definition", BEFORE_REST.definition)
                 .build()
         };
 
-        // === Case A: Both voices active at global disable, then wake compared against fresh EQs ===
-        // Run `reference` in lockstep with `p` so every surrounding amp history is identical.
-        let mut p = build_active();
-        let mut reference = build_active();
+        // === Case A: Both voices active at global disable, then wake at both refresh ===
+        // === and non-refresh offsets, verified against literals and independent RefChain ===
+        for at_refresh in [true, false] {
+            let mut p = build_active();
+            let mut ref_chain = RefChain::new(rate, &base_params, Some(BEFORE_REST));
 
-        let mut pos = 0usize;
-        let b0 = make_block(pos, 1024);
-        p.process(&[&b0]);
-        reference.process(&[&b0]);
-        pos += 1024;
-        for v in 0..2 {
-            assert!(
-                !p.processor().amps[v].input_eq.histories_are_zero(),
-                "voice {v} should be excited"
-            );
-            assert!(p.processor().amps[v].input_eq.work().ticks > 0);
-        }
+            let mut pos = 0usize;
+            let b0 = make_block(pos, 1024);
+            let got0 = p.process(&[&b0]);
+            let ref0 = ref_chain.process(&b0, 1., 1., BEFORE_REST);
+            pos += 1024;
+            assert_eq!(got0[0], ref0[0], "Case A warmup ch0");
+            assert_eq!(got0[1], ref0[1], "Case A warmup ch1");
+            for v in 0..2 {
+                assert!(
+                    !p.processor().amps[v].input_eq.histories_are_zero(),
+                    "voice {v} should be excited"
+                );
+                assert!(p.processor().amps[v].input_eq.work().ticks > 0);
+                assert_eq!(p.processor().amps[v].input_eq.applied(), Some(BEFORE_REST));
+            }
 
-        let before_disable = [
-            p.processor().amps[0].input_eq.work(),
-            p.processor().amps[1].input_eq.work(),
-        ];
-        p.set_parameter("inEq", 0.);
-        reference.set_parameter("inEq", 0.);
-        // Process 100 samples: intermediate positive mix; both voices tick, neither clears.
-        let b1 = make_block(pos, 100);
-        p.process(&[&b1]);
-        reference.process(&[&b1]);
-        pos += 100;
-        assert!(p.processor().controls.input_eq_mix > 0.);
-        for (v, &prev) in before_disable.iter().enumerate() {
-            let w = p.processor().amps[v].input_eq.work();
-            assert!(w.ticks > prev.ticks, "voice {v} must tick during fade");
-            assert_eq!(
-                w.history_clears, prev.history_clears,
-                "voice {v} cleared prematurely"
-            );
-        }
+            let before_disable = [
+                p.processor().amps[0].input_eq.work(),
+                p.processor().amps[1].input_eq.work(),
+            ];
+            p.set_parameter("inEq", 0.);
+            // Process 100 samples: intermediate positive mix; both voices tick, neither clears.
+            let b1 = make_block(pos, 100);
+            p.process(&[&b1]);
+            ref_chain.process(&b1, 0., 1., BEFORE_REST);
+            pos += 100;
+            assert!(p.processor().controls.input_eq_mix > 0.);
+            for (v, &prev) in before_disable.iter().enumerate() {
+                let w = p.processor().amps[v].input_eq.work();
+                assert!(w.ticks > prev.ticks, "voice {v} must tick during fade");
+                assert_eq!(
+                    w.history_clears, prev.history_clears,
+                    "voice {v} cleared prematurely"
+                );
+            }
 
-        // Process sample by sample until mix reaches exact 0.
-        let mut landed = false;
-        for _ in 0..10_000 {
-            let b = make_block(pos, 1);
-            p.process(&[&b]);
-            reference.process(&[&b]);
+            // Process sample by sample until mix reaches exact 0.
+            let mut landed = false;
+            for _ in 0..10_000 {
+                let b = make_block(pos, 1);
+                p.process(&[&b]);
+                ref_chain.process(&b, 0., 1., BEFORE_REST);
+                pos += 1;
+                if p.processor().controls.input_eq_mix == 0. {
+                    landed = true;
+                    break;
+                }
+            }
+            assert!(landed, "mix never reached exact zero");
+            assert_eq!(ref_chain.eq_mix, 0.);
+            let at_rest = [
+                p.processor().amps[0].input_eq.work(),
+                p.processor().amps[1].input_eq.work(),
+            ];
+            for v in 0..2 {
+                assert_eq!(
+                    at_rest[v].history_clears,
+                    before_disable[v].history_clears + 1,
+                    "voice {v} must clear exactly once on entering rest"
+                );
+                assert!(
+                    p.processor().amps[v].input_eq.histories_are_zero(),
+                    "voice {v} history not zero at rest"
+                );
+                assert_eq!(p.processor().amps[v].input_eq.applied(), None);
+            }
+
+            // Sustained nonzero input and edits to all seven controls while disabled:
+            // zero additional clears, ticks or designs, and histories stay zero.
+            for &(id, val) in &wake_edits {
+                p.set_parameter(id, val);
+                let b = make_block(pos, 128);
+                p.process(&[&b]);
+                ref_chain.process(&b, 0., 1., WAKE_SETTINGS);
+                pos += 128;
+            }
+            // Align either directly on a refresh boundary (wait == 0) or 5 samples past it.
+            let align = if at_refresh {
+                p.processor().wait as usize
+            } else {
+                (p.processor().wait as usize) + 5
+            };
+            if align > 0 {
+                let b_align = make_block(pos, align);
+                p.process(&[&b_align]);
+                ref_chain.process(&b_align, 0., 1., WAKE_SETTINGS);
+                pos += align;
+            }
+            assert_eq!(p.processor().wait == 0, at_refresh);
+            for (v, &rest_work) in at_rest.iter().enumerate() {
+                assert_eq!(
+                    p.processor().amps[v].input_eq.work(),
+                    rest_work,
+                    "voice {v} did work while resting (at_refresh={at_refresh})"
+                );
+                assert!(p.processor().amps[v].input_eq.histories_are_zero());
+                assert_eq!(p.processor().amps[v].input_eq.applied(), None);
+            }
+
+            // Wake both voices: on the very first wet sample, applied settings must equal
+            // the literal WAKE_SETTINGS and audio must match the independent RefChain
+            // through the entire fade.
+            p.set_parameter("inEq", 1.);
+            let first = make_block(pos, 1);
+            let got_first = p.process(&[&first]);
+            let ref_first = ref_chain.process(&first, 1., 1., WAKE_SETTINGS);
             pos += 1;
-            if p.processor().controls.input_eq_mix == 0. {
-                landed = true;
-                break;
+            assert!(p.processor().controls.input_eq_mix > 0.);
+            for v in 0..2 {
+                assert_eq!(
+                    p.processor().amps[v].input_eq.applied(),
+                    Some(WAKE_SETTINGS),
+                    "Case A voice {v} first wet sample applied settings (at_refresh={at_refresh})"
+                );
+            }
+            assert_eq!(
+                got_first[0], ref_first[0],
+                "Case A voice 0 first wet sample audio (at_refresh={at_refresh})"
+            );
+            assert_eq!(
+                got_first[1], ref_first[1],
+                "Case A voice 1 first wet sample audio (at_refresh={at_refresh})"
+            );
+
+            let wake_rest = make_block(pos, 4095);
+            let got_wake = p.process(&[&wake_rest]);
+            let ref_wake = ref_chain.process(&wake_rest, 1., 1., WAKE_SETTINGS);
+            pos += 4095;
+            assert_eq!(p.processor().controls.input_eq_mix, 1.);
+            assert_eq!(ref_chain.eq_mix, 1.);
+            assert_eq!(
+                got_wake[0], ref_wake[0],
+                "Case A voice 0 wake differed from independent RefChain across fade (at_refresh={at_refresh})"
+            );
+            assert_eq!(
+                got_wake[1], ref_wake[1],
+                "Case A voice 1 wake differed from independent RefChain across fade (at_refresh={at_refresh})"
+            );
+            for (v, &rest_work) in at_rest.iter().enumerate() {
+                assert!(!p.processor().amps[v].input_eq.is_resting());
+                assert!(p.processor().amps[v].input_eq.work().ticks > rest_work.ticks);
+            }
+
+            // Disable again and require +1 clear per voice.
+            if !at_refresh {
+                let before_second_disable = [
+                    p.processor().amps[0].input_eq.work(),
+                    p.processor().amps[1].input_eq.work(),
+                ];
+                p.set_parameter("inEq", 0.);
+                p.process(&[make_block(pos, 6000)]);
+                assert_eq!(p.processor().controls.input_eq_mix, 0.);
+                for (v, &prev) in before_second_disable.iter().enumerate() {
+                    assert_eq!(
+                        p.processor().amps[v].input_eq.work().history_clears,
+                        prev.history_clears + 1,
+                        "voice {v} second disable clear count"
+                    );
+                    assert!(p.processor().amps[v].input_eq.histories_are_zero());
+                }
             }
         }
-        assert!(landed, "mix never reached exact zero");
-        let at_rest = [
-            p.processor().amps[0].input_eq.work(),
-            p.processor().amps[1].input_eq.work(),
-        ];
-        for v in 0..2 {
+
+        // === Case B: Double rests before global disable, then voice 0 global wake and ===
+        // === voice 1 Double wake, each at both refresh and non-refresh offsets ===
+        for at_refresh in [true, false] {
+            let mut p = build_active();
+            let mut ref_chain = RefChain::new(rate, &base_params, Some(BEFORE_REST));
+            let mut pos = 0usize;
+            let b0 = make_block(pos, 1024);
+            p.process(&[&b0]);
+            ref_chain.process(&b0, 1., 1., BEFORE_REST);
+            pos += 1024;
+            let before_double_off = [
+                p.processor().amps[0].input_eq.work(),
+                p.processor().amps[1].input_eq.work(),
+            ];
+
+            // Switch Double Off while EQ stays On.
+            p.set_parameter("double", 0.);
+            let b_doff = make_block(pos, 6000);
+            p.process(&[&b_doff]);
+            ref_chain.process(&b_doff, 1., 0., BEFORE_REST);
+            pos += 6000;
+            assert!(p.processor().resting);
+            let after_double_off = [
+                p.processor().amps[0].input_eq.work(),
+                p.processor().amps[1].input_eq.work(),
+            ];
             assert_eq!(
-                at_rest[v].history_clears,
-                before_disable[v].history_clears + 1,
-                "voice {v} must clear exactly once on entering rest"
+                after_double_off[0].history_clears, before_double_off[0].history_clears,
+                "voice 0 must not clear when Double turns off"
             );
-            assert!(
-                p.processor().amps[v].input_eq.histories_are_zero(),
-                "voice {v} history not zero at rest"
-            );
-        }
-
-        // Sustained nonzero input and edits to all seven controls while disabled:
-        // zero additional clears, ticks or designs, and histories stay zero.
-        let wake_edits = [
-            ("inEqType", 1.),
-            ("inEqFreq", 520.),
-            ("inEqQ", 2.5),
-            ("inEqGain", -7.),
-            ("inLowCut", 340.),
-            ("inHighCut", 4200.),
-            ("definition", -6.),
-        ];
-        for &(id, val) in &wake_edits {
-            p.set_parameter(id, val);
-            reference.set_parameter(id, val);
-            let b = make_block(pos, 128);
-            p.process(&[&b]);
-            reference.process(&[&b]);
-            pos += 128;
-        }
-        // Step 5 samples past a refresh so the wake occurs between scheduled refreshes.
-        let align = (p.processor().wait as usize) + 5;
-        let b_align = make_block(pos, align);
-        p.process(&[&b_align]);
-        reference.process(&[&b_align]);
-        pos += align;
-        assert_ne!(p.processor().wait, 0);
-        for (v, &rest_work) in at_rest.iter().enumerate() {
             assert_eq!(
-                p.processor().amps[v].input_eq.work(),
-                rest_work,
-                "voice {v} did work while resting"
+                after_double_off[1].history_clears,
+                before_double_off[1].history_clears + 1,
+                "voice 1 must clear exactly once when Double rests"
             );
-            assert!(p.processor().amps[v].input_eq.histories_are_zero());
-        }
+            assert!(p.processor().amps[1].input_eq.histories_are_zero());
+            assert_eq!(p.processor().amps[1].input_eq.applied(), None);
 
-        // Replace both EQs on `reference` with freshly cleared, freshly designed EQs for the
-        // wake settings while preserving identical surrounding amp histories on both voices.
-        let fast = rate * p.processor().factor as f64;
-        let wake_settings = EqSettings::from(&eq_params(
-            true,
-            InEqType::LowShelf,
-            [520., 2.5, -7., 340., 4200., -6.],
-        ));
-        for v in 0..2 {
-            let mut fresh = InputEq::default();
-            fresh.prepare(fast);
-            fresh.set(wake_settings);
-            reference.processor_mut().amps[v].input_eq = fresh;
-        }
+            // Voice 0 keeps running while voice 1's counts stay fixed.
+            let b_v0 = make_block(pos, 512);
+            p.process(&[&b_v0]);
+            ref_chain.process(&b_v0, 1., 0., BEFORE_REST);
+            pos += 512;
+            assert!(p.processor().amps[0].input_eq.work().ticks > after_double_off[0].ticks);
+            assert_eq!(p.processor().amps[1].input_eq.work(), after_double_off[1]);
 
-        // Wake both voices and compare actual processor outputs (ch0 = voice 0, ch1 = voice 0+1)
-        // from the very first wet sample across the complete fade!
-        p.set_parameter("inEq", 1.);
-        reference.set_parameter("inEq", 1.);
-        let wake_block = make_block(pos, 4096);
-        let got_wake = p.process(&[&wake_block]);
-        let ref_wake = reference.process(&[&wake_block]);
-        pos += 4096;
-        assert_eq!(p.processor().controls.input_eq_mix, 1.);
-        assert_eq!(
-            got_wake[0], ref_wake[0],
-            "voice 0 wake differed from freshly cleared EQ across fade"
-        );
-        assert_eq!(
-            got_wake[1], ref_wake[1],
-            "voice 1 wake differed from freshly cleared EQ across fade"
-        );
-        for (v, &rest_work) in at_rest.iter().enumerate() {
-            assert!(!p.processor().amps[v].input_eq.is_resting());
-            assert!(p.processor().amps[v].input_eq.work().ticks > rest_work.ticks);
-        }
-
-        // Disable again and require +1 clear per voice.
-        let before_second_disable = [
-            p.processor().amps[0].input_eq.work(),
-            p.processor().amps[1].input_eq.work(),
-        ];
-        p.set_parameter("inEq", 0.);
-        p.process(&[make_block(pos, 6000)]);
-        assert_eq!(p.processor().controls.input_eq_mix, 0.);
-        for (v, &prev) in before_second_disable.iter().enumerate() {
+            // Now globally disable Input EQ: voice 0 adds +1 clear, voice 1 adds 0.
+            let before_global_off = [
+                p.processor().amps[0].input_eq.work(),
+                p.processor().amps[1].input_eq.work(),
+            ];
+            p.set_parameter("inEq", 0.);
+            let b_goff = make_block(pos, 6000);
+            p.process(&[&b_goff]);
+            ref_chain.process(&b_goff, 0., 0., BEFORE_REST);
+            pos += 6000;
+            let after_global_off = [
+                p.processor().amps[0].input_eq.work(),
+                p.processor().amps[1].input_eq.work(),
+            ];
             assert_eq!(
-                p.processor().amps[v].input_eq.work().history_clears,
-                prev.history_clears + 1,
-                "voice {v} second disable clear count"
+                after_global_off[0].history_clears,
+                before_global_off[0].history_clears + 1
             );
-            assert!(p.processor().amps[v].input_eq.histories_are_zero());
+            assert_eq!(
+                after_global_off[1].history_clears,
+                before_global_off[1].history_clears
+            );
+            assert!(p.processor().amps[0].input_eq.histories_are_zero());
+            assert!(p.processor().amps[1].input_eq.histories_are_zero());
+            assert_eq!(p.processor().amps[0].input_eq.applied(), None);
+            assert_eq!(p.processor().amps[1].input_eq.applied(), None);
+
+            // Change all seven EQ controls while both voices rest: zero work added.
+            for &(id, val) in &wake_edits {
+                p.set_parameter(id, val);
+                let b_edit = make_block(pos, 128);
+                p.process(&[&b_edit]);
+                ref_chain.process(&b_edit, 0., 0., WAKE_SETTINGS);
+                pos += 128;
+            }
+            let align0 = if at_refresh {
+                p.processor().wait as usize
+            } else {
+                (p.processor().wait as usize) + 5
+            };
+            if align0 > 0 {
+                let b_pad0 = make_block(pos, align0);
+                p.process(&[&b_pad0]);
+                ref_chain.process(&b_pad0, 0., 0., WAKE_SETTINGS);
+                pos += align0;
+            }
+            assert_eq!(p.processor().wait == 0, at_refresh);
+            assert_eq!(p.processor().amps[0].input_eq.work(), after_global_off[0]);
+            assert_eq!(p.processor().amps[1].input_eq.work(), after_global_off[1]);
+
+            // Re-enable EQ with Double still Off: voice 0 wakes with literal WAKE_SETTINGS
+            // and matches independent RefChain from the first wet sample across the fade;
+            // voice 1 stays asleep.
+            p.set_parameter("inEq", 1.);
+            let b_wake0_first = make_block(pos, 1);
+            let got_wake0_first = p.process(&[&b_wake0_first]);
+            let ref_wake0_first = ref_chain.process(&b_wake0_first, 1., 0., WAKE_SETTINGS);
+            pos += 1;
+            assert!(p.processor().controls.input_eq_mix > 0.);
+            assert_eq!(
+                p.processor().amps[0].input_eq.applied(),
+                Some(WAKE_SETTINGS),
+                "Case B voice 0 first wet sample applied settings (at_refresh={at_refresh})"
+            );
+            assert_eq!(
+                p.processor().amps[1].input_eq.applied(),
+                None,
+                "Case B voice 1 must remain resting during voice 0 wake (at_refresh={at_refresh})"
+            );
+            assert_eq!(
+                got_wake0_first[0], ref_wake0_first[0],
+                "Case B voice 0 first wet sample audio (at_refresh={at_refresh})"
+            );
+
+            let b_wake0_rest = make_block(pos, 4095);
+            let got_wake0_rest = p.process(&[&b_wake0_rest]);
+            let ref_wake0_rest = ref_chain.process(&b_wake0_rest, 1., 0., WAKE_SETTINGS);
+            pos += 4095;
+            assert_eq!(
+                got_wake0_rest[0], ref_wake0_rest[0],
+                "Case B voice 0 wake differed from independent RefChain across fade (at_refresh={at_refresh})"
+            );
+            assert!(p.processor().amps[0].input_eq.work().ticks > after_global_off[0].ticks);
+            assert_eq!(p.processor().amps[1].input_eq.work(), after_global_off[1]);
+            assert_eq!(p.processor().amps[1].input_eq.applied(), None);
+
+            // Wake Double at the chosen refresh offset: voice 1's first wet sample must
+            // apply literal WAKE_SETTINGS and match the independent RefChain across the
+            // full Double fade-in.
+            let align1 = if at_refresh {
+                p.processor().wait as usize
+            } else {
+                (p.processor().wait as usize) + 5
+            };
+            if align1 > 0 {
+                let b_pad1 = make_block(pos, align1);
+                p.process(&[&b_pad1]);
+                ref_chain.process(&b_pad1, 1., 0., WAKE_SETTINGS);
+                pos += align1;
+            }
+            assert_eq!(p.processor().wait == 0, at_refresh);
+            assert_eq!(p.processor().amps[1].input_eq.applied(), None);
+
+            p.set_parameter("double", 1.);
+            let b_wake1_first = make_block(pos, 1);
+            let got_wake1_first = p.process(&[&b_wake1_first]);
+            let ref_wake1_first = ref_chain.process(&b_wake1_first, 1., 1., WAKE_SETTINGS);
+            pos += 1;
+            assert!(!p.processor().resting);
+            assert!(p.processor().controls.double > 0.);
+            assert_eq!(
+                p.processor().amps[1].input_eq.applied(),
+                Some(WAKE_SETTINGS),
+                "Case B voice 1 Double wake first wet sample applied settings (at_refresh={at_refresh})"
+            );
+            assert_eq!(
+                got_wake1_first[0], ref_wake1_first[0],
+                "Case B voice 0 first Double wake sample (at_refresh={at_refresh})"
+            );
+            assert_eq!(
+                got_wake1_first[1], ref_wake1_first[1],
+                "Case B voice 1 first Double wake sample (at_refresh={at_refresh})"
+            );
+
+            let b_wake1_rest = make_block(pos, 4095);
+            let got_wake1_rest = p.process(&[&b_wake1_rest]);
+            let ref_wake1_rest = ref_chain.process(&b_wake1_rest, 1., 1., WAKE_SETTINGS);
+            pos += 4095;
+            assert_eq!(p.processor().controls.double, 1.);
+            assert_eq!(ref_chain.double, 1.);
+            assert_eq!(
+                got_wake1_rest[0], ref_wake1_rest[0],
+                "Case B voice 0 differed during Double wake (at_refresh={at_refresh})"
+            );
+            assert_eq!(
+                got_wake1_rest[1], ref_wake1_rest[1],
+                "Case B voice 1 Double wake differed from independent RefChain (at_refresh={at_refresh})"
+            );
+            let after_double_wake = p.processor().amps[1].input_eq.work();
+            assert!(after_double_wake.ticks > after_global_off[1].ticks);
+
+            // Rest Double again and verify +1 clear on voice 1.
+            if !at_refresh {
+                p.set_parameter("double", 0.);
+                p.process(&[make_block(pos, 6000)]);
+                assert!(p.processor().resting);
+                assert_eq!(
+                    p.processor().amps[1].input_eq.work().history_clears,
+                    after_double_wake.history_clears + 1
+                );
+                assert!(p.processor().amps[1].input_eq.histories_are_zero());
+            }
         }
-
-        // === Case B: Double rests before global disable, then voice 0 wake and Double wake ===
-        let mut p = build_active();
-        let mut reference = build_active();
-        let mut pos = 0usize;
-        let b0 = make_block(pos, 1024);
-        p.process(&[&b0]);
-        reference.process(&[&b0]);
-        pos += 1024;
-        let before_double_off = [
-            p.processor().amps[0].input_eq.work(),
-            p.processor().amps[1].input_eq.work(),
-        ];
-
-        // Switch Double Off while EQ stays On.
-        p.set_parameter("double", 0.);
-        reference.set_parameter("double", 0.);
-        let b_doff = make_block(pos, 6000);
-        p.process(&[&b_doff]);
-        reference.process(&[&b_doff]);
-        pos += 6000;
-        assert!(p.processor().resting);
-        let after_double_off = [
-            p.processor().amps[0].input_eq.work(),
-            p.processor().amps[1].input_eq.work(),
-        ];
-        assert_eq!(
-            after_double_off[0].history_clears, before_double_off[0].history_clears,
-            "voice 0 must not clear when Double turns off"
-        );
-        assert_eq!(
-            after_double_off[1].history_clears,
-            before_double_off[1].history_clears + 1,
-            "voice 1 must clear exactly once when Double rests"
-        );
-        assert!(p.processor().amps[1].input_eq.histories_are_zero());
-
-        // Voice 0 keeps running while voice 1's counts stay fixed.
-        let b_v0 = make_block(pos, 512);
-        p.process(&[&b_v0]);
-        reference.process(&[&b_v0]);
-        pos += 512;
-        assert!(p.processor().amps[0].input_eq.work().ticks > after_double_off[0].ticks);
-        assert_eq!(p.processor().amps[1].input_eq.work(), after_double_off[1]);
-
-        // Now globally disable Input EQ: voice 0 adds +1 clear, voice 1 adds 0.
-        let before_global_off = [
-            p.processor().amps[0].input_eq.work(),
-            p.processor().amps[1].input_eq.work(),
-        ];
-        p.set_parameter("inEq", 0.);
-        reference.set_parameter("inEq", 0.);
-        let b_goff = make_block(pos, 6000);
-        p.process(&[&b_goff]);
-        reference.process(&[&b_goff]);
-        pos += 6000;
-        let after_global_off = [
-            p.processor().amps[0].input_eq.work(),
-            p.processor().amps[1].input_eq.work(),
-        ];
-        assert_eq!(
-            after_global_off[0].history_clears,
-            before_global_off[0].history_clears + 1
-        );
-        assert_eq!(
-            after_global_off[1].history_clears,
-            before_global_off[1].history_clears
-        );
-        assert!(p.processor().amps[0].input_eq.histories_are_zero());
-        assert!(p.processor().amps[1].input_eq.histories_are_zero());
-
-        // Continue input and disabled edits: neither voice adds clears, ticks or designs.
-        p.set_parameter("inEqType", 2.);
-        p.set_parameter("inEqFreq", 1400.);
-        p.set_parameter("inEqGain", -5.);
-        reference.set_parameter("inEqType", 2.);
-        reference.set_parameter("inEqFreq", 1400.);
-        reference.set_parameter("inEqGain", -5.);
-        let b_edits = make_block(pos, 512);
-        p.process(&[&b_edits]);
-        reference.process(&[&b_edits]);
-        pos += 512;
-        assert_eq!(p.processor().amps[0].input_eq.work(), after_global_off[0]);
-        assert_eq!(p.processor().amps[1].input_eq.work(), after_global_off[1]);
-
-        // Re-enable EQ with Double still Off: voice 0 wakes matching a fresh EQ, voice 1 stays asleep.
-        let fast = rate * p.processor().factor as f64;
-        let case_b_settings = EqSettings::from(&eq_params(
-            true,
-            InEqType::HighShelf,
-            [1400., 1.8, -5., 260., 5000., 5.],
-        ));
-        let mut fresh_v0 = InputEq::default();
-        fresh_v0.prepare(fast);
-        fresh_v0.set(case_b_settings);
-        reference.processor_mut().amps[0].input_eq = fresh_v0;
-
-        p.set_parameter("inEq", 1.);
-        reference.set_parameter("inEq", 1.);
-        let b_wake0 = make_block(pos, 4096);
-        let got_wake0 = p.process(&[&b_wake0]);
-        let ref_wake0 = reference.process(&[&b_wake0]);
-        pos += 4096;
-        assert_eq!(
-            got_wake0[0], ref_wake0[0],
-            "Case B voice 0 wake differed from fresh EQ"
-        );
-        assert!(p.processor().amps[0].input_eq.work().ticks > after_global_off[0].ticks);
-        assert_eq!(p.processor().amps[1].input_eq.work(), after_global_off[1]);
-
-        // Wake Double: align off-refresh and compare actual voice 1 output against a freshly
-        // cleared, freshly designed EQ on `reference` across the complete Double fade-in.
-        let b_pad = make_block(pos, (p.processor().wait as usize) + 5);
-        p.process(&[&b_pad]);
-        reference.process(&[&b_pad]);
-        pos += b_pad.len();
-        assert_ne!(p.processor().wait, 0);
-        let mut fresh_v1 = InputEq::default();
-        fresh_v1.prepare(fast);
-        fresh_v1.set(case_b_settings);
-        reference.processor_mut().amps[1].input_eq = fresh_v1;
-
-        p.set_parameter("double", 1.);
-        reference.set_parameter("double", 1.);
-        let b_wake1 = make_block(pos, 4096);
-        let got_wake1 = p.process(&[&b_wake1]);
-        let ref_wake1 = reference.process(&[&b_wake1]);
-        pos += 4096;
-        assert!(!p.processor().resting);
-        assert_eq!(
-            got_wake1[0], ref_wake1[0],
-            "Case B voice 0 differed during Double wake"
-        );
-        assert_eq!(
-            got_wake1[1], ref_wake1[1],
-            "Case B voice 1 Double wake differed from freshly cleared EQ"
-        );
-        let after_double_wake = p.processor().amps[1].input_eq.work();
-        assert!(after_double_wake.ticks > after_global_off[1].ticks);
-
-        // Rest Double again and verify +1 clear on voice 1.
-        p.set_parameter("double", 0.);
-        p.process(&[make_block(pos, 6000)]);
-        assert!(p.processor().resting);
-        assert_eq!(
-            p.processor().amps[1].input_eq.work().history_clears,
-            after_double_wake.history_clears + 1
-        );
-        assert!(p.processor().amps[1].input_eq.histories_are_zero());
 
         // === Case C: Disabled from preparation ===
         let mut p = soundor::testing::TestProcessor::<PluginProcessor>::new()
@@ -2137,7 +2416,6 @@ mod tests {
     fn input_eq_filters_image_volts_before_preamp() {
         let rate = 48000_f32;
         let oversample = 8usize;
-        let fast = f64::from(rate * oversample as f32);
         let p = eq_params(true, InEqType::Peaking, [750., 1.8, 8., 220., 5500., 4.]);
         let controls = Controls::from(&p);
 
@@ -2145,52 +2423,14 @@ mod tests {
         amp.prepare(rate, false, oversample, &controls);
         amp.refresh(&controls);
 
-        // Reference pipeline: identical image filters -> independent InputEq -> identical Preamp.
-        let mut images = amp.images;
-        let mut ref_eq = InputEq::default();
-        ref_eq.prepare(fast);
-        ref_eq.set(controls.input_eq);
-        let mut ref_preamp = Preamp::default();
-        ref_preamp.prepare(fast, false, controls.knobs);
-        let mut ref_graphic = Graphic::default();
-        ref_graphic.prepare(fast);
-        ref_graphic.set(controls.sliders);
-        let mut ref_aa = amp.anti_alias;
-        let mut ref_dc = amp.dc_block;
-        let mut ref_cab = Cabinet::default();
-        ref_cab.prepare(rate, false, 1.);
-        let mut ref_tail = LeadTail::default();
-        ref_tail.prepare(rate);
-        let mut prev = 0_f32;
-        let mut level = 0_f32;
+        let mut ref_voice = RefVoice::new(rate, false, oversample, &controls);
+        ref_voice.set_eq(controls.input_eq);
         let send = 1_f32;
 
         for n in 0..256 {
             let sample = signal(f64::from(rate), n);
             let got = amp.tick(sample, &controls, send);
-
-            let step = (sample - prev) / oversample as f32;
-            let eq_mix = f64::from(controls.eq);
-            let mut y = 0_f32;
-            for k in 1..=oversample {
-                let x = cascade(&mut images, prev + step * k as f32);
-                let grid = ref_eq.tick(f64::from(x * INPUT_VOLTS));
-                let v = ref_preamp.tick(grid);
-                let v = v + eq_mix * (ref_graphic.tick(v) - v);
-                y = cascade(&mut ref_aa, v as f32);
-            }
-            prev = sample;
-            let y = y * send;
-            let direct = ref_dc.tick(y) * DIRECT;
-            let y = crossfade(direct, ref_cab.tick(y), controls.cab);
-            let delta = y * y - level;
-            level += delta * if delta > 0. { amp.attack } else { amp.release };
-            if level < 1e-25 {
-                level = 0.;
-            }
-            let y = y / (1. + 10. * level).sqrt() / send;
-            let k = controls.knobs;
-            let expected = ref_tail.tick(sample, y, k.lead * (2. * k.lead_drive - 1.).max(0.));
+            let expected = ref_voice.tick(sample, &controls, send, 1.);
             assert_eq!(
                 got, expected,
                 "sample {n}: Amp::tick differed from image->InputEq->Preamp"
