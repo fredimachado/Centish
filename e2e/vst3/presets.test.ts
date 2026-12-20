@@ -1,4 +1,5 @@
-import { launchPlugin, rms, sine, type Vst3Plugin } from '@soundor/vitest-e2e';
+import { readSnapshot, record } from '@soundor/core/state';
+import { launchHost, launchPlugin, rms, sine, type Vst3Plugin } from '@soundor/vitest-e2e';
 import { expect, test } from 'vitest';
 
 import { session080B } from './fixtures/centish-0.8.0-b';
@@ -208,7 +209,7 @@ test('Undo and Redo in the editor, and Ctrl+Z, change what the processor does', 
 test('a 0.8.0 session restores B and the edited A behind it', async () => {
   const plugin = await launchPlugin();
   await plugin.host.recreate();
-  await plugin.host.setState(session080B());
+  await plugin.host.setState(historicalSession(session080B));
   await plugin.openEditor();
 
   // B is showing before any A/B action, with its edited preset and shared setup.
@@ -261,7 +262,7 @@ test('a 0.8.0 session restores B and the edited A behind it', async () => {
 test('restoring the same 0.8.0 session twice discards intervening edits', async () => {
   const plugin = await launchPlugin();
   await plugin.host.recreate();
-  await plugin.host.setState(session080B());
+  await plugin.host.setState(historicalSession(session080B));
   await plugin.openEditor();
 
   // Edit both sides away from the captured values.
@@ -274,7 +275,7 @@ test('restoring the same 0.8.0 session twice discards intervening edits', async 
 
   // Recreate and restore the original fixture bytes again.
   await plugin.host.recreate();
-  await plugin.host.setState(session080B());
+  await plugin.host.setState(historicalSession(session080B));
   await plugin.openEditor();
 
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
@@ -298,7 +299,7 @@ test('restoring the same 0.8.0 session twice discards intervening edits', async 
 test('schema 2 restores both edited boost setups', async () => {
   const plugin = await launchPlugin();
   await plugin.host.recreate();
-  await plugin.host.setState(sessionSchema2B());
+  await plugin.host.setState(historicalSession(sessionSchema2B));
   await plugin.openEditor();
 
   // B is showing: Singing Lead with Lead Drive 8.0 and disabled boost at Treble Boost / 0.0 dB.
@@ -406,7 +407,7 @@ test('schema 3 fixture restores its edited A and B', async () => {
 
   const plugin = await launchPlugin();
   await plugin.host.recreate();
-  await plugin.host.setState(sessionSchema3B());
+  await plugin.host.setState(historicalSession(sessionSchema3B));
   await plugin.openEditor();
 
   // B is showing; A's edited Clean Rhythm is hidden in the saved session.
@@ -502,8 +503,8 @@ test('native sessions can be restored repeatedly without mixing setups', async (
 
   const plugin = await launchPlugin();
   for (const fixture of cases) {
-    const first = fixture.load();
-    const second = fixture.load();
+    const first = historicalSession(fixture.load);
+    const second = historicalSession(fixture.load);
     // Fixture loader returns fresh buffers each time.
     expect(first.component).not.toBe(second.component);
     expect(first.controller).not.toBe(second.controller);
@@ -573,7 +574,7 @@ test.each([
 ] as const)('native migration restores both input EQ defaults on both setups (%s)', async (label, load, bPreset, aPreset) => {
   const plugin = await launchPlugin();
   await plugin.host.recreate();
-  await plugin.host.setState(load());
+  await plugin.host.setState(historicalSession(load));
   await plugin.openEditor();
 
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
@@ -610,3 +611,213 @@ test.each([
   await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('Off');
   await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('0.0');
 });
+
+const inputMembers = [
+  ['inputBoost', 'rightInputBoost', 'Input Boost', 0],
+  ['boostType', 'rightBoostType', 'Boost Type', 0],
+  ['boostLevel', 'rightBoostLevel', 'Boost Level', 12],
+  ['inEq', 'rightInEq', 'Input EQ', 0],
+  ['inEqType', 'rightInEqType', 'EQ Type', 0],
+  ['inEqFreq', 'rightInEqFreq', 'EQ Frequency', 1000],
+  ['inEqQ', 'rightInEqQ', 'EQ Q', 0.707],
+  ['inEqGain', 'rightInEqGain', 'EQ Gain', 0],
+  ['inLowCut', 'rightInLowCut', 'Low Cut', 20],
+  ['inHighCut', 'rightInHighCut', 'High Cut', 20000],
+  ['definition', 'rightDefinition', 'Definition', 0],
+] as const;
+const defaultInput = inputMembers.map(([, , , value]) => value);
+const schema3A = [1, 1, 17.3, 1, 1, 800, 1.8, 6.2, 300, 7000, 4.5];
+const schema3B = [1, 4, 4.5, 1, 2, 3200, 2.8, -4.2, 90, 12000, -5.4];
+
+async function expectInputs(plugin: Vst3Plugin, left: readonly number[], right: readonly number[]) {
+  for (const [i, [, , label]] of inputMembers.entries()) {
+    expect((await plugin.parameter(label).get()).plain, label).toBeCloseTo(left[i]!, 3);
+    expect((await plugin.parameter(`${label} R`).get()).plain, `${label} R`).toBeCloseTo(right[i]!, 3);
+  }
+}
+
+test.each([
+  ['v0.8.0', session080B, defaultInput, defaultInput],
+  ['schema-2', sessionSchema2B, [1, 1, 17.5, ...defaultInput.slice(3)], [0, 4, 0, ...defaultInput.slice(3)]],
+  ['schema-3', sessionSchema3B, schema3A, schema3B],
+] as const)('native migration copies the original Input settings on both setups (%s)', async (name, load, a, b) => {
+  const plugin = await launchPlugin();
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const saved = historicalSession(load);
+    const document = readSnapshot(Buffer.from(saved.component).toString('utf8'));
+    expect(document.schema).toBe(name === 'v0.8.0' ? 1 : name === 'schema-2' ? 2 : 3);
+    await plugin.host.recreate();
+    await plugin.host.setState(saved);
+    await expectInputs(plugin, b, b);
+    await plugin.openEditor();
+    await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+    for (const [, , label] of inputMembers) await plugin.parameter(`${label} R`).set(1);
+    await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+    await expectInputs(plugin, a, a);
+    for (const [, , label] of inputMembers) await plugin.parameter(`${label} R`).set(0);
+    await plugin.getByRole('radio', { name: 'B', exact: true }).click();
+    for (const [, , label] of inputMembers) expect((await plugin.parameter(`${label} R`).get()).normalized).toBe(1);
+  }
+});
+
+test('unstamped legacy state uses the cumulative migration', async () => {
+  const original = readSnapshot(Buffer.from(session080B().component).toString('utf8'));
+  const { schema: _schema, ...unstamped } = original;
+  expect(unstamped).not.toHaveProperty('schema');
+  if (!record(unstamped.state.compareOther)) throw new Error('Historical session must contain hidden A');
+  for (const [left, right] of inputMembers) {
+    expect(unstamped.parameters).not.toHaveProperty(left);
+    expect(unstamped.parameters).not.toHaveProperty(right);
+    expect(unstamped.state.compareOther).not.toHaveProperty(left);
+    expect(unstamped.state.compareOther).not.toHaveProperty(right);
+  }
+  const plugin = await launchPlugin();
+  await plugin.host.recreate();
+  await plugin.host.setState({ component: Buffer.from(JSON.stringify(unstamped)), controller: Buffer.alloc(0) });
+  await expectInputs(plugin, defaultInput, defaultInput);
+  expect((await plugin.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
+  await plugin.openEditor();
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expectInputs(plugin, defaultInput, defaultInput);
+  expect((await plugin.parameter('Treble').get()).plain).toBeCloseTo(2.5);
+});
+
+test('saved independent Input settings restore without an editor', async () => {
+  const plugin = await launchPlugin();
+  await plugin.host.recreate();
+  await plugin.host.setState(historicalSession(sessionSchema3B));
+  await plugin.openEditor();
+  const bLeft = [...schema3B]; bLeft[0] = 0;
+  const aLeft = [...schema3A]; aLeft[3] = 0;
+  const aRight = [...schema3B]; aRight[0] = 0;
+  const bRight = [...schema3A]; bRight[3] = 0;
+  for (const [i, [, , label]] of inputMembers.entries()) {
+    await plugin.parameter(label).set({ plain: bLeft[i]! });
+    await plugin.parameter(`${label} R`).set({ plain: bRight[i]! });
+  }
+  await plugin.parameter('Gate').set({ plain: -32 });
+  await plugin.parameter('Double').set(1);
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  for (const [i, [, , label]] of inputMembers.entries()) {
+    await plugin.parameter(label).set({ plain: aLeft[i]! });
+    await plugin.parameter(`${label} R`).set({ plain: aRight[i]! });
+  }
+  const saved = await plugin.host.getState();
+  expect(readSnapshot(Buffer.from(saved.component).toString('utf8')).schema).toBe(4);
+  await plugin.host.recreate();
+  await plugin.host.setState(saved);
+  await expectInputs(plugin, aLeft, aRight);
+  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-32);
+  expect((await plugin.parameter('Double').get()).plain).toBe(1);
+  await plugin.openEditor();
+  await plugin.getByRole('radio', { name: 'B', exact: true }).click();
+  await expectInputs(plugin, bLeft, bRight);
+  await plugin.getByRole('button', { name: 'Copy B to A', exact: true }).click();
+  await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expectInputs(plugin, aLeft, aRight);
+  await plugin.getByRole('button', { name: 'Copy A to B', exact: true }).click();
+  await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+  await plugin.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expectInputs(plugin, defaultInput, defaultInput);
+  await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expectInputs(plugin, aLeft, aRight);
+  await plugin.getByRole('radio', { name: 'B', exact: true }).click();
+  await expectInputs(plugin, bLeft, bRight);
+  const restored = await plugin.host.getState();
+  await plugin.host.recreate();
+  await plugin.host.setState(restored);
+  await expectInputs(plugin, bLeft, bRight);
+}, 120_000);
+
+// Real host readback from baseline 309d9f5, before the eleven Right lanes.
+const releasedHostParameters = [
+  ['Input', 100358090, 0, 0.5],
+  ['Volume', 1336600346, 0, 0.55],
+  ['Treble', 1281885780, 0, 0.8],
+  ['Bass', 3016415, 0, 0.2],
+  ['Middle', 108104, 0, 0.4],
+  ['Lead Drive', 1116357518, 0, 0.5],
+  ['Lead Master', 489603294, 0, 0.35],
+  ['Master', 1066216034, 0, 0.4],
+  ['Lead', 3317596, 1, 1],
+  ['Rhythm Bright', 1079383856, 1, 0],
+  ['Lead Bright', 190072182, 1, 0],
+  ['Lead Fat', 50325021, 1, 0],
+  ['EQ', 3244, 2, 0],
+  ['EQ 80', 3119268, 0, 0.975],
+  ['EQ 240', 96691714, 0, 0.475],
+  ['EQ 750', 96696550, 0, 0.1],
+  ['EQ 2200', 849957612, 0, 0.225],
+  ['EQ 6600', 850080620, 0, 0.85],
+  ['Output', 1141971201, 0, 0.75],
+  ['Double', 821525457, 1, 0],
+  ['Spread', 1251799411, 0, 0.17647058823529413],
+  ['Bypass', 773352680, 1, 0],
+  ['Cab', 98244, 1, 1],
+  ['Oversampling', 1420097723, 2, 0.5],
+  ['Gate', 3165387, 0, 0.7142857142857143],
+  ['Input Boost', 1359751673, 1, 0],
+  ['Boost Type', 124820861, 4, 0],
+  ['Boost Level', 1713984929, 0, 0.5],
+  ['Input EQ', 3236017, 1, 0],
+  ['EQ Type', 1382523787, 2, 0],
+  ['EQ Frequency', 1382099657, 0, 0.5663233347786729],
+  ['EQ Q', 100316608, 0, 0.5302045047873563],
+  ['EQ Gain', 1382113232, 0, 0.5],
+  ['Low Cut', 1582071763, 0, 0],
+  ['High Cut', 211556443, 0, 1],
+  ['Definition', 1133065555, 0, 0.5],
+] as const;
+
+test('host preserves existing lanes and exposes eleven new automatable Inputs', async () => {
+  const host = await launchHost();
+  const actual = (await host.getParameters()).filter(parameter => !parameter.flags.hidden);
+  expect(actual).toHaveLength(47);
+  expect(new Set(actual.map(parameter => parameter.id)).size).toBe(47);
+  expect(actual.map(parameter => parameter.title).sort()).toEqual([
+    ...releasedHostParameters.map(([label]) => label),
+    ...inputMembers.map(([, , label]) => `${label} R`),
+  ].sort());
+  for (const [title, id, stepCount, defaultNormalized] of releasedHostParameters) {
+    const parameter = actual.find(parameter => parameter.title === title)!;
+    expect(parameter.id, title).toBe(id);
+    expect(parameter.stepCount, title).toBe(stepCount);
+    expect(parameter.defaultNormalized, title).toBeCloseTo(defaultNormalized, 6);
+    expect(parameter.flags.canAutomate, title).toBe(true);
+  }
+  for (const [, , label] of inputMembers) {
+    const left = actual.find(parameter => parameter.title === label)!;
+    const right = actual.find(parameter => parameter.title === `${label} R`)!;
+    expect(right.id).not.toBe(left.id);
+    expect(right.flags).toEqual(left.flags);
+    expect(right.flags.canAutomate).toBe(true);
+    expect(right.stepCount).toBe(left.stepCount);
+    expect(right.defaultNormalized).toBe(left.defaultNormalized);
+    expect(right.units).toBe(left.units);
+    for (const value of [0, 0.5, 1]) {
+      const l = await host.parameter(label).set(value);
+      const r = await host.parameter(`${label} R`).set(value);
+      expect(r.normalized).toBe(l.normalized);
+      expect(r.plain).toBe(l.plain);
+      expect(r.display).toBe(l.display);
+    }
+    await host.parameter(label).set(0);
+    await host.parameter(`${label} R`).set(1);
+    expect((await host.parameter(label).get()).normalized).toBe(0);
+    expect((await host.parameter(`${label} R`).get()).normalized).toBe(1);
+  }
+});
+
+function historicalSession(load: typeof session080B) {
+  const saved = load();
+  const document = readSnapshot(Buffer.from(saved.component).toString('utf8'));
+  expect(document.schema).toBeLessThan(4);
+  const other = document.state.compareOther;
+  if (!record(other)) throw new Error('Historical session must contain hidden A');
+  for (const [, right] of inputMembers) {
+    expect(document.parameters).not.toHaveProperty(right);
+    expect(other).not.toHaveProperty(right);
+  }
+  return saved;
+}
