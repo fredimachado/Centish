@@ -166,15 +166,18 @@ test('the Input EQ controls and band handle edit the host and follow automation'
   await expect(inputTab).toBeChecked();
 
   const toggle = plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true });
-  const freq = plugin.getByRole('adjustable', { name: 'Frequency', exact: true });
-  const q = plugin.getByRole('adjustable', { name: 'Q', exact: true });
-  const gain = plugin.getByRole('adjustable', { name: 'Gain', exact: true });
+  const freq = plugin.getByRole('adjustable', { name: 'EQ Frequency', exact: true });
+  const q = plugin.getByRole('adjustable', { name: 'EQ Q', exact: true });
+  const gain = plugin.getByRole('adjustable', { name: 'EQ Gain', exact: true });
   const lowCut = plugin.getByRole('adjustable', { name: 'Low Cut', exact: true });
   const highCut = plugin.getByRole('adjustable', { name: 'High Cut', exact: true });
   const definition = plugin.getByRole('adjustable', { name: 'Definition', exact: true });
   const marker = plugin.getByRole('adjustable', { name: 'Input EQ band', exact: true });
 
   await expect(toggle).toBeVisible();
+  await expect(plugin.getByText('Frequency', { exact: true })).toBeVisible();
+  await expect(plugin.getByText('Q', { exact: true })).toBeVisible();
+  await expect(plugin.getByText('Gain', { exact: true })).toBeVisible();
   await expect(plugin.getByRole('radio', { name: 'Peaking', exact: true })).toBeChecked();
   await expect(q).toHaveValueText('0.707');
   await expect(gain).toHaveValueText('0.0 dB');
@@ -188,14 +191,14 @@ test('the Input EQ controls and band handle edit the host and follow automation'
   await toggle.click();
   await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(1);
   await plugin.getByRole('radio', { name: 'Low Shelf', exact: true }).click();
-  await expect(plugin.parameter('Type')).toHaveNormalizedValue(0.5);
+  await expect(plugin.parameter('EQ Type')).toHaveNormalizedValue(0.5);
 
   await freq.drag({ deltaY: -40 });
-  await expect.poll(async () => (await plugin.parameter('Frequency').get()).plain).toBeGreaterThan(1200);
+  await expect.poll(async () => (await plugin.parameter('EQ Frequency').get()).plain).toBeGreaterThan(1200);
   await q.drag({ deltaY: -60 });
-  await expect.poll(async () => (await plugin.parameter('Q').get()).plain).toBeGreaterThan(1);
+  await expect.poll(async () => (await plugin.parameter('EQ Q').get()).plain).toBeGreaterThan(1);
   await gain.drag({ deltaY: -40 });
-  await expect.poll(async () => (await plugin.parameter('Gain').get()).plain).toBeGreaterThan(1);
+  await expect.poll(async () => (await plugin.parameter('EQ Gain').get()).plain).toBeGreaterThan(1);
   await lowCut.drag({ deltaY: -60 });
   await expect.poll(async () => (await plugin.parameter('Low Cut').get()).plain).toBeGreaterThan(30);
   await highCut.drag({ deltaY: 60 });
@@ -204,44 +207,44 @@ test('the Input EQ controls and band handle edit the host and follow automation'
   await expect.poll(async () => (await plugin.parameter('Definition').get()).plain).toBeGreaterThan(1);
 
   // Turning Input EQ off preserves all stored settings.
-  const storedGain = (await plugin.parameter('Gain').get()).plain;
+  const storedGain = (await plugin.parameter('EQ Gain').get()).plain;
   await toggle.click();
   await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(0);
-  expect((await plugin.parameter('Gain').get()).plain).toBeCloseTo(storedGain, 1);
+  expect((await plugin.parameter('EQ Gain').get()).plain).toBeCloseTo(storedGain, 1);
 
   // Drag the band handle diagonally and confirm Frequency and Gain both follow in host and knobs.
   await plugin.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(gain).toHaveValueText('0.0 dB');
   await toggle.click();
   await marker.drag({ deltaX: 55, deltaY: -45 });
-  const draggedFreq = (await plugin.parameter('Frequency').get()).plain;
-  const draggedGain = (await plugin.parameter('Gain').get()).plain;
+  const draggedFreq = (await plugin.parameter('EQ Frequency').get()).plain;
+  const draggedGain = (await plugin.parameter('EQ Gain').get()).plain;
   expect(draggedFreq).toBeGreaterThan(1500);
   expect(draggedGain).toBeGreaterThan(2);
-  await expect(gain).toHaveValueText((await plugin.parameter('Gain').get()).display!);
-  await expect(freq).toHaveValueText((await plugin.parameter('Frequency').get()).display!);
+  await expect(gain).toHaveValueText((await plugin.parameter('EQ Gain').get()).display!);
+  await expect(freq).toHaveValueText((await plugin.parameter('EQ Frequency').get()).display!);
 
   // Equal horizontal drags from different starting frequencies produce equal frequency ratios (log axis).
-  await plugin.parameter('Frequency').set({ plain: 100 });
-  await plugin.parameter('Gain').set({ plain: 0 });
+  await plugin.parameter('EQ Frequency').set({ plain: 100 });
+  await plugin.parameter('EQ Gain').set({ plain: 0 });
   await expect(freq).toHaveValueText('100 Hz');
   await marker.drag({ deltaX: 45, deltaY: 0 });
-  const lowRatio = (await plugin.parameter('Frequency').get()).plain / 100;
+  const lowRatio = (await plugin.parameter('EQ Frequency').get()).plain / 100;
   expect(lowRatio).toBeGreaterThan(2);
   expect(lowRatio).toBeLessThan(8);
 
-  await plugin.parameter('Frequency').set({ plain: 1000 });
+  await plugin.parameter('EQ Frequency').set({ plain: 1000 });
   await expect(freq).toHaveValueText('1000 Hz');
   await marker.drag({ deltaX: 45, deltaY: 0 });
-  const highRatio = (await plugin.parameter('Frequency').get()).plain / 1000;
+  const highRatio = (await plugin.parameter('EQ Frequency').get()).plain / 1000;
   expect(Math.abs(highRatio - lowRatio) / lowRatio).toBeLessThan(0.05);
 
   // Host automation updates Input EQ controls, including while hidden on Amp.
   await ampTab.click();
-  await plugin.parameter('Type').set(1); // High Shelf
-  await plugin.parameter('Frequency').set({ plain: 3200 });
-  await plugin.parameter('Q').set({ plain: 4 });
-  await plugin.parameter('Gain').set({ plain: -5.5 });
+  await plugin.parameter('EQ Type').set(1); // High Shelf
+  await plugin.parameter('EQ Frequency').set({ plain: 3200 });
+  await plugin.parameter('EQ Q').set({ plain: 4 });
+  await plugin.parameter('EQ Gain').set({ plain: -5.5 });
   await plugin.parameter('Low Cut').set({ plain: 20 });
   await plugin.parameter('High Cut').set({ plain: 6500 });
   await plugin.parameter('Definition').set({ plain: -4.2 });

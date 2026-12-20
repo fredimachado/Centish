@@ -113,13 +113,35 @@ export function InputEqPanel(): JSX.Element {
         </View>
         <View style={styles.knobRow}>
           <View style={styles.knobCell}>
-            <Knob parameter={p.inEqFreq} size="sm" resetOnHome styles={knobStyles} />
+            <Knob
+              parameter={p.inEqFreq}
+              label="Frequency"
+              accessibilityLabel={p.inEqFreq.info.label}
+              size="sm"
+              resetOnHome
+              styles={knobStyles}
+            />
           </View>
           <View style={styles.knobCell}>
-            <Knob parameter={p.inEqQ} size="sm" resetOnHome styles={knobStyles} />
+            <Knob
+              parameter={p.inEqQ}
+              label="Q"
+              accessibilityLabel={p.inEqQ.info.label}
+              size="sm"
+              resetOnHome
+              styles={knobStyles}
+            />
           </View>
           <View style={styles.knobCell}>
-            <Knob parameter={p.inEqGain} size="sm" origin={0} resetOnHome styles={knobStyles} />
+            <Knob
+              parameter={p.inEqGain}
+              label="Gain"
+              accessibilityLabel={p.inEqGain.info.label}
+              size="sm"
+              origin={0}
+              resetOnHome
+              styles={knobStyles}
+            />
           </View>
         </View>
         <View style={styles.knobRow}>

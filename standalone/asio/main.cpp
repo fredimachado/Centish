@@ -385,8 +385,8 @@ static String checkRecall (Player& first)
         { "EQ 6600", 0.9f }, { "Output", 0.5f }, { "Double", 1.0f }, { "Spread", 0.5f },
         { "Bypass", 1.0f }, { "Cab", 0.0f }, { "Oversampling", 1.0f }, { "Gate", 0.5f },
         { "Input Boost", 1.0f }, { "Boost Type", 0.5f }, { "Boost Level", 0.75f },
-        { "Input EQ", 1.0f }, { "Type", 0.5f }, { "Frequency", 0.5f },
-        { "Q", 0.75f }, { "Gain", 0.75f }, { "Low Cut", 0.5f },
+        { "Input EQ", 1.0f }, { "EQ Type", 0.5f }, { "EQ Frequency", 0.5f },
+        { "EQ Q", 0.75f }, { "EQ Gain", 0.75f }, { "Low Cut", 0.5f },
         { "High Cut", 0.5f }, { "Definition", 0.25f }
     };
     if (! file.replaceWithText ("<incomplete"))

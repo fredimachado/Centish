@@ -226,22 +226,22 @@ export default defineSoundorConfig({
       },
       inEq: flag('Input EQ'),
       inEqType: {
-        type: 'choice', label: 'Type',
+        type: 'choice', label: 'EQ Type',
         default: neutralInputEq.inEqType, options: inputEqOptions,
       },
       inEqFreq: {
-        type: 'float32', label: 'Frequency', unit: 'Hz',
+        type: 'float32', label: 'EQ Frequency', unit: 'Hz',
         min: 20, max: 20000, default: neutralInputEq.inEqFreq,
         mapping: 'log',
       },
       inEqQ: {
-        type: 'float32', label: 'Q',
+        type: 'float32', label: 'EQ Q',
         min: 0.1, max: INPUT_EQ_Q_MAX, default: neutralInputEq.inEqQ,
         mapping: 'log',
         format: e => e.fixed(e.value, 3), parse: 'default',
       } satisfies Float32Parameter,
       inEqGain: {
-        type: 'float32', label: 'Gain', unit: 'dB',
+        type: 'float32', label: 'EQ Gain', unit: 'dB',
         min: -12, max: 12, step: 0.1, default: neutralInputEq.inEqGain,
       },
       inLowCut: cut('Low Cut', 20, 1000, neutralInputEq.inLowCut),

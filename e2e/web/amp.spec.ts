@@ -373,10 +373,10 @@ test('the Input EQ responds to keyboard edits, switch, endpoints, Reset, A/B and
 
   await lower.getByRole('radio', { name: 'Input', exact: true }).click();
   const eqToggle = page.getByRole('button', { name: 'Input EQ', exact: true });
-  const eqType = page.getByRole('radiogroup', { name: 'Type', exact: true });
-  const freq = page.getByRole('slider', { name: 'Frequency', exact: true });
-  const q = page.getByRole('slider', { name: 'Q', exact: true });
-  const gain = page.getByRole('slider', { name: 'Gain', exact: true });
+  const eqType = page.getByRole('radiogroup', { name: 'EQ Type', exact: true });
+  const freq = page.getByRole('slider', { name: 'EQ Frequency', exact: true });
+  const q = page.getByRole('slider', { name: 'EQ Q', exact: true });
+  const gain = page.getByRole('slider', { name: 'EQ Gain', exact: true });
   const lowCut = page.getByRole('slider', { name: 'Low Cut', exact: true });
   const highCut = page.getByRole('slider', { name: 'High Cut', exact: true });
   const definition = page.getByRole('slider', { name: 'Definition', exact: true });

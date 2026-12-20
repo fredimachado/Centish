@@ -33,7 +33,7 @@ test('input EQ declares its plain values, mappings and text', () => {
   });
   expect(parameters.inEqType.info).toEqual({
     id: 'inEqType',
-    label: 'Type',
+    label: 'EQ Type',
     access: 'automatable',
     type: 'choice',
     default: 'peaking',
@@ -45,7 +45,7 @@ test('input EQ declares its plain values, mappings and text', () => {
   });
   expect(parameters.inEqFreq.info).toEqual({
     id: 'inEqFreq',
-    label: 'Frequency',
+    label: 'EQ Frequency',
     access: 'automatable',
     type: 'float32',
     unit: 'Hz',
@@ -55,7 +55,7 @@ test('input EQ declares its plain values, mappings and text', () => {
   });
   expect(parameters.inEqQ.info).toEqual({
     id: 'inEqQ',
-    label: 'Q',
+    label: 'EQ Q',
     access: 'automatable',
     type: 'float32',
     min: 0.1,
@@ -64,7 +64,7 @@ test('input EQ declares its plain values, mappings and text', () => {
   });
   expect(parameters.inEqGain.info).toEqual({
     id: 'inEqGain',
-    label: 'Gain',
+    label: 'EQ Gain',
     access: 'automatable',
     type: 'float32',
     unit: 'dB',
