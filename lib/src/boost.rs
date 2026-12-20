@@ -140,7 +140,7 @@ mod tests {
         50., 100., 200., 300., 500., 700., 1000., 1500., 2000., 3000., 5000., 10000.,
     ];
     const NAMES: [&str; 5] = ["Neutral", "T808", "Super OD", "AC Boost", "Treble Boost"];
-    // Published analog rows. Treble Boost's unlisted 50 Hz point is checked digitally only.
+    // Published analog reference rows from issue #9.
     const ANALOG: [[f64; 12]; 5] = [
         [0.; 12],
         [
@@ -153,18 +153,7 @@ mod tests {
             -14.6, -8.8, -3.8, -1.6, -0.2, 0., -0.5, -1.6, -2.7, -4.8, -8.4, -14.4,
         ],
         [
-            f64::NAN,
-            -28.5,
-            -22.5,
-            -19.,
-            -14.6,
-            -11.9,
-            -9.1,
-            -6.2,
-            -4.4,
-            -2.5,
-            -1.1,
-            -0.3,
+            -34.5, -28.5, -22.5, -19., -14.6, -11.9, -9.1, -6.2, -4.4, -2.5, -1.1, -0.3,
         ],
     ];
 
@@ -248,7 +237,7 @@ mod tests {
                     let low_rate_exception = rate == 32000.
                         && ((voice == 1 || voice == 2) && hz >= 5000.
                             || voice == 3 && hz == 10000.);
-                    if !low_rate_exception && ANALOG[voice][i].is_finite() {
+                    if !low_rate_exception {
                         let tolerance = if voice == 0 {
                             0.01
                         } else if hz == 10000. {
@@ -340,6 +329,42 @@ mod tests {
                     }
                     for x in [0f32, -0., 1., -1., 0.37, -0.81, f32::MIN_POSITIVE] {
                         assert_eq!(sum.tick(x, 0., gain, w).to_bits(), x.to_bits());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_weights_and_partial_mix_follow_the_running_references() {
+        for rate in RATES {
+            for mix in [1., 0.4] {
+                for gain in [1., 3.7] {
+                    let mut blended = boost(rate);
+                    let mut references: [Boost; 5] = std::array::from_fn(|_| boost(rate));
+                    for n in 0..4096 {
+                        let x = input(n);
+                        let w = match n / 1024 {
+                            0 => weights(0),
+                            1 => [0., 0.3, 0.7, 0., 0.],
+                            2 => [0., 0.2, 0.3, 0.5, 0.],
+                            _ => [0.2, 0., 0.3, 0., 0.5],
+                        };
+                        let wet = references
+                            .iter_mut()
+                            .enumerate()
+                            .map(|(voice, reference)| {
+                                f64::from(reference.tick(x, 1., 1., weights(voice)))
+                                    * f64::from(w[voice])
+                            })
+                            .sum::<f64>();
+                        let expected = f64::from(x) * (1. - f64::from(mix))
+                            + wet * f64::from(gain) * f64::from(mix);
+                        let got = f64::from(blended.tick(x, mix, gain, w));
+                        assert!(
+                            (got - expected).abs() < 3e-6,
+                            "rate={rate} n={n} mix={mix} gain={gain} weights={w:?} measured={got} expected={expected}"
+                        );
                     }
                 }
             }
