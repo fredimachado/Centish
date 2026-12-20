@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 // Exact names throughout: Lead, Lead Drive, Lead Master and Master share words.
 const sliders = [
   'Input', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output',
-  'EQ 80', 'EQ 240', 'EQ 750', 'EQ 2200', 'EQ 6600',
+  'EQ 80', 'EQ 240', 'EQ 750', 'EQ 2200', 'EQ 6600', 'Spread',
 ];
 const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'Lead Bright', 'Lead Fat',
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];

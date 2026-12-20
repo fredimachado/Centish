@@ -32,6 +32,7 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("leadFat", 1.),
         ("input", 6.),
         ("output", -6.),
+        ("spread", 20.),
     ],
     &[
         ("lead", 0.),
@@ -55,6 +56,7 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("cab", 1.),
         ("lead", 1.),
         ("double", 1.),
+        ("spread", 3.),
         ("leadBright", 0.),
     ],
     &[("bypass", 0.), ("eq", 1.), ("eq240", 10.), ("input", -12.)],

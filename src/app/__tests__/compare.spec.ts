@@ -13,7 +13,7 @@ const panelIds = Object.keys(frontPanel);
 const panel = all.filter(parameter => panelIds.includes(parameter.info.id));
 // The setup around the amp, which neither presets nor A/B touch.
 const setup = [parameters.input, parameters.output, parameters.cab, parameters.double,
-  parameters.oversampling, parameters.bypass];
+  parameters.spread, parameters.oversampling, parameters.bypass];
 
 /** A valid value that is not the parameter's default. */
 function elsewhere(info: ParameterInfo): number | boolean | string {

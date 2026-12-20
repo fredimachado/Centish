@@ -48,7 +48,7 @@ Unzip the Windows standalone zip and open **`Centish Live.exe`** with your audio
 
 If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
 
-**Session recall** is automatic. Closing Live normally saves every amp control, Cab, Double, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
+**Session recall** is automatic. Closing Live normally saves every amp control, Cab, Double, Spread, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
 
 **Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. DAW plug-in instances have independent settings.
 
@@ -80,6 +80,7 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 | Oversampling | 8x | How many times the session's rate the valves run at. 16x is cleaner in the highs under heavy drive and costs nearly twice the processor time; 4x costs about half. |
 | Cab | On | Switches the built-in cabinet and microphone sound on both voices. Turn it off to feed an external cabinet IR. |
 | Double | Off | Adds a separately processed voice. Use stereo output for width. |
+| Spread | 6 ms | How far behind the first voice Double's plays, from 3 to 20 ms. Its timing drifts around this by about 30 percent either way. Short settings sound tight; long ones wider and looser. |
 | Bypass | Off | Crossfades to the dry input. The dry DI can peak higher than the amp. |
 
 The default bus takes a mono guitar and sends the same sample to both outputs. Stereo input is averaged before the amp. With Double on, the original amp stays left and the second plays right. A one-output host receives a level-compensated sum. For two recorded performances, run one instance per track with Double off and pan them apart.

@@ -1,4 +1,4 @@
-import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Toggle } from '@soundor/components';
+import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Slider, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
 import { StyleSheet, Text, View, useNativeStream } from '@soundor/react';
 import { useEffect } from 'react';
@@ -83,6 +83,7 @@ export function App() {
           <Toggle parameter={p.bypass} color="coral" />
           <Toggle parameter={p.cab} color="lime" />
           <Toggle parameter={p.double} color="lime" />
+          <Slider parameter={p.spread} size="sm" color="lime" width={120} />
         </View>
         <Toolbar />
         <View style={styles.knobs}>

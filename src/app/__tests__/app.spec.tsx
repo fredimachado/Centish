@@ -27,7 +27,7 @@ function expectValue(actual: unknown, expected: unknown) {
 
 test('exposes the front panel: knobs, switches, graphic EQ and oversampling', async () => {
   await render(<App />);
-  for (const name of [...knobs, ...faders]) {
+  for (const name of [...knobs, ...faders, 'Spread']) {
     expect(screen.getByRole('adjustable', { name })).toBeDefined();
   }
   for (const parameter of [...switches, parameters.bypass, parameters.cab, parameters.double]) {
@@ -48,7 +48,7 @@ test('the keyboard goes through the header, then the toolbar left to right', asy
   await render(<App />);
   const user = userEvent.setup();
   const order = [
-    ['togglebutton', 'Bypass'], ['togglebutton', 'Cab'], ['togglebutton', 'Double'],
+    ['togglebutton', 'Bypass'], ['togglebutton', 'Cab'], ['togglebutton', 'Double'], ['adjustable', 'Spread'],
     ['button', 'Previous preset'], ['button', `Preset menu: ${presets.list()[0]!.name}`], ['button', 'Next preset'],
     ['button', 'Save preset'], ['radio', 'A'], ['button', 'Copy A to B'], ['button', 'Reset'],
   ] as const;

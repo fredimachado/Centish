@@ -96,7 +96,7 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   const saved = read();
   expect(saved.name).toBe(name);
   expect(saved.parameters).toMatchObject({ leadFat: true });
-  for (const id of ['input', 'output', 'cab', 'double', 'oversampling', 'bypass']) {
+  for (const id of ['input', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass']) {
     expect(saved.parameters).not.toHaveProperty(id);
   }
 

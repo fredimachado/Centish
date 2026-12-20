@@ -137,6 +137,8 @@ struct Controls {
     output: f32,
     cab: f32,
     double: f32,
+    /// Seconds.
+    spread: f32,
     bypass: f32,
 }
 
@@ -167,6 +169,7 @@ impl Controls {
             output: linear(p.output),
             cab: on(p.cab),
             double: on(p.double),
+            spread: p.spread / 1000.,
             bypass: on(p.bypass),
         }
     }
@@ -197,6 +200,7 @@ impl Controls {
             (&mut self.output, target.output),
             (&mut self.cab, target.cab),
             (&mut self.double, target.double),
+            (&mut self.spread, target.spread),
             (&mut self.bypass, target.bypass),
         ] {
             step(x, to);
@@ -300,7 +304,7 @@ impl PluginProcessor {
         }
         let guitar = input * self.gate;
         let one = self.amps[0].tick(guitar * self.audible, c.eq, c.cab, self.send) * self.audible;
-        let other = self.extra.tick(guitar);
+        let other = self.extra.tick(guitar, c.spread);
         let two = if c.double > 0. {
             if self.resting {
                 self.resting = false;
@@ -356,7 +360,7 @@ impl Processor for PluginProcessor {
         self.factor = factor(ctx.params.oversampling);
         self.want = self.factor;
         self.fade = 1. / (0.004 * rate);
-        self.extra.prepare(rate);
+        self.extra.prepare(rate, self.controls.spread);
         self.amps[0].prepare(rate, false, self.factor, &self.controls);
         self.amps[1].prepare(rate, true, self.factor, &self.controls);
         self.reset();
@@ -368,7 +372,7 @@ impl Processor for PluginProcessor {
         self.audible = 1.;
         self.resting = false;
         self.peaks = [0.; 2];
-        self.extra.reset();
+        self.extra.reset(self.controls.spread);
         for amp in &mut self.amps {
             amp.reset();
         }

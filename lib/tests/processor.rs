@@ -27,6 +27,7 @@ fn panel(q: &mut Parameters) {
     q.eq6600 = 0.;
     q.output = 0.;
     q.double = false;
+    q.spread = 6.;
     q.bypass = false;
     q.cab = true;
     q.oversampling = Oversampling::X8;
@@ -188,7 +189,8 @@ fn all_layouts_handle_silence_and_double_at_variable_block_sizes() {
                 baseline = y.clone();
             }
             assert_eq!(baseline, y, "{rate} {size}");
-            assert!(y[1][..350].iter().all(|&s| s == 0.));
+            // At a Spread of 6 ms the second take is never less than 4 ms behind.
+            assert!(y[1][..(0.004 * rate) as usize].iter().all(|&s| s == 0.));
             assert!(rms(&y[1]) > 0.02);
             assert!(y[0].iter().zip(&y[1]).any(|(a, b)| (a - b).abs() > 0.05));
             // The fold below is exact only with the limiter idle.
@@ -742,4 +744,41 @@ fn double_switched_mid_stream_starts_idle_and_recentres() {
     q.process(&[&x[2000..6000]]);
     q.set_parameter("double", 1.);
     assert_eq!(q.process(&[&x[6000..12000]]), b);
+}
+
+#[test]
+fn spread_sets_how_far_behind_the_second_take_plays() {
+    // A plucked burst of noise after silence: one onset to time on each side.
+    let rate = 48000.;
+    let mut seed = 1u32;
+    let x: Vec<f32> = (0..12000)
+        .map(|i| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = (seed >> 8) as f32 / 8388608. - 1.;
+            if i < 4800 {
+                0.
+            } else {
+                0.3 * noise * (-((i - 4800) as f32) / 2000.).exp()
+            }
+        })
+        .collect();
+    let onset = |y: &[f32]| {
+        let threshold = 0.1 * peak(y);
+        y.iter().position(|v| v.abs() > threshold).unwrap() as f32 / rate
+    };
+    let mut lags = Vec::new();
+    for ms in [3., 6., 20.] {
+        let y = amp()
+            .parameter("double", 1.)
+            .parameter("spread", ms)
+            .build()
+            .process(&[&x]);
+        let lag = (onset(&y[1]) - onset(&y[0])) * 1000.;
+        assert!(
+            (0.6 * ms..=1.4 * ms).contains(&(lag as f64)),
+            "{ms} ms: lag {lag} ms"
+        );
+        lags.push(lag);
+    }
+    assert!(lags[0] < lags[1] && lags[1] < lags[2], "{lags:?}");
 }

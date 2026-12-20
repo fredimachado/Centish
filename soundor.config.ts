@@ -124,6 +124,12 @@ export default defineSoundorConfig({
       output: level('Output', -36, 12),
       // Double and Cab route the amp's output: the setup around it, not a preset's.
       double: { ...flag('Double'), preset: false },
+      // How far behind the first the second take plays, on average: its timing
+      // drifts around this, by up to about 30 percent either way.
+      spread: {
+        type: 'float32', label: 'Spread', unit: 'ms', min: 3, max: 20, step: 0.1, default: 6,
+        preset: false,
+      },
       bypass: { type: 'boolean', label: 'Bypass', default: false, role: 'bypass' },
       cab: { ...flag('Cab', true), preset: false },
       // How many times the session's rate the valve stages run at. More is
