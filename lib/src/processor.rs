@@ -284,7 +284,7 @@ impl PluginProcessor {
         self.wait -= 1;
         let c = &self.controls;
         let input = (left + right) * 0.5 * c.input;
-        let guitar = self.expander.tick(input);
+        let guitar = self.expander.tick(input, 0.011);
         let one = self.amps[0].tick(guitar * self.audible, c.eq, c.cab, self.send) * self.audible;
         let other = self.extra.tick(guitar, c.spread);
         let two = if c.double > 0. {
