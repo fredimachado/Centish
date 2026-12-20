@@ -1,0 +1,232 @@
+# Input boost: research and reference curves
+
+This is the reference for adding an input boost to Centish. It holds the circuit values, the transfer functions and the numbers a test can check. Researched on 2026-12-20.
+
+## What the feature is
+
+A clean boost between the guitar and the first valve, like a pedal set for low drive and high level in front of an amp. Each boost type is the linear frequency response of a known pedal with its drive at minimum, followed by gain. Nothing in the boost clips. The valves after it do the distorting.
+
+Three controls:
+
+| Parameter | Kind | Range | Default |
+| --- | --- | --- | --- |
+| Input Boost | switch | off, on | off |
+| Boost Type | choice | Neutral, T808, AC Boost, RCB Boost, Treble Boost | Neutral |
+| Boost Level | dB | 0 to 24, step 0.1 | 12 |
+
+The 24 dB ceiling and the 12 dB default are design choices.
+
+## Where it goes
+
+After the soft expander and before the two amp voices. In `lib/src/processor.rs`, `PluginProcessor::frame` computes `let guitar = input * self.gate;` and hands `guitar` to `amps[0].tick` and to `extra.tick` for the second voice. The boost belongs on `guitar`.
+
+- The expander keeps reading the unboosted guitar, so its threshold does not move with Boost Level.
+- The boost is linear, so one instance at the session's rate feeds both voices. It does not need the oversampled loop in `Amp::tick`.
+- The input meter keeps showing the guitar before the boost.
+
+A full-scale sample stands for 1.5 V at the input jack (`INPUT_VOLTS`). At 24 dB that becomes about 24 V at V1A's grid, far past what a 9 V pedal can swing. That is intended. The boost is an idealised gain and the valve model already handles a grid driven positive.
+
+## Rules shared by every type
+
+1. **Linear only.** Diodes, transistors and op-amp rails are left out.
+2. **Drive at minimum, tone at noon, EQ flat.** Where the pedal has those controls.
+3. **Peak at 0 dB.** Each curve is scaled so its highest point is 0 dB. Boost Level then adds 0 to 24 dB on top. The raw circuit gains differ a lot between pedals, and this keeps the types comparable at one Boost Level. The raw gain of each circuit is listed so the scaling can be changed later.
+4. **Ideal op-amps.** All responses below come from nodal analysis of the schematic values. Nobody has measured a real pedal against them.
+
+`lib/src/filters.rs` has second-order sections only. The recipes below use first-order sections, so the boost needs a first-order filter added, or its own small module.
+
+At the session's rate the bilinear transform bends the top of the band. A first-order low-pass at 868 Hz built that way at 44.1 kHz sits about 0.4 dB under the analog curve at 5 kHz and 1.7 dB under at 10 kHz. The curves are already 8 to 16 dB down there, so a test tolerance of 0.5 dB from 50 Hz to 5 kHz and 2 dB up to 10 kHz is reasonable. AC Boost's cascade is a fit, so allow it 1 dB against its table or test it against the cascade itself. Higher session rates track the analog curve more closely.
+
+## Neutral
+
+Flat gain. `y = x * 10^(level / 20)`. No filter.
+
+## T808
+
+The Ibanez TS808 Tube Screamer with drive at minimum and tone at noon. Confidence is high. Four sources agree on the values.
+
+### Circuit
+
+| Stage | Parts | Corner or gain |
+| --- | --- | --- |
+| Input buffer | 0.02 µF into 510 kΩ bias | High-pass at 15.6 Hz |
+| Coupling to the clipping amp | 1 µF, 10 kΩ to Vref | High-pass at 15.9 Hz |
+| Clipping amp, non-inverting | 4.7 kΩ + 0.047 µF to Vref. Feedback 51 kΩ + 500 kΩ drive pot, 51 pF across it | Shelf with zero at 60.8 Hz and pole at 720.5 Hz, rising 21.5 dB. The 51 pF pole is at 61 kHz with drive at minimum, so it is ignored |
+| Pre-tone low-pass | 1 kΩ series, 0.22 µF to ground, 10 kΩ to Vref | DC gain 0.909 |
+| Tone, non-inverting | 20 kΩ pot between the two op-amp inputs. Wiper to 220 Ω + 0.22 µF to ground. Feedback 1 kΩ | At noon, with the pre-tone network, it collapses to one low-pass at 868 Hz. Fit error under 0.05 dB |
+| Level, output buffer | 1 µF, 1 kΩ, 100 kΩ pot | Flat in the audio band |
+
+Gain of the clipping amp is `1 + (51k + P) / 4.7k`, from 11.85 with the drive pot at zero to 118 at full.
+
+### Transfer function
+
+```text
+H(s) = HP(15.6) * HP(15.9) * (1 + s/wz) / (1 + s/wp) * 0.909 / (1 + s/wl)
+
+wz = 2*pi*60.8     zero of the clipping amp's shelf
+wp = 2*pi*720.5    pole of the clipping amp's shelf
+wl = 2*pi*868      tone stage at noon
+HP(f) = first-order high-pass at f
+```
+
+Raw peak is +15.41 dB at 791 Hz. Multiply by −15.41 dB to put the peak at 0 dB. This cascade matches the full circuit within 0.07 dB from 50 Hz to 10 kHz.
+
+The two high-passes at 16 Hz only matter below 50 Hz. Merging them into one second-order high-pass at 15.75 Hz with a Q of 0.5 is fine.
+
+### Reference response, peak at 0 dB
+
+| Hz | 20 | 50 | 100 | 200 | 300 | 500 | 700 | 1000 | 1500 | 2000 | 3000 | 5000 | 7000 | 10000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| dB | −20.0 | −14.9 | −10.9 | −6.1 | −3.4 | −0.9 | −0.1 | −0.2 | −1.6 | −3.3 | −6.1 | −10.2 | −13.0 | −16.1 |
+
+The band within 3 dB of the peak runs from 323 Hz to 1919 Hz.
+
+### If the tone control is ever exposed
+
+With `Ra` the pot section on the non-inverting side, `Rb` the section on the inverting side, `Rp = Ra*Rb/(Ra+Rb)`, `Zz = 220 + 1/(s*0.22u)`:
+
+```text
+Va/Vin  = (1/Rs) / (1/Rs + s*Cs + 1/Ri + (Rp/Ra)/(Zz + Rp))      Rs 1k, Cs 0.22u, Ri 10k
+Vout/Va = 1 + Rf*Rp / (Rb*(Zz + Rp))                               Rf 1k
+```
+
+Full treble peaks at +21.1 dB near 1.7 kHz. Full bass-side peaks at +11.5 dB near 520 Hz.
+
+## AC Boost
+
+The Xotic AC Booster with drive at minimum and both EQ knobs centred. Values come from Aion FX's trace of a 2019 unit. Confidence is good, from one traced unit.
+
+### Circuit
+
+| Stage | Parts | Corner or gain |
+| --- | --- | --- |
+| Input buffer | 20 nF into 1 MΩ, emitter follower | High-pass at 8 Hz |
+| Gain stage, inverting | Input 47 nF + 10 kΩ. Feedback 47 kΩ + 1 MΩ drive pot, 150 pF across it | High-pass at 338.6 Hz. Gain 4.7 at minimum drive, which is 13.4 dB. The 150 pF pole is at 22.6 kHz with drive at minimum |
+| Low-pass | 1 kΩ series, 100 nF to ground | 1.59 kHz unloaded |
+| Baxandall tone stack, inverting | 4.7 kΩ, 50 kΩ bass pot with 33 nF across each half, 33 kΩ from the wiper. 4.7 nF, 50 kΩ treble pot, 4.7 nF, 10 kΩ from the wiper | Flat at centre when driven from a stiff source. Driven through the 1 kΩ, it loads the low-pass |
+| Level, output buffer | 100 kΩ pot, emitter follower | Flat |
+
+Earlier units had 100 nF at the gain stage's input, which puts the high-pass at 159 Hz, and a 500 kΩ drive pot.
+
+### Transfer function
+
+The low-pass and the loaded tone stack together fit a gain of −0.75 dB and one low-pass at 1634 Hz, within 0.5 dB.
+
+```text
+H(s) = HP(8) * 4.7 * HP(338.6) * LP(22575) * 0.917 * LP(1634)
+```
+
+Raw peak is +10.88 dB near 650 Hz. The top is broad and stays within 0.2 dB from 500 to 800 Hz. Multiply by −10.88 dB to put the peak at 0 dB. This cascade matches the full circuit within 0.5 dB from 20 Hz to 20 kHz, with the largest error near 1.4 kHz.
+
+The 22.6 kHz low-pass is above the Nyquist frequency of a 44.1 kHz session. It costs 0.8 dB at 10 kHz and can be folded into the test tolerance or dropped.
+
+### Reference response, peak at 0 dB
+
+These are from the full circuit, not the fitted cascade.
+
+| Hz | 20 | 50 | 100 | 200 | 300 | 500 | 700 | 1000 | 1500 | 2000 | 3000 | 5000 | 7000 | 10000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| dB | −23.0 | −14.6 | −8.8 | −3.8 | −1.6 | −0.2 | 0.0 | −0.5 | −1.6 | −2.7 | −4.8 | −8.4 | −11.1 | −14.4 |
+
+The band within 3 dB of the peak runs from 227 Hz to 2125 Hz. Against the T808 the hump is wider and sits lower, with about 2 dB more at 100 Hz and at 5 kHz.
+
+## RCB Boost
+
+The Xotic RC Booster with drive at minimum and both EQ knobs centred. Values come from the same Aion FX trace. Confidence is good.
+
+### Circuit
+
+| Stage | Parts | Corner or gain |
+| --- | --- | --- |
+| Input buffer | 1 µF into 1 MΩ | High-pass at 0.16 Hz |
+| Gain stage, inverting | Input 1 µF + 22 kΩ. Feedback 47 kΩ + 250 kΩ drive pot, 150 pF across it | High-pass at 7.2 Hz. Gain 2.14 at minimum drive, which is 6.6 dB. Low-pass at 22.6 kHz |
+| Baxandall tone stack | Same values as the AC Booster, driven from the op-amp directly | Flat at centre |
+
+### Transfer function
+
+```text
+H(s) = 2.14 * HP(7.2) * LP(22575)
+```
+
+Exact for the ideal circuit. Multiply by −6.59 dB to put the level at 0 dB.
+
+### Reference response, level at 0 dB
+
+| Hz | 20 | 50 | 100 to 2000 | 3000 | 5000 | 7000 | 10000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| dB | −0.5 | −0.1 | 0.0 | −0.1 | −0.2 | −0.4 | −0.8 |
+
+At these settings the RC Booster is flat. It differs from Neutral by 0.8 dB at 10 kHz, which nobody will hear through a high-gain amp and a cabinet. Either keep it as a near-copy of Neutral or leave it out.
+
+The pedal's character comes from its two EQ knobs, which this boost does not expose. For the record, each is about ±15 dB. Bass at full gives ±14.7 dB at 80 Hz and ±8 dB at 200 Hz. Treble at full gives ±5.5 dB at 2 kHz and ±15.5 dB at 10 kHz.
+
+## Treble Boost
+
+The Dallas Rangemaster. Values come from ElectroSmash's analysis. Confidence is good for the circuit, with one caveat about the corner frequency.
+
+### Circuit
+
+| Stage | Parts | Corner or gain |
+| --- | --- | --- |
+| Input | 5 nF into the bias divider and the transistor's base. 470 kΩ, 68 kΩ and about 12.5 kΩ in parallel give roughly 12 kΩ | First-order high-pass at 2.65 kHz |
+| Gain stage | Germanium OC44, common emitter. 3.9 kΩ emitter resistor bypassed by 47 µF. 10 kΩ pot as the collector load | About 38 dB with the pot at full |
+| Output | 10 nF into the amp's 1 MΩ input | High-pass at 16 Hz |
+
+### Transfer function
+
+```text
+H(s) = HP(2650)
+```
+
+The passband is already at 0 dB, so no scaling is needed. Boost Level supplies the gain. The real pedal reaches 38 dB and Boost Level stops at 24.
+
+### Reference response
+
+| Hz | 100 | 200 | 300 | 500 | 700 | 1000 | 1500 | 2000 | 3000 | 5000 | 7000 | 10000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| dB | −28.5 | −22.5 | −19.0 | −14.6 | −11.9 | −9.1 | −6.2 | −4.4 | −2.5 | −1.1 | −0.6 | −0.3 |
+
+### Caveats
+
+- The 2.65 kHz corner depends on the transistor's input resistance, which depends on its bias current. The source's small-signal figures and its own bias figures disagree, so the corner could sit higher. Treat 2.65 kHz as nominal.
+- With a guitar plugged straight in, the pedal's 12 kΩ input loads the pickup and softens the highs. That interaction is not modelled. This curve is the pedal driven from a buffer, which the source describes as bright and thin.
+- Common capacitor swaps lower the corner. 10 nF gives about 1.3 kHz, 47 nF about 280 Hz and 100 nF about 130 Hz.
+
+## Fitting it into Centish
+
+- **Parameters.** Add the three to `soundor.config.ts` beside the front-panel controls. They shape the tone, so presets hold them. That also means new members in `CompareSnapshot` and values in `factory-presets.ts`. The existing factory presets keep the boost off.
+- **Saved sessions.** A session saved before this feature loads with the boost off and sounds as it did.
+- **Smoothing.** `Controls::slide` already eases switches and levels over 6 ms. The boost's on/off and level can ride on it. Changing Boost Type swaps filter coefficients, so crossfade or ramp it to avoid a click.
+- **Realtime.** No allocation in `process`, including while the controls move. `lib/tests/realtime.rs` checks this for the rest of the amp.
+- **Off means untouched.** With Input Boost off, the output matches the build before this feature.
+- **Tests.** The Rust tests check circuit pieces against their analog responses. Do the same here. Probe the boost alone with sines at the frequencies in the tables above and compare, at several session rates from 32 to 192 kHz.
+
+### Source resistance, not part of this work
+
+`lib/src/preamp.rs` drives V1A's grid through `SOURCE`, 20 kΩ, standing for a pickup. It only matters once the grid draws current, which a boost of 12 dB or more will cause. A pedal's output is closer to 1 kΩ. Lowering the source resistance while the boost is on would be more faithful, and it changes how the first stage clamps. It needs listening and its own tests, so it is left as a possible follow-up.
+
+## Researched and left out
+
+These were looked at on the same day and are not in scope. The numbers are kept so the research need not be repeated. I did not recompute them.
+
+| Type | Circuit | What was found | Why it is out |
+| --- | --- | --- | --- |
+| T808 Mod | TS808 with 0.1 µF in place of 0.047 µF | Shelf moves to 28.6 and 339 Hz. Peak +17.8 dB at 544 Hz, 100 Hz 8.0 dB under the peak | Several mods exist and none is the agreed one |
+| Super OD | Boss SD-1 | High-pass at 88.4 Hz, shelf from 89.8 to 720 Hz rising 18.1 dB, third-order tone stage. Peak +13.3 dB at 932 Hz, 100 Hz 12.6 dB under | Two schematics agree, but a feedback capacitor is unresolved |
+| Full OD | Fulltone Full-Drive 2 | Shelf from 87.6 to 498 Hz rising 15.1 dB, low-pass at 860 Hz. Peak +10.3 dB at 642 Hz | Hand-drawn traces, unclear pot wiring |
+| Grinder | Fortin Grind, from clone schematics | Bass at unity, about +20 dB above 500 Hz. Fits a low shelf of −19.5 dB at 270 Hz, Q 0.5, plus a +4 dB peak at 850 Hz, Q 0.7 | No trace of an original and no measurement |
+| JP-2C Shred switch | Mesa/Boogie JP-2C | The manual describes it in words only | No schematic or measurement |
+
+## Sources
+
+- R.G. Keen, [The Technology of the Tube Screamer](http://www.geofex.com/Article_Folders/TStech/tsxtech.htm)
+- Yeh, Abel and Smith, [Simplified, physically-informed models of distortion and overdrive guitar effects pedals](https://ccrma.stanford.edu/~dtyeh/papers/yeh07_dafx_distortion.pdf), DAFx 2007
+- General Guitar Gadgets, [Tube Screamer project](https://generalguitargadgets.com/effects-projects/distortion/tube-screamer/) and [TS-808 schematic](https://generalguitargadgets.com/wp-content/uploads/ts-808.jpg)
+- Electric Druid, [Tube Screamer tone control analysis](https://electricdruid.net/?p=66938)
+- AMZ, [Fat mod table](https://www.muzique.com/lab/fatt.htm)
+- Aion FX, [Tracing journal: Xotic AC Booster, RC Booster and Bass RC Booster](https://aionfx.com/blog/tracing-journal-xotic-ac-booster-rc-booster-and-bass-rc-booster/), with the [AC Booster](https://aionfx.com/app/files/schematics/xotic-ac-booster-trace-schematic.png) and [RC Booster](https://aionfx.com/app/files/schematics/xotic-rc-booster-trace-schematic.png) schematics
+- Xotic, [RC Booster](https://www.xotic.us/effects/rc-booster-2/)
+- ElectroSmash, [Dallas Rangemaster analysis](https://web.archive.org/web/2023/https://www.electrosmash.com/dallas-rangemaster), archived copy
+- General Guitar Gadgets, [SD-1 schematic](https://generalguitargadgets.com/pdf/ggg_its8_sd1_sc.pdf)
+- Bernard Duur, [Fulltone Full-Drive 2 MOSFET versions](https://bernardduur.blogspot.com/2024/01/fulltone-fulldrive-2-mosfet-versions.html)
+- PedalPCB, [Triangulum](https://docs.pedalpcb.com/project/PedalPCB-Triangulum.pdf) and [Isosceles](https://docs.pedalpcb.com/project/PedalPCB-Isosceles.pdf)
