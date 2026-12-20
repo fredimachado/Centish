@@ -1,23 +1,24 @@
 import { Button, ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Select, Slider, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
-import { Image, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
-import { useEffect, useState, type JSX } from 'react';
+import { Image, Pressable, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { streams } from 'soundor:native';
 import { parameters as p } from 'soundor:parameters';
-import { root, type KeyboardEvent } from 'soundor:ui';
+import { root, type KeyboardEvent, type UiNode } from 'soundor:ui';
 
 import mark from '../../assets/centish-mark.svg';
 import { InputEqPanel } from './input-eq-panel';
 import { copyInput, inputSides, type InputSide } from './input-sides';
+import { AmpIcon, InputIcon, type PageIconProps } from './page-icons';
 import { onHistoryKey } from './shortcuts';
 import { Toolbar } from './toolbar';
 
 type PanelPage = 'amp' | 'input';
 
 const panelPages = [
-  { value: 'amp', label: 'Amp' },
-  { value: 'input', label: 'Input' },
-] as const satisfies readonly { value: PanelPage; label: string }[];
+  { value: 'amp', label: 'Amp', icon: AmpIcon },
+  { value: 'input', label: 'Input', icon: InputIcon },
+] as const satisfies readonly { value: PanelPage; label: string; icon: (props: PageIconProps) => JSX.Element }[];
 
 // The preamp's front panel in signal order, between Centish's own trims.
 const dials = [p.volume, p.treble, p.bass, p.mid, p.leadDrive, p.leadMaster, p.master];
@@ -160,23 +161,59 @@ function InputPage({ side, onSideChange }: {
   );
 }
 
+function PanelSelector({ page, onChange }: {
+  readonly page: PanelPage;
+  readonly onChange: (page: PanelPage) => void;
+}): JSX.Element {
+  const nodes = useRef<Record<PanelPage, UiNode | null>>({ amp: null, input: null });
+  function select(next: PanelPage): void {
+    if (next === page) return;
+    onChange(next);
+    nodes.current[next]?.focus();
+  }
+  function onKeyDown(event: KeyboardEvent): void {
+    switch (event.key) {
+      case 'ArrowUp':
+      case 'ArrowLeft':
+      case 'ArrowDown':
+      case 'ArrowRight':
+        select(page === 'amp' ? 'input' : 'amp');
+        break;
+      case 'Home': select('amp'); break;
+      case 'End': select('input'); break;
+      default: return;
+    }
+    event.preventDefault();
+  }
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="Lower panel" onKeyDown={onKeyDown} style={styles.pageSelector}>
+      {panelPages.map(({ value, label, icon: Icon }) => {
+        const selected = page === value;
+        const color = selected ? '#f0f2ea' : '#485047';
+        return (
+          <Pressable key={value} ref={node => { nodes.current[value] = node; }}
+            accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: selected }}
+            tabStop={selected} onPress={() => select(value)}
+            style={({ hovered, pressed, focusVisible }) => [
+              styles.pageSegment, selected && styles.pageSelected, !selected && hovered && styles.pageHovered,
+              pressed && styles.pagePressed, focusVisible && styles.pageFocused,
+            ]}>
+            <Icon color={color} />
+            <Text accessible={false} style={[styles.pageLabel, { color }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 function LowerPanel(): JSX.Element {
   const [page, setPage] = useState<PanelPage>('amp');
   const [side, setSide] = useState<InputSide>('left');
   return (
     <View style={styles.panel}>
       <View style={styles.pageRail}>
-        <SegmentedControl<PanelPage>
-          label="Lower panel"
-          size="sm"
-          options={panelPages}
-          value={page}
-          onChange={setPage}
-          styles={{
-            root: styles.pageSelector,
-            segment: styles.pageSegment,
-          }}
-        />
+        <PanelSelector page={page} onChange={setPage} />
       </View>
       {page === 'amp' ? <AmpPage /> : <InputPage side={side} onSideChange={setSide} />}
     </View>
@@ -264,8 +301,15 @@ const styles = StyleSheet.create({
   panel: { flex: 1, flexDirection: 'row', alignItems: 'center',
     borderTopWidth: 1, borderColor: '#c5ccba', position: 'relative' },
   pageRail: { position: 'absolute', left: 24, top: 0, bottom: 0, justifyContent: 'center', zIndex: 1 },
-  pageSelector: { width: 96, flexDirection: 'column' },
-  pageSegment: { width: '100%' },
+  pageSelector: { width: 96, flexDirection: 'column', padding: 3, gap: 2,
+    borderWidth: 1, borderColor: '#c5ccba', borderRadius: 6, backgroundColor: '#dce0d4' },
+  pageSegment: { width: '100%', height: 56, alignItems: 'center', justifyContent: 'center', gap: 4,
+    borderRadius: 4, cursor: 'pointer' },
+  pageSelected: { backgroundColor: '#2c3430' },
+  pageHovered: { backgroundColor: '#c9cebf' },
+  pagePressed: { opacity: 0.8 },
+  pageFocused: { outlineWidth: 2, outlineColor: '#485047', outlineOffset: 2 },
+  pageLabel: { fontSize: 12, fontWeight: 'bold' },
   ampPage: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     marginLeft: 144, paddingRight: 32, gap: 64 },
   inputPage: { flex: 1, flexDirection: 'row', alignItems: 'center', marginLeft: 144, paddingRight: 32, gap: 32 },
