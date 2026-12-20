@@ -284,3 +284,30 @@ test('a save is no undo step: Undo after it undoes the edit before, and no prese
   expect(presets.getSnapshot()).toMatchObject({ selected: { source: 'user', id: 'Fat' }, modified: false });
   expect(testPresets.files()).toEqual(files);
 });
+
+test('a saved boost preset reloads all three values', async () => {
+  const user = await openDialog();
+  await user.keyboard('{Escape}');
+  parameters.inputBoost.set(true);
+  parameters.boostType.set('acBoost');
+  parameters.boostLevel.set(18.4);
+
+  await user.click(button('Save preset'));
+  await saveAs(user, 'AC Push');
+  expect(file('AC Push').parameters).toMatchObject({
+    inputBoost: true,
+    boostType: 'acBoost',
+    boostLevel: Math.fround(18.4),
+  });
+
+  parameters.inputBoost.set(false);
+  parameters.boostType.set('trebleBoost');
+  parameters.boostLevel.set(3.2);
+
+  const saved = userPresets().find(entry => entry.name === 'AC Push')!;
+  expect(saved).toBeDefined();
+  loadPreset(saved);
+  expect(parameters.inputBoost.get()).toBe(true);
+  expect(parameters.boostType.get()).toBe('acBoost');
+  expect(parameters.boostLevel.get()).toBe(Math.fround(18.4));
+});

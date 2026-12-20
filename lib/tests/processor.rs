@@ -1,6 +1,6 @@
 use plugin::PluginProcessor;
 use soundor::Parameters;
-use soundor::choices::{Eq, Oversampling};
+use soundor::choices::{BoostType, Eq, Oversampling};
 use soundor::testing::{TestProcessor, TestProcessorBuilder};
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
@@ -32,6 +32,9 @@ fn panel(q: &mut Parameters) {
     q.bypass = false;
     q.cab = true;
     q.oversampling = Oversampling::X8;
+    q.input_boost = false;
+    q.boost_type = BoostType::Neutral;
+    q.boost_level = 12.;
 }
 
 /// Everything at maximum, both voices on. Leaves `cab` and `oversampling`.

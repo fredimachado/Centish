@@ -80,11 +80,16 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     await first.parameter('Double').set(1);
     await first.parameter('Cab').set(0);
     await first.parameter('Gate').set({ plain: gate });
+    await first.parameter('Input Boost').set(1);
+    await first.parameter('Boost Type').set(0.5); // Super OD
+    await first.parameter('Boost Level').set({ plain: 19.7 });
     const state = await first.getState();
 
     const second = await launchHost();
-    // Move Gate away from both the default and the saved value before restoring.
+    // Move Gate and boost away from both defaults and saved values before restoring.
     await second.parameter('Gate').set({ plain: -20 });
+    await second.parameter('Boost Type').set(0.25);
+    await second.parameter('Boost Level').set({ plain: 3 });
     expect((await second.parameter('Gate').get()).plain).toBeCloseTo(-20);
     await second.setState(state);
     expect((await second.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
@@ -96,5 +101,8 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     expect((await second.parameter('Cab').get()).plain).toBe(0);
     expect((await second.parameter('Gate').get()).plain).toBeCloseTo(gate);
     expect((await second.parameter('Gate').get()).display).toBe(gate === -90 ? 'Off' : '-25.0 dB');
+    await expect(second.parameter('Input Boost')).toHaveNormalizedValue(1);
+    await expect(second.parameter('Boost Type')).toHaveNormalizedValue(0.5);
+    expect((await second.parameter('Boost Level').get()).plain).toBeCloseTo(19.7);
   }
 });

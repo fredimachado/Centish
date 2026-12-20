@@ -70,6 +70,9 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   const plugin = await launchPlugin({ env });
   await plugin.getByRole('button', { name: 'Next preset', exact: true }).click();
   await plugin.getByRole('togglebutton', { name: 'Lead Fat', exact: true }).click();
+  await plugin.parameter('Input Boost').set(1);
+  await plugin.parameter('Boost Type').set(0.75); // AC Boost
+  await plugin.parameter('Boost Level').set({ plain: 18.4 });
   await plugin.parameter('Input').set({ plain: 3 });
   await plugin.parameter('Gate').set({ plain: -25 });
 
@@ -96,13 +99,20 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   expect(ours(folder, name)).toEqual([`${name}${EXTENSION}`]);
   const saved = read();
   expect(saved.name).toBe(name);
-  expect(saved.parameters).toMatchObject({ leadFat: true });
+  expect(saved.parameters).toMatchObject({
+    leadFat: true,
+    inputBoost: true,
+    boostType: 'acBoost',
+    boostLevel: Math.fround(18.4),
+  });
   for (const id of ['input', 'gate', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass']) {
     expect(saved.parameters).not.toHaveProperty(id);
   }
 
   // The same name, in other letters' case: the preset is replaced in place.
   await plugin.getByRole('togglebutton', { name: 'Lead Fat', exact: true }).click();
+  await plugin.parameter('Boost Type').set(0.25); // T808
+  await plugin.parameter('Boost Level').set({ plain: 15.2 });
   await expect(presetMenu(plugin, `${name}, modified`)).toBeVisible();
   await openDialog(plugin);
   await expect(nameField(plugin)).toHaveText(name);
@@ -112,7 +122,15 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await expect(dialog(plugin)).toBeHidden();
   await expect(presetMenu(plugin, name)).toBeVisible();
   expect(ours(folder, name)).toEqual([`${name}${EXTENSION}`]);
-  expect(read()).toMatchObject({ name, parameters: { leadFat: false } });
+  expect(read()).toMatchObject({
+    name,
+    parameters: {
+      leadFat: false,
+      inputBoost: true,
+      boostType: 't808',
+      boostLevel: Math.fround(15.2),
+    },
+  });
 
   // Escape leaves everything as it is.
   await openDialog(plugin);
@@ -131,4 +149,7 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await plugin.getByRole('menuitem', { name, exact: true }).click();
   await expect(presetMenu(plugin, name)).toBeVisible();
   await expect(plugin.parameter('Lead Fat')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
+  await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
+  expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(15.2);
 });
