@@ -88,14 +88,30 @@ test('a saved session brings back both setups, the side showing and each preset'
   await plugin.parameter('Input Boost').set(1);
   await plugin.parameter('Boost Type').set(0.25); // T808
   await plugin.parameter('Boost Level').set({ plain: 17.3 });
+  await plugin.parameter('Input EQ').set(1);
+  await plugin.parameter('Type').set(0.5); // Low Shelf
+  await plugin.parameter('Frequency').set({ plain: 800 });
+  await plugin.parameter('Q').set({ plain: 1.8 });
+  await plugin.parameter('Gain').set({ plain: 6.2 });
+  await plugin.parameter('Low Cut').set({ plain: 300 });
+  await plugin.parameter('High Cut').set({ plain: 7000 });
+  await plugin.parameter('Definition').set({ plain: 4.5 });
   const a = await sound(plugin);
   await plugin.getByRole('radio', { name: 'B', exact: true }).click();
   await presetMenu(plugin, 'Clean Rhythm, modified').click();
   await plugin.getByRole('menuitem', { name: 'Singing Lead', exact: true }).click();
-  // Disabled boost with non-default Type and Level on B.
+  // Disabled boost and disabled EQ with non-default stored values on B.
   await plugin.parameter('Input Boost').set(0);
   await plugin.parameter('Boost Type').set(1); // Treble Boost
   await plugin.parameter('Boost Level').set({ plain: 4.5 });
+  await plugin.parameter('Input EQ').set(0);
+  await plugin.parameter('Type').set(1); // High Shelf
+  await plugin.parameter('Frequency').set({ plain: 3200 });
+  await plugin.parameter('Q').set({ plain: 2.8 });
+  await plugin.parameter('Gain').set({ plain: -4.2 });
+  await plugin.parameter('Low Cut').set({ plain: 90 });
+  await plugin.parameter('High Cut').set({ plain: 12000 });
+  await plugin.parameter('Definition').set({ plain: -5.4 });
   const b = await sound(plugin);
   expect(change(a, b)).toBeGreaterThan(0.1);
   const saved = await plugin.host.getState();
@@ -112,6 +128,14 @@ test('a saved session brings back both setups, the side showing and each preset'
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(1);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(4.5);
+  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('Type')).toHaveNormalizedValue(1);
+  expect((await plugin.parameter('Frequency').get()).plain).toBeCloseTo(3200, 0);
+  expect((await plugin.parameter('Q').get()).plain).toBeCloseTo(2.8, 2);
+  expect((await plugin.parameter('Gain').get()).plain).toBeCloseTo(-4.2, 1);
+  expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(90, 0);
+  expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(12000, 0);
+  expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(-5.4, 1);
   await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
@@ -123,6 +147,14 @@ test('a saved session brings back both setups, the side showing and each preset'
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(17.3);
+  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(1);
+  await expect(plugin.parameter('Type')).toHaveNormalizedValue(0.5);
+  expect((await plugin.parameter('Frequency').get()).plain).toBeCloseTo(800, 0);
+  expect((await plugin.parameter('Q').get()).plain).toBeCloseTo(1.8, 2);
+  expect((await plugin.parameter('Gain').get()).plain).toBeCloseTo(6.2, 1);
+  expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(300, 0);
+  expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(7000, 0);
+  expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(4.5, 1);
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('T808');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('17.3 dB');
   expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
@@ -383,4 +415,50 @@ test('native sessions can be restored repeatedly without mixing setups', async (
     await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(fixture.aBoostType);
     expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(fixture.aBoostLevel);
   }
+});
+
+async function expectNeutralInputEq(plugin: Vst3Plugin) {
+  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('Type')).toHaveNormalizedValue(0);
+  expect((await plugin.parameter('Frequency').get()).plain).toBeCloseTo(1000, 1);
+  const q = await plugin.parameter('Q').get();
+  expect(q.plain).toBeCloseTo(0.707, 3);
+  expect(q.display).toBe('0.707');
+  expect((await plugin.parameter('Gain').get()).plain).toBeCloseTo(0, 2);
+  const lowCut = await plugin.parameter('Low Cut').get();
+  expect(lowCut.plain).toBeCloseTo(20, 2);
+  expect(lowCut.display).toBe('Off');
+  const highCut = await plugin.parameter('High Cut').get();
+  expect(highCut.plain).toBeCloseTo(20000, 0);
+  expect(highCut.display).toBe('Off');
+  expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(0, 2);
+}
+
+test.each([
+  ['v0.8.0', session080B, 'Open Crunch, modified', 'Clean Rhythm, modified'],
+  ['schema-2', sessionSchema2B, 'Singing Lead, modified', 'Clean Rhythm, modified'],
+] as const)('native migration restores both input EQ defaults on both setups (%s)', async (label, load, bPreset, aPreset) => {
+  const plugin = await launchPlugin();
+  await plugin.host.recreate();
+  await plugin.host.setState(load());
+  await plugin.openEditor();
+
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, bPreset)).toBeVisible();
+  await expectNeutralInputEq(plugin);
+
+  // Move B away from defaults before switching to A to confirm A comes from migration.
+  await plugin.parameter('Input EQ').set(1);
+  await plugin.parameter('Type').set(1);
+  await plugin.parameter('Frequency').set({ plain: 400 });
+  await plugin.parameter('Q').set({ plain: 3 });
+  await plugin.parameter('Gain').set({ plain: -6 });
+  await plugin.parameter('Low Cut').set({ plain: 250 });
+  await plugin.parameter('High Cut').set({ plain: 4000 });
+  await plugin.parameter('Definition').set({ plain: 5 });
+
+  await plugin.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'A', exact: true })).toBeChecked();
+  await expect(presetMenu(plugin, aPreset), `${label} hidden A preset`).toBeVisible();
+  await expectNeutralInputEq(plugin);
 });

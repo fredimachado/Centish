@@ -70,7 +70,7 @@ test('the graphic EQ sliders shape the sound only while the EQ is in', async () 
 });
 
 test('sessions recall amp settings, Gate, Cab and Double', async () => {
-  for (const gate of [-25, -90]) {
+  for (const [gate, lowCut, highCut] of [[-25, 250, 6000], [-90, 20, 20000]] as const) {
     const first = await launchHost();
     await first.parameter('Lead Drive').set({ plain: 6.5 });
     await first.parameter('EQ 750').set({ plain: 3 });
@@ -83,13 +83,29 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     await first.parameter('Input Boost').set(1);
     await first.parameter('Boost Type').set(0.5); // Super OD
     await first.parameter('Boost Level').set({ plain: 19.7 });
+    await first.parameter('Input EQ').set(1);
+    await first.parameter('Type').set(0.5); // Low Shelf
+    await first.parameter('Frequency').set({ plain: 800 });
+    await first.parameter('Q').set({ plain: 2.2 });
+    await first.parameter('Gain').set({ plain: 5.5 });
+    await first.parameter('Low Cut').set({ plain: lowCut });
+    await first.parameter('High Cut').set({ plain: highCut });
+    await first.parameter('Definition').set({ plain: -3.5 });
     const state = await first.getState();
 
     const second = await launchHost();
-    // Move Gate and boost away from both defaults and saved values before restoring.
+    // Move Gate, boost and EQ away from both defaults and saved values before restoring.
     await second.parameter('Gate').set({ plain: -20 });
     await second.parameter('Boost Type').set(0.25);
     await second.parameter('Boost Level').set({ plain: 3 });
+    await second.parameter('Input EQ').set(0);
+    await second.parameter('Type').set(1);
+    await second.parameter('Frequency').set({ plain: 3000 });
+    await second.parameter('Q').set({ plain: 0.4 });
+    await second.parameter('Gain').set({ plain: -8 });
+    await second.parameter('Low Cut').set({ plain: 500 });
+    await second.parameter('High Cut').set({ plain: 2500 });
+    await second.parameter('Definition').set({ plain: 7.5 });
     expect((await second.parameter('Gate').get()).plain).toBeCloseTo(-20);
     await second.setState(state);
     expect((await second.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
@@ -104,6 +120,17 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     await expect(second.parameter('Input Boost')).toHaveNormalizedValue(1);
     await expect(second.parameter('Boost Type')).toHaveNormalizedValue(0.5);
     expect((await second.parameter('Boost Level').get()).plain).toBeCloseTo(19.7);
+    await expect(second.parameter('Input EQ')).toHaveNormalizedValue(1);
+    await expect(second.parameter('Type')).toHaveNormalizedValue(0.5);
+    expect((await second.parameter('Frequency').get()).plain).toBeCloseTo(800, 0);
+    expect((await second.parameter('Q').get()).plain).toBeCloseTo(2.2, 2);
+    expect((await second.parameter('Q').get()).display).toBe('2.200');
+    expect((await second.parameter('Gain').get()).plain).toBeCloseTo(5.5, 1);
+    expect((await second.parameter('Low Cut').get()).plain).toBeCloseTo(lowCut, 0);
+    expect((await second.parameter('Low Cut').get()).display).toBe(lowCut === 20 ? 'Off' : '250.0 Hz');
+    expect((await second.parameter('High Cut').get()).plain).toBeCloseTo(highCut, 0);
+    expect((await second.parameter('High Cut').get()).display).toBe(highCut === 20000 ? 'Off' : '6000.0 Hz');
+    expect((await second.parameter('Definition').get()).plain).toBeCloseTo(-3.5, 1);
   }
 });
 
