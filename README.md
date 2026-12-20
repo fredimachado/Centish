@@ -6,9 +6,9 @@ A mono guitar amp with a built-in cabinet and an optional second performance. It
 
 ## Hear the difference
 
-**Unmute the player** to hear the dry guitar first, then the same take through Centish at **0:08**. The amp uses its default settings with **Double** switched on. Headphones make the stereo width easier to hear.
+**Unmute the player** to hear the dry guitar first, then the same take through Centish at **0:08**. The amp is at its defaults except Bass 3, Middle 3, Lead Drive 7.5 and the 2200 Hz slider at -2.0, with **Double** switched on at a 12 ms **Spread**. Headphones make the stereo width easier to hear.
 
-https://github.com/user-attachments/assets/6e26adf1-5390-41e5-8886-61de487f4cb7
+https://github.com/user-attachments/assets/050beeb9-a2d5-4d89-8a0a-13bce53c1755
 
 ## Play it
 
