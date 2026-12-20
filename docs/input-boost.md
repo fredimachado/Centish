@@ -18,7 +18,7 @@ The 24 dB ceiling and the 12 dB default are design choices.
 
 ## Where it goes
 
-After the soft expander and before the two amp voices. In `lib/src/processor.rs`, `PluginProcessor::frame` computes `let guitar = input * self.gate;` and hands `guitar` to `amps[0].tick` and to `extra.tick` for the second voice. The boost belongs on `guitar`.
+After the input gate and before the two amp voices. In `lib/src/processor.rs`, `PluginProcessor::frame` computes `let guitar = self.expander.tick(input, c.threshold);` and hands `guitar` to `amps[0].tick` and to `extra.tick` for the second voice. The boost belongs on `guitar`.
 
 - The expander keeps reading the unboosted guitar, so its threshold does not move with Boost Level.
 - The boost is linear, so one instance at the session's rate feeds both voices. It does not need the oversampled loop in `Amp::tick`.

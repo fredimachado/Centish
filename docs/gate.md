@@ -12,13 +12,13 @@ One knob beside Input that sets how loud the guitar must be for the amp to hear 
 
 A light by the knob shows whether the gate is open.
 
-Centish already has the gate. It has no knob. `PluginProcessor::frame` runs a soft expander with a fixed threshold, and this feature gives that expander a control and a steadier detector.
+Before this feature, `PluginProcessor::frame` ran a soft expander with a fixed threshold and no knob. This design replaced that fixed expander with an adjustable threshold control and a steadier peak-window detector.
 
-The single knob follows an existing amp modeller's gate. See [what is known of the reference](#what-is-known-of-the-reference). Its timing is not published, so every number here is either what Centish does today or a design choice.
+The single knob follows an existing amp modeller's gate. See [what is known of the reference](#what-is-known-of-the-reference). Its timing is not published, so every number here is either from the pre-#12 expander or a design choice.
 
-## What Centish does today
+## What Centish did before #12
 
-In `lib/src/processor.rs`:
+In `lib/src/processor.rs` before #12:
 
 ```rust
 let input = (left + right) * 0.5 * c.input;
@@ -223,7 +223,7 @@ Two of the five detect on the guitar and turn down the amp's output. Hardware do
 - **Presets and A/B.** `preset: false`, as Input and Output have. The gate fits the guitar's noise, not the tone. It stays out of `CompareSnapshot`.
 - **Saved sessions.** A session saved before this feature loads with Gate at −40. Its threshold is then 0.8 dB lower than the old fixed one, and the gate closes with the new timing. Loud passages are unchanged.
 - **Smoothing.** Add the threshold to `Controls` and `Controls::slide` as a linear value. It lands exactly on its target, so Off is exactly zero.
-- **Naming.** `PluginProcessor` has a field `gate` that holds the gain. Rename it so the parameter and the gain are not confused.
+- **Naming.** Before #12, `PluginProcessor` held the gain in a field named `gate`. The extracted `Gate` module in `lib/src/gate.rs` owns the gain privately so the parameter and the gain are not confused.
 - **Off.** With the threshold at zero the gain rises to 1 and stays. In single precision the one-pole stops a few parts in ten million short of 1, as it does today when the gate is open. A test that compares Off with an ungated render needs that tolerance, or the gain can snap to 1 above 0.999999.
 - **The light.** Add a native stream, such as `gateGain`, beside `inputPeak` and `outputPeak`, and publish the gain once per block. The editor lights the indicator above 0.5 and leaves it dark when Gate is Off.
 - **Realtime.** No allocation in `process`. The detector's eight slots are a fixed array. Add `gate` to `MOVES` in `lib/tests/realtime.rs`.
