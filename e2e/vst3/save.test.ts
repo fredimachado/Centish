@@ -1,7 +1,7 @@
 import { launchPlugin, type Vst3Plugin } from '@soundor/vitest-e2e';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
@@ -73,6 +73,14 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await plugin.parameter('Input Boost').set(1);
   await plugin.parameter('Boost Type').set(0.75); // AC Boost
   await plugin.parameter('Boost Level').set({ plain: 18.4 });
+  await plugin.parameter('Input EQ').set(1);
+  await plugin.parameter('EQ Type').set(0.5); // Low Shelf
+  await plugin.parameter('EQ Frequency').set({ plain: 750 });
+  await plugin.parameter('EQ Q').set({ plain: 1.6 });
+  await plugin.parameter('EQ Gain').set({ plain: 5.2 });
+  await plugin.parameter('Low Cut').set({ plain: 240 });
+  await plugin.parameter('High Cut').set({ plain: 6200 });
+  await plugin.parameter('Definition').set({ plain: 3.4 });
   await plugin.parameter('Input').set({ plain: 3 });
   await plugin.parameter('Gate').set({ plain: -25 });
 
@@ -104,15 +112,32 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
     inputBoost: true,
     boostType: 'acBoost',
     boostLevel: Math.fround(18.4),
+    inEq: true,
+    inEqType: 'lowShelf',
+    inEqFreq: 750,
+    inEqQ: Math.fround(1.6),
+    inEqGain: Math.fround(5.2),
+    inLowCut: 240,
+    inHighCut: 6200,
+    definition: Math.fround(3.4),
   });
   for (const id of ['input', 'gate', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass']) {
     expect(saved.parameters).not.toHaveProperty(id);
   }
 
-  // The same name, in other letters' case: the preset is replaced in place.
+  // The same name, in other letters' case: the preset is replaced in place
+  // with disabled EQ carrying non-neutral stored settings.
   await plugin.getByRole('togglebutton', { name: 'Lead Fat', exact: true }).click();
   await plugin.parameter('Boost Type').set(0.25); // T808
   await plugin.parameter('Boost Level').set({ plain: 15.2 });
+  await plugin.parameter('Input EQ').set(0);
+  await plugin.parameter('EQ Type').set(1); // High Shelf
+  await plugin.parameter('EQ Frequency').set({ plain: 3400 });
+  await plugin.parameter('EQ Q').set({ plain: 2.8 });
+  await plugin.parameter('EQ Gain').set({ plain: -4.5 });
+  await plugin.parameter('Low Cut').set({ plain: 110 });
+  await plugin.parameter('High Cut').set({ plain: 8500 });
+  await plugin.parameter('Definition').set({ plain: -5.1 });
   await expect(presetMenu(plugin, `${name}, modified`)).toBeVisible();
   await openDialog(plugin);
   await expect(nameField(plugin)).toHaveText(name);
@@ -129,6 +154,14 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
       inputBoost: true,
       boostType: 't808',
       boostLevel: Math.fround(15.2),
+      inEq: false,
+      inEqType: 'highShelf',
+      inEqFreq: 3400,
+      inEqQ: Math.fround(2.8),
+      inEqGain: Math.fround(-4.5),
+      inLowCut: 110,
+      inHighCut: 8500,
+      definition: Math.fround(-5.1),
     },
   });
 
@@ -139,7 +172,20 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await expect(dialog(plugin)).toBeHidden();
   await expect(presetMenu(plugin, name)).toBeVisible();
 
-  // The menu lists it, under User, and so does a new instance.
+  // Also seed an earlier user preset file omitting the eight EQ keys to verify defaults on load.
+  const olderName = `${name} old`;
+  cleanUp(folder, olderName);
+  const olderDoc = JSON.parse(readFileSync(join(folder, `${name}${EXTENSION}`), 'utf8')) as {
+    schema?: number; name: string; parameters: Record<string, unknown>;
+  };
+  for (const key of ['inEq', 'inEqType', 'inEqFreq', 'inEqQ', 'inEqGain', 'inLowCut', 'inHighCut', 'definition']) {
+    delete olderDoc.parameters[key];
+  }
+  olderDoc.schema = 2;
+  olderDoc.name = olderName;
+  writeFileSync(join(folder, `${olderName}${EXTENSION}`), JSON.stringify(olderDoc));
+
+  // The menu lists both, under User, and so does a new instance.
   await presetMenu(plugin, name).click();
   await expect(plugin.getByRole('menuitem', { name, exact: true })).toBeVisible();
   await plugin.keyboard.press('Escape');
@@ -152,4 +198,37 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(15.2);
+  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('EQ Type')).toHaveNormalizedValue(1);
+  expect((await plugin.parameter('EQ Frequency').get()).plain).toBeCloseTo(3400, 0);
+  expect((await plugin.parameter('EQ Q').get()).plain).toBeCloseTo(2.8, 2);
+  expect((await plugin.parameter('EQ Gain').get()).plain).toBeCloseTo(-4.5, 1);
+  expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(110, 0);
+  expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(8500, 0);
+  expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(-5.1, 1);
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'High Shelf', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'EQ Q', exact: true })).toHaveValueText('2.800');
+  await expect(plugin.getByRole('adjustable', { name: 'EQ Gain', exact: true })).toHaveValueText('-4.5 dB');
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('110.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('8500.0 Hz');
+  await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('-5.1');
+
+  // Loading the earlier user preset resets the omitted eight EQ parameters to neutral defaults.
+  await presetMenu(plugin, name).click();
+  await plugin.getByRole('menuitem', { name: olderName, exact: true }).click();
+  await expect(presetMenu(plugin, olderName)).toBeVisible();
+  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(0);
+  await expect(plugin.parameter('EQ Type')).toHaveNormalizedValue(0);
+  expect((await plugin.parameter('EQ Frequency').get()).plain).toBeCloseTo(1000, 1);
+  expect((await plugin.parameter('EQ Q').get()).plain).toBeCloseTo(0.707, 3);
+  expect((await plugin.parameter('EQ Gain').get()).plain).toBeCloseTo(0, 2);
+  expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(20, 2);
+  expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(20000, 0);
+  expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(0, 2);
+  await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
+  await expect(plugin.getByRole('radio', { name: 'Peaking', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('adjustable', { name: 'Low Cut', exact: true })).toHaveValueText('Off');
+  await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('Off');
 });

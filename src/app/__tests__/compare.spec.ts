@@ -246,7 +246,7 @@ test('a user preset is stepped to, remembered by its side, and a deleted one doe
   expect(selection().selected).toEqual(preset('clean').entry.ref);
 });
 
-test('a current session restores both boost setups', () => {
+test('a current session restores both boost and input EQ setups', () => {
   const crunch = preset('crunch');
   const lead = preset('lead');
   parameters.gate.set(-20);
@@ -256,6 +256,14 @@ test('a current session restores both boost setups', () => {
     inputBoost: false,
     boostType: 'trebleBoost',
     boostLevel: 0,
+    inEq: false,
+    inEqType: 'lowShelf',
+    inEqFreq: 640,
+    inEqQ: Math.fround(1.4),
+    inEqGain: -4.5,
+    inLowCut: 180,
+    inHighCut: 6500,
+    definition: -3.2,
     preset: { source: 'factory', id: 'crunch' },
   };
   const b = {
@@ -263,10 +271,18 @@ test('a current session restores both boost setups', () => {
     inputBoost: true,
     boostType: 't808',
     boostLevel: 17.3,
+    inEq: true,
+    inEqType: 'highShelf',
+    inEqFreq: 2400,
+    inEqQ: Math.fround(2.5),
+    inEqGain: 5.5,
+    inLowCut: 300,
+    inHighCut: 9000,
+    definition: 4.1,
   };
   const report = testState.restore({
     version: 1,
-    schema: 2,
+    schema: 3,
     preset: { source: 'factory', id: 'lead', name: lead.entry.name },
     parameters: { ...b, input: 3, cab: false },
     state: { compareSide: 'b', compareOther: a },
@@ -486,12 +502,213 @@ test('old parameters default and invalid boost values follow Soundor restoration
   parameters.boostLevel.set(15.5);
   for (const bad of [
     '{not json',
-    { version: 99, schema: 2, parameters: { inputBoost: false }, state: {} },
-    { version: 1, kind: 'preset', schema: 2, name: 'X', parameters: { inputBoost: false } },
+    { version: 99, schema: 3, parameters: { inputBoost: false }, state: {} },
+    { version: 1, kind: 'preset', schema: 3, name: 'X', parameters: { inputBoost: false } },
   ]) {
     expect(() => testState.restore(bad as never)).toThrow();
     expect(parameters.inputBoost.get()).toBe(true);
     expect(parameters.boostType.get()).toBe('acBoost');
     expect(parameters.boostLevel.get()).toBe(Math.fround(15.5));
   }
+});
+
+test('input EQ belongs to every factory panel and Reset', () => {
+  for (const parameter of setup) parameter.set(elsewhere(parameter.info) as never);
+  switchCompare('b');
+  parameters.inEq.set(true);
+  parameters.inEqType.set('highShelf');
+  parameters.inEqFreq.set(3200);
+  parameters.inEqQ.set(3.2);
+  parameters.inEqGain.set(7.5);
+  parameters.inLowCut.set(220);
+  parameters.inHighCut.set(6000);
+  parameters.definition.set(5.5);
+  switchCompare('a');
+  const other = state.compareOther.get();
+  const aroundAmp = setup.map(parameter => parameter.get());
+
+  for (const entry of presets.list()) {
+    parameters.inEq.set(true);
+    parameters.inEqType.set('lowShelf');
+    parameters.inEqFreq.set(420);
+    parameters.inEqQ.set(2.1);
+    parameters.inEqGain.set(-6.4);
+    parameters.inLowCut.set(160);
+    parameters.inHighCut.set(7500);
+    parameters.definition.set(-4.2);
+
+    loadPreset(entry);
+    expect(parameters.inEq.get(), entry.ref.id).toBe(false);
+    expect(parameters.inEqType.get(), entry.ref.id).toBe('peaking');
+    expect(parameters.inEqFreq.get(), entry.ref.id).toBe(1000);
+    expect(parameters.inEqQ.get(), entry.ref.id).toBe(Math.fround(0.707));
+    expect(parameters.inEqGain.get(), entry.ref.id).toBe(0);
+    expect(parameters.inLowCut.get(), entry.ref.id).toBe(20);
+    expect(parameters.inHighCut.get(), entry.ref.id).toBe(20000);
+    expect(parameters.definition.get(), entry.ref.id).toBe(0);
+    expect(setup.map(parameter => parameter.get())).toEqual(aroundAmp);
+    expect(state.compareOther.get()).toEqual(other);
+  }
+
+  // Exercise Reset, undo and redo on the current side without touching the hidden side.
+  parameters.inEq.set(true);
+  parameters.inEqType.set('highShelf');
+  parameters.inEqFreq.set(4500);
+  parameters.inEqQ.set(3.5);
+  parameters.inEqGain.set(8.2);
+  parameters.inLowCut.set(310);
+  parameters.inHighCut.set(4200);
+  parameters.definition.set(6.3);
+  const beforeReset = values();
+
+  reset();
+  expect(parameters.inEq.get()).toBe(false);
+  expect(parameters.inEqType.get()).toBe('peaking');
+  expect(parameters.inEqFreq.get()).toBe(1000);
+  expect(parameters.inEqQ.get()).toBe(Math.fround(0.707));
+  expect(parameters.inEqGain.get()).toBe(0);
+  expect(parameters.inLowCut.get()).toBe(20);
+  expect(parameters.inHighCut.get()).toBe(20000);
+  expect(parameters.definition.get()).toBe(0);
+  expect(state.compareOther.get()).toEqual(other);
+  expect(state.compareSide.get()).toBe('a');
+
+  history.undo();
+  expect(values()).toEqual(beforeReset);
+  expect(state.compareOther.get()).toEqual(other);
+
+  history.redo();
+  expect(parameters.inEq.get()).toBe(false);
+  expect(parameters.inEqFreq.get()).toBe(1000);
+  expect(parameters.inEqQ.get()).toBe(Math.fround(0.707));
+  expect(parameters.inHighCut.get()).toBe(20000);
+});
+
+test('input EQ survives switch, copy, undo and redo', () => {
+  const crunch = preset('crunch');
+  const lead = preset('lead');
+  const eqA = {
+    inEq: true,
+    inEqType: 'peaking',
+    inEqFreq: 800,
+    inEqQ: Math.fround(1.8),
+    inEqGain: Math.fround(6.2),
+    inLowCut: 300,
+    inHighCut: 7000,
+    definition: Math.fround(4.5),
+  } as const;
+  const eqB = {
+    inEq: false,
+    inEqType: 'lowShelf',
+    inEqFreq: 250,
+    inEqQ: Math.fround(0.5),
+    inEqGain: Math.fround(-5.4),
+    inLowCut: 85,
+    inHighCut: 4500,
+    definition: Math.fround(-6.1),
+  } as const;
+  const expectedA = { ...eqA, preset: { source: 'factory', id: 'crunch' } as const };
+  const expectedB = { ...eqB, preset: { source: 'factory', id: 'lead' } as const };
+
+  function expectActiveEq(expected: typeof expectedA | typeof expectedB) {
+    expect(selection()).toMatchObject({ selected: expected.preset, modified: true });
+    expect(parameters.inEq.get()).toBe(expected.inEq);
+    expect(parameters.inEqType.get()).toBe(expected.inEqType);
+    expect(parameters.inEqFreq.get()).toBe(expected.inEqFreq);
+    expect(parameters.inEqQ.get()).toBe(expected.inEqQ);
+    expect(parameters.inEqGain.get()).toBe(expected.inEqGain);
+    expect(parameters.inLowCut.get()).toBe(expected.inLowCut);
+    expect(parameters.inHighCut.get()).toBe(expected.inHighCut);
+    expect(parameters.definition.get()).toBe(expected.definition);
+  }
+
+  loadPreset(crunch.entry);
+  parameters.inputBoost.set(true);
+  parameters.boostType.set('t808');
+  parameters.boostLevel.set(15.5);
+  parameters.inEq.set(eqA.inEq);
+  parameters.inEqType.set(eqA.inEqType);
+  parameters.inEqFreq.set(eqA.inEqFreq);
+  parameters.inEqQ.set(eqA.inEqQ);
+  parameters.inEqGain.set(eqA.inEqGain);
+  parameters.inLowCut.set(eqA.inLowCut);
+  parameters.inHighCut.set(eqA.inHighCut);
+  parameters.definition.set(eqA.definition);
+
+  // First switch copies A to B without altering any of the eight values.
+  switchCompare('b');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
+
+  // B has distinct preset, boost and disabled EQ with deliberately stored non-neutral settings.
+  loadPreset(lead.entry);
+  parameters.inputBoost.set(false);
+  parameters.boostType.set('trebleBoost');
+  parameters.boostLevel.set(0);
+  parameters.inEq.set(eqB.inEq);
+  parameters.inEqType.set(eqB.inEqType);
+  parameters.inEqFreq.set(eqB.inEqFreq);
+  parameters.inEqQ.set(eqB.inEqQ);
+  parameters.inEqGain.set(eqB.inEqGain);
+  parameters.inLowCut.set(eqB.inLowCut);
+  parameters.inHighCut.set(eqB.inHighCut);
+  parameters.definition.set(eqB.definition);
+  expectActiveEq(expectedB);
+
+  // Switch B -> A -> B, plus undo and redo of the switch.
+  switchCompare('a');
+  expect(state.compareSide.get()).toBe('a');
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  switchCompare('b');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
+
+  history.undo();
+  expect(state.compareSide.get()).toBe('a');
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  history.redo();
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
+
+  // Copy B -> A, then undo and redo the copy before any other history entry.
+  copyCompare();
+  expect(history.undoLabel()).toBe('Copy B to A');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  history.undo();
+  expect(history.redoLabel()).toBe('Copy B to A');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
+
+  history.redo();
+  expect(history.undoLabel()).toBe('Copy B to A');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  // Switching to A after redoing the copy loads all eight copied values and B's preset.
+  switchCompare('a');
+  expect(state.compareSide.get()).toBe('a');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  // Undoing the switch and the copy restores A's original setup behind B.
+  history.undo();
+  expect(state.compareSide.get()).toBe('b');
+  history.undo();
+  expect(state.compareOther.get()).toMatchObject(expectedA);
+  switchCompare('a');
+  expect(state.compareSide.get()).toBe('a');
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
 });

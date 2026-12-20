@@ -186,6 +186,32 @@ test('every control of the editor records its edit for undo, once', async () => 
       screen.getByRole('adjustable', { name: 'Boost Level' }).focus();
       await user.keyboard('{ArrowUp}{ArrowUp}');
     }],
+    ['Input EQ', () => user.click(screen.getByRole('togglebutton', { name: 'Input EQ' }))],
+    ['EQ Type', () => user.click(within(screen.getByRole('radiogroup', { name: 'EQ Type' })).getByRole('radio', { name: 'Low Shelf' }))],
+    ['EQ Frequency', async () => {
+      screen.getByRole('adjustable', { name: 'EQ Frequency' }).focus();
+      await user.keyboard('{ArrowUp}{ArrowUp}');
+    }],
+    ['EQ Q', async () => {
+      screen.getByRole('adjustable', { name: 'EQ Q' }).focus();
+      await user.keyboard('{ArrowUp}');
+    }],
+    ['EQ Gain', async () => {
+      screen.getByRole('adjustable', { name: 'EQ Gain' }).focus();
+      await user.keyboard('{ArrowUp}');
+    }],
+    ['Low Cut', async () => {
+      screen.getByRole('adjustable', { name: 'Low Cut' }).focus();
+      await user.keyboard('{ArrowUp}');
+    }],
+    ['High Cut', async () => {
+      screen.getByRole('adjustable', { name: 'High Cut' }).focus();
+      await user.keyboard('{ArrowDown}');
+    }],
+    ['Definition', async () => {
+      screen.getByRole('adjustable', { name: 'Definition' }).focus();
+      await user.keyboard('{ArrowUp}');
+    }],
   ];
   const snapshots = [all.map(parameter => parameter.get())];
   for (const [label, edit] of edits) {

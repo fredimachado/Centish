@@ -1,0 +1,234 @@
+import { Knob, Plot, SegmentedControl, Toggle, formatters } from '@soundor/components';
+import { StyleSheet, View, useParameter } from '@soundor/react';
+import { useEffect, useMemo, type JSX } from 'react';
+import { parameters as p } from 'soundor:parameters';
+
+import { responsePoints, type InputEqValues } from './input-eq';
+
+const PLOT_WIDTH = 328;
+const PLOT_HEIGHT = 214;
+const PLOT_POINTS = PLOT_WIDTH;
+const FLAT_RESPONSE: readonly (readonly [number, number])[] = [[20, 0], [20000, 0]];
+
+export interface BandParameter {
+  beginGesture(options?: { history?: boolean }): void;
+  set(value: number): void;
+  endGesture(): void;
+}
+
+type BandGesture =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'frequency' }
+  | { readonly kind: 'both' };
+
+export function displayedResponsePoints(
+  enabled: boolean,
+  settings: InputEqValues,
+  count: number,
+): readonly (readonly [number, number])[] {
+  return enabled ? responsePoints(settings, count) : FLAT_RESPONSE;
+}
+
+export function createBandController(frequency: BandParameter, gain: BandParameter) {
+  let gesture: BandGesture = { kind: 'idle' };
+
+  const begin = (): void => {
+    if (gesture.kind !== 'idle') return;
+    frequency.beginGesture({ history: true });
+    gesture = { kind: 'frequency' };
+    try {
+      gain.beginGesture({ history: true });
+      gesture = { kind: 'both' };
+    } catch (error) {
+      gesture = { kind: 'idle' };
+      frequency.endGesture();
+      throw error;
+    }
+  };
+
+  const move = ([hz, db]: readonly [number, number]): void => {
+    if (!Number.isFinite(hz) || !Number.isFinite(db)) return;
+    const clampedHz = Math.max(20, Math.min(20000, hz));
+    const clampedDb = Math.max(-12, Math.min(12, db));
+    frequency.set(clampedHz);
+    gain.set(clampedDb);
+  };
+
+  const end = (): void => {
+    const open = gesture;
+    gesture = { kind: 'idle' };
+    if (open.kind === 'idle') return;
+    if (open.kind === 'frequency') {
+      frequency.endGesture();
+      return;
+    }
+    try {
+      frequency.endGesture();
+    } finally {
+      gain.endGesture();
+    }
+  };
+
+  return { begin, move, end };
+}
+
+const knobStyles = {
+  label: { fontSize: 11 },
+  value: { fontSize: 11 },
+} as const;
+
+export function InputEqPanel(): JSX.Element {
+  const enabled = useParameter(p.inEq);
+  const inEqType = useParameter(p.inEqType);
+  const inEqFreq = useParameter(p.inEqFreq);
+  const inEqQ = useParameter(p.inEqQ);
+  const inEqGain = useParameter(p.inEqGain);
+  const inLowCut = useParameter(p.inLowCut);
+  const inHighCut = useParameter(p.inHighCut);
+  const definition = useParameter(p.definition);
+
+  const points = useMemo(
+    () => displayedResponsePoints(
+      enabled,
+      { inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition },
+      PLOT_POINTS,
+    ),
+    [enabled, inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition],
+  );
+
+  const controller = useMemo(() => createBandController(p.inEqFreq, p.inEqGain), []);
+  useEffect(() => () => controller.end(), [controller]);
+
+  return (
+    <View style={styles.root}>
+      <View style={styles.rule} />
+      <View style={styles.controls}>
+        <View style={styles.headerRow}>
+          <Toggle parameter={p.inEq} color="lime" style={styles.toggle} />
+          <SegmentedControl
+            parameter={p.inEqType}
+            size="sm"
+            styles={{ segment: styles.typeSegment }}
+          />
+        </View>
+        <View style={styles.knobRow}>
+          <View style={styles.knobCell}>
+            <Knob
+              parameter={p.inEqFreq}
+              label="Frequency"
+              accessibilityLabel={p.inEqFreq.info.label}
+              size="sm"
+              resetOnHome
+              styles={knobStyles}
+            />
+          </View>
+          <View style={styles.knobCell}>
+            <Knob
+              parameter={p.inEqQ}
+              label="Q"
+              accessibilityLabel={p.inEqQ.info.label}
+              size="sm"
+              resetOnHome
+              styles={knobStyles}
+            />
+          </View>
+          <View style={styles.knobCell}>
+            <Knob
+              parameter={p.inEqGain}
+              label="Gain"
+              accessibilityLabel={p.inEqGain.info.label}
+              size="sm"
+              origin={0}
+              resetOnHome
+              styles={knobStyles}
+            />
+          </View>
+        </View>
+        <View style={styles.knobRow}>
+          <View style={styles.knobCell}>
+            <Knob parameter={p.inLowCut} size="sm" resetOnHome styles={knobStyles} />
+          </View>
+          <View style={styles.knobCell}>
+            <Knob parameter={p.inHighCut} size="sm" resetOnHome styles={knobStyles} />
+          </View>
+          <View style={styles.knobCell}>
+            <Knob parameter={p.definition} size="sm" origin={0} resetOnHome styles={knobStyles} />
+          </View>
+        </View>
+      </View>
+      <Plot width={PLOT_WIDTH} height={PLOT_HEIGHT} accessibilityLabel="Input EQ response">
+        <Plot.XAxis
+          domain={[20, 20000]}
+          scale="log"
+          ticks={[20, 100, 1000, 5000, 20000]}
+          format={hz => (hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`)}
+        />
+        <Plot.YAxis
+          domain={[-15, 15]}
+          ticks={[-12, -6, 0, 6, 12]}
+          format={formatters.decibels}
+        />
+        <Plot.Grid />
+        <Plot.Line
+          points={points}
+          extend
+          color={enabled ? 'lime' : '#7f8090'}
+          opacity={enabled ? 1 : 0.65}
+        />
+        <Plot.Marker
+          x={inEqFreq}
+          y={inEqGain}
+          color={enabled ? 'lime' : '#9ca399'}
+          accessibilityLabel="Input EQ band"
+          describeValue={(hz, db) => `${p.inEqFreq.format(hz)}, ${p.inEqGain.format(db)}`}
+          constrain={([hz, db]) => [
+            Math.max(20, Math.min(20000, hz)),
+            Math.max(-12, Math.min(12, db)),
+          ]}
+          onMoveStart={controller.begin}
+          onMove={controller.move}
+          onMoveEnd={controller.end}
+        />
+      </Plot>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  rule: {
+    width: 1,
+    height: 196,
+    backgroundColor: '#c5ccba',
+  },
+  controls: {
+    width: 316,
+    gap: 8,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  toggle: {
+    width: 102,
+  },
+  typeSegment: {
+    paddingHorizontal: 6,
+  },
+  knobRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  knobCell: {
+    width: 102,
+    alignItems: 'center',
+  },
+});

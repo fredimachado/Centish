@@ -2,7 +2,7 @@ import { defineSoundorConfig, type Float32Parameter } from '@soundor/config';
 import { vst3Runtime } from '@soundor/vst3-runtime';
 import { webRuntime } from '@soundor/web-runtime';
 
-import { factoryPresets } from './factory-presets';
+import { factoryPresets, neutralInputEq } from './factory-presets';
 import manifest from './package.json' with { type: 'json' };
 
 const dial = (label: string, value = 5) => ({
@@ -27,6 +27,45 @@ const boostOptions = [
   { value: 'acBoost',     label: 'AC Boost' },
   { value: 'trebleBoost', label: 'Treble Boost' },
 ] as const;
+
+const INPUT_EQ_Q_MAX = 4;
+
+const inputEqOptions = [
+  { value: 'peaking',   label: 'Peaking' },
+  { value: 'lowShelf',  label: 'Low Shelf' },
+  { value: 'highShelf', label: 'High Shelf' },
+] as const;
+
+function cut(
+  label: string,
+  min: number,
+  max: number,
+  off: number,
+): Float32Parameter {
+  return {
+    type: 'float32', label, unit: 'Hz', min, max,
+    default: off, mapping: 'log',
+    format: e => {
+      const nearOff = off === min
+        ? e.lt(e.value, min + 0.1)
+        : e.gt(e.value, max - 0.1);
+      const numeric = e.if(
+        nearOff,
+        e.fixed(e.value, off === min ? 6 : 3),
+        e.fixed(e.value, 1),
+      );
+      return e.if(e.eq(e.value, off), 'Off', e.concat(numeric, ' Hz'));
+    },
+    parse: e => {
+      const text = e.lower(e.trim(e.text));
+      return e.if(
+        e.eq(text, 'off'),
+        e.float32(off),
+        e.parseFloat32(e.removeSuffix(text, 'hz')),
+      );
+    },
+  };
+}
 
 export default defineSoundorConfig({
   plugin: {
@@ -75,13 +114,15 @@ export default defineSoundorConfig({
   // Settings of the amp's front panel: what a preset and an A/B setup hold.
   presets: factoryPresets,
   schema: {
-    version: 2,
+    version: 3,
     types: {
       CompareSide: { enum: ['a', 'b'] },
       // The EQ parameter's option values.
       EqMode: { enum: ['in', 'out', 'auto'] },
       // The Boost Type parameter's option values.
       BoostMode: { enum: boostOptions.map(option => option.value) },
+      // The Input EQ Type parameter's option values.
+      InEqMode: { enum: inputEqOptions.map(option => option.value) },
       // Which preset a setup was on: soundor:presets' PresetRef.
       PresetSource: { enum: ['factory', 'user'] },
       SlotPreset: { struct: { source: 'PresetSource', id: 'string' } },
@@ -95,6 +136,8 @@ export default defineSoundorConfig({
         eq: 'EqMode', eq80: 'float32', eq240: 'float32', eq750: 'float32',
         eq2200: 'float32', eq6600: 'float32',
         inputBoost: 'boolean', boostType: 'BoostMode', boostLevel: 'float32',
+        inEq: 'boolean', inEqType: 'InEqMode', inEqFreq: 'float32', inEqQ: 'float32',
+        inEqGain: 'float32', inLowCut: 'float32', inHighCut: 'float32', definition: 'float32',
         preset: 'SlotPreset?',
       } },
     },
@@ -180,6 +223,32 @@ export default defineSoundorConfig({
       boostLevel: {
         type: 'float32', label: 'Boost Level', unit: 'dB',
         min: 0, max: 24, step: 0.1, default: 12,
+      },
+      inEq: flag('Input EQ'),
+      inEqType: {
+        type: 'choice', label: 'EQ Type',
+        default: neutralInputEq.inEqType, options: inputEqOptions,
+      },
+      inEqFreq: {
+        type: 'float32', label: 'EQ Frequency', unit: 'Hz',
+        min: 20, max: 20000, default: neutralInputEq.inEqFreq,
+        mapping: 'log',
+      },
+      inEqQ: {
+        type: 'float32', label: 'EQ Q',
+        min: 0.1, max: INPUT_EQ_Q_MAX, default: neutralInputEq.inEqQ,
+        mapping: 'log',
+        format: e => e.fixed(e.value, 3), parse: 'default',
+      } satisfies Float32Parameter,
+      inEqGain: {
+        type: 'float32', label: 'EQ Gain', unit: 'dB',
+        min: -12, max: 12, step: 0.1, default: neutralInputEq.inEqGain,
+      },
+      inLowCut: cut('Low Cut', 20, 1000, neutralInputEq.inLowCut),
+      inHighCut: cut('High Cut', 1000, 20000, neutralInputEq.inHighCut),
+      definition: {
+        type: 'float32', label: 'Definition',
+        min: -10, max: 10, step: 0.1, default: neutralInputEq.definition,
       },
     },
   },

@@ -70,7 +70,7 @@ test('the graphic EQ sliders shape the sound only while the EQ is in', async () 
 });
 
 test('sessions recall amp settings, Gate, Cab and Double', async () => {
-  for (const gate of [-25, -90]) {
+  for (const [gate, lowCut, highCut] of [[-25, 250, 6000], [-90, 20, 20000]] as const) {
     const first = await launchHost();
     await first.parameter('Lead Drive').set({ plain: 6.5 });
     await first.parameter('EQ 750').set({ plain: 3 });
@@ -83,13 +83,29 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     await first.parameter('Input Boost').set(1);
     await first.parameter('Boost Type').set(0.5); // Super OD
     await first.parameter('Boost Level').set({ plain: 19.7 });
+    await first.parameter('Input EQ').set(1);
+    await first.parameter('EQ Type').set(0.5); // Low Shelf
+    await first.parameter('EQ Frequency').set({ plain: 800 });
+    await first.parameter('EQ Q').set({ plain: 2.2 });
+    await first.parameter('EQ Gain').set({ plain: 5.5 });
+    await first.parameter('Low Cut').set({ plain: lowCut });
+    await first.parameter('High Cut').set({ plain: highCut });
+    await first.parameter('Definition').set({ plain: -3.5 });
     const state = await first.getState();
 
     const second = await launchHost();
-    // Move Gate and boost away from both defaults and saved values before restoring.
+    // Move Gate, boost and EQ away from both defaults and saved values before restoring.
     await second.parameter('Gate').set({ plain: -20 });
     await second.parameter('Boost Type').set(0.25);
     await second.parameter('Boost Level').set({ plain: 3 });
+    await second.parameter('Input EQ').set(0);
+    await second.parameter('EQ Type').set(1);
+    await second.parameter('EQ Frequency').set({ plain: 3000 });
+    await second.parameter('EQ Q').set({ plain: 0.4 });
+    await second.parameter('EQ Gain').set({ plain: -8 });
+    await second.parameter('Low Cut').set({ plain: 500 });
+    await second.parameter('High Cut').set({ plain: 2500 });
+    await second.parameter('Definition').set({ plain: 7.5 });
     expect((await second.parameter('Gate').get()).plain).toBeCloseTo(-20);
     await second.setState(state);
     expect((await second.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
@@ -104,6 +120,17 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     await expect(second.parameter('Input Boost')).toHaveNormalizedValue(1);
     await expect(second.parameter('Boost Type')).toHaveNormalizedValue(0.5);
     expect((await second.parameter('Boost Level').get()).plain).toBeCloseTo(19.7);
+    await expect(second.parameter('Input EQ')).toHaveNormalizedValue(1);
+    await expect(second.parameter('EQ Type')).toHaveNormalizedValue(0.5);
+    expect((await second.parameter('EQ Frequency').get()).plain).toBeCloseTo(800, 0);
+    expect((await second.parameter('EQ Q').get()).plain).toBeCloseTo(2.2, 2);
+    expect((await second.parameter('EQ Q').get()).display).toBe('2.200');
+    expect((await second.parameter('EQ Gain').get()).plain).toBeCloseTo(5.5, 1);
+    expect((await second.parameter('Low Cut').get()).plain).toBeCloseTo(lowCut, 0);
+    expect((await second.parameter('Low Cut').get()).display).toBe(lowCut === 20 ? 'Off' : '250.0 Hz');
+    expect((await second.parameter('High Cut').get()).plain).toBeCloseTo(highCut, 0);
+    expect((await second.parameter('High Cut').get()).display).toBe(highCut === 20000 ? 'Off' : '6000.0 Hz');
+    expect((await second.parameter('Definition').get()).plain).toBeCloseTo(-3.5, 1);
   }
 });
 
@@ -207,4 +234,94 @@ test('a host restart during a boost move starts at the current settings', async 
     expect(restarted[0]!).toBeCloseToAudio(expected[0]!);
     expect(restarted[1]!).toBeCloseToAudio(expected[1]!);
   }
+});
+
+test('the input EQ shapes both voices, passes dry when off or neutral, and restarts cleanly', async () => {
+  const host = await launchHost();
+  const low = sine(110, { seconds: 0.5, amplitude: 0.12 });
+  const mid = sine(1000, { seconds: 0.5, amplitude: 0.08 });
+  const high = sine(4500, { seconds: 0.5, amplitude: 0.06 });
+  const input = low.map((v, i) => v + mid[i]! + high[i]!);
+  const run = async () => {
+    await host.reset();
+    await host.process({ frames: 8192 });
+    return (await host.process({ inputs: [[input]] })).outputs[0]!;
+  };
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+  await host.parameter('Double').set(1);
+  await host.parameter('Input EQ').set(0);
+  const offDefault = await run();
+  expect(rms(offDefault[0]!)).toBeGreaterThan(0.01);
+  expect(rms(offDefault[1]!)).toBeGreaterThan(0.01);
+
+  // Stored non-neutral EQ settings while Off leave both voices identical.
+  await host.parameter('EQ Type').set(1); // High Shelf
+  await host.parameter('EQ Frequency').set({ plain: 600 });
+  await host.parameter('EQ Q').set({ plain: 3.5 });
+  await host.parameter('EQ Gain').set({ plain: 12 });
+  await host.parameter('Low Cut').set({ plain: 500 });
+  await host.parameter('High Cut').set({ plain: 2000 });
+  await host.parameter('Definition').set({ plain: -10 });
+  const offExtreme = await run();
+  expect(offExtreme[0]!).toBeCloseToAudio(offDefault[0]!);
+  expect(offExtreme[1]!).toBeCloseToAudio(offDefault[1]!);
+
+  // Enabled with all sections neutral also matches Off.
+  await host.parameter('Input EQ').set(1);
+  await host.parameter('EQ Gain').set({ plain: 0 });
+  await host.parameter('Low Cut').set({ plain: 20 });
+  await host.parameter('High Cut').set({ plain: 20000 });
+  await host.parameter('Definition').set({ plain: 0 });
+  const neutralOn = await run();
+  expect(neutralOn[0]!).toBeCloseToAudio(offDefault[0]!);
+  expect(neutralOn[1]!).toBeCloseToAudio(offDefault[1]!);
+
+  // Active band, cuts and Definition each clearly reshape both voices.
+  await host.parameter('EQ Type').set(0); // Peaking
+  await host.parameter('EQ Frequency').set({ plain: 1000 });
+  await host.parameter('EQ Q').set({ plain: 1.5 });
+  await host.parameter('EQ Gain').set({ plain: 12 });
+  const boosted = await run();
+  expect(change(offDefault[0]!, boosted[0]!)).toBeGreaterThan(0.05);
+  expect(change(offDefault[1]!, boosted[1]!)).toBeGreaterThan(0.05);
+
+  await host.parameter('EQ Gain').set({ plain: 0 });
+  await host.parameter('Low Cut').set({ plain: 500 });
+  const cutLow = await run();
+  expect(change(offDefault[0]!, cutLow[0]!)).toBeGreaterThan(0.05);
+
+  await host.parameter('Low Cut').set({ plain: 20 });
+  await host.parameter('High Cut').set({ plain: 1500 });
+  const cutHigh = await run();
+  expect(change(offDefault[0]!, cutHigh[0]!)).toBeGreaterThan(0.02);
+
+  await host.parameter('High Cut').set({ plain: 20000 });
+  await host.parameter('Definition').set({ plain: 10 });
+  const tilted = await run();
+  expect(change(offDefault[0]!, tilted[0]!)).toBeGreaterThan(0.05);
+
+  // Host restart mid-fade starts immediately at the current EQ settings.
+  const moving = await launchHost();
+  await moving.parameter('Double').set(1);
+  await moving.parameter('Input EQ').set(1);
+  await moving.parameter('EQ Type').set(0);
+  await moving.parameter('EQ Frequency').set({ plain: 800 });
+  await moving.parameter('EQ Gain').set({ plain: 10 });
+  await moving.process({ inputs: [[input.subarray(0, 4000)]] });
+  await moving.parameter('EQ Type').set(0.5); // Low Shelf
+  await moving.parameter('Input EQ').set(0);
+  await moving.process({ inputs: [[input.subarray(4000, 4064)]] });
+  await moving.reset();
+  const restarted = (await moving.process({ inputs: [[input]] })).outputs[0]!;
+
+  const fresh = await launchHost();
+  await fresh.parameter('Double').set(1);
+  await fresh.parameter('Input EQ').set(0);
+  await fresh.parameter('EQ Type').set(0.5);
+  await fresh.parameter('EQ Frequency').set({ plain: 800 });
+  await fresh.parameter('EQ Gain').set({ plain: 10 });
+  const expected = (await fresh.process({ inputs: [[input]] })).outputs[0]!;
+  expect(restarted[0]!).toBeCloseToAudio(expected[0]!);
+  expect(restarted[1]!).toBeCloseToAudio(expected[1]!);
 });
