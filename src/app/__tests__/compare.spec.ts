@@ -1,4 +1,4 @@
-import { testPresets, testState } from '@soundor/testing-library';
+import { testParameters, testPresets, testState } from '@soundor/testing-library';
 import { history } from 'soundor:history';
 import { parameters, type ParameterInfo } from 'soundor:parameters';
 import { presets } from 'soundor:presets';
@@ -882,4 +882,135 @@ test('every factory preset declares matching Left and Right inputs', () => {
   expect(preset('clean').expected).toMatchObject({ volume: 4, lead: false, rhythmBright: true, master: 2.5 });
   expect(preset('lead').expected).toMatchObject({ leadDrive: 7.5, leadFat: true, master: Math.fround(3.1) });
   expect(preset('panel').expected).toMatchObject({ eq: 'out', eq80: 0, eq750: 0, master: Math.fround(3.6) });
+});
+
+const leftInput = {
+  inputBoost: true, boostType: 't808', boostLevel: Math.fround(17.3),
+  inEq: false, inEqType: 'lowShelf', inEqFreq: 800,
+  inEqQ: Math.fround(1.8), inEqGain: Math.fround(6.2),
+  inLowCut: 300, inHighCut: 7000, definition: 4.5,
+} as const;
+const rightInput = {
+  rightInputBoost: false, rightBoostType: 'trebleBoost', rightBoostLevel: 4.5,
+  rightInEq: true, rightInEqType: 'highShelf', rightInEqFreq: 3200,
+  rightInEqQ: Math.fround(2.8), rightInEqGain: Math.fround(-4.2),
+  rightInLowCut: 90, rightInHighCut: 12000, rightDefinition: Math.fround(-5.4),
+} as const;
+const inputsA = { ...leftInput, ...rightInput };
+const inputsB = {
+  inputBoost: false, boostType: 'superOd', boostLevel: 0,
+  inEq: true, inEqType: 'highShelf', inEqFreq: 4500,
+  inEqQ: Math.fround(0.5), inEqGain: Math.fround(-7.2),
+  inLowCut: 75, inHighCut: 4500, definition: Math.fround(-6.1),
+  rightInputBoost: true, rightBoostType: 'acBoost', rightBoostLevel: 21,
+  rightInEq: false, rightInEqType: 'peaking', rightInEqFreq: 250,
+  rightInEqQ: Math.fround(3.2), rightInEqGain: Math.fround(8.4),
+  rightInLowCut: 220, rightInHighCut: 6000, rightDefinition: Math.fround(3.4),
+} as const;
+
+function setInputs(input: Pick<CompareSnapshot, keyof typeof inputsA>) {
+  for (const [id, value] of Object.entries(input)) testParameters.set(id, value);
+}
+
+test('every factory preset restores two matching Input sets', () => {
+  for (const parameter of setup) parameter.set(elsewhere(parameter.info) as never);
+  setInputs(inputsB);
+  switchCompare('b');
+  const hidden = state.compareOther.get();
+  const aroundAmp = setup.map(parameter => parameter.get());
+  for (const entry of presets.list()) {
+    for (const edited of [inputsA, inputsB]) {
+      setInputs(edited);
+      loadPreset(entry);
+      expectPanel(preset(entry.ref.id).expected);
+      for (const [left, right] of INPUT_ID_PAIRS) {
+        expect(parameters[left].get()).toBe(parameters[left].info.default);
+        expect(parameters[right].get()).toBe(parameters[left].get());
+      }
+      expect(state.compareOther.get()).toEqual(hidden);
+      expect(state.compareSide.get()).toBe('b');
+      expect(setup.map(parameter => parameter.get())).toEqual(aroundAmp);
+      expect(selection()).toMatchObject({ selected: entry.ref, modified: false });
+    }
+  }
+});
+
+test('A and B keep two independent Input sets each', () => {
+  loadPreset(preset('clean').entry);
+  setInputs(inputsA);
+  const a = capture();
+  expect(a).toMatchObject(inputsA);
+  switchCompare('b');
+  loadPreset(preset('lead').entry);
+  setInputs(inputsB);
+  const b = capture();
+  expect(b).toMatchObject(inputsB);
+  for (let repeat = 0; repeat < 3; repeat++) {
+    switchCompare('a');
+    expect(capture()).toEqual(a);
+    expect(state.compareOther.get()).toEqual(b);
+    expect(selection()).toMatchObject({ selected: a.preset, modified: true });
+    switchCompare('b');
+    expect(capture()).toEqual(b);
+    expect(state.compareOther.get()).toEqual(a);
+    expect(selection()).toMatchObject({ selected: b.preset, modified: true });
+  }
+  const saved = {
+    version: 1, schema: 4, parameters: values(),
+    preset: { source: 'factory', id: 'lead', name: preset('lead').entry.name },
+    state: { compareSide: state.compareSide.get(), compareOther: state.compareOther.get() },
+  } as const;
+  reset();
+  testState.restore(saved);
+  expect(capture()).toEqual(b);
+  switchCompare('a');
+  expect(capture()).toEqual(a);
+});
+
+test('A/B copy undo redo and Reset include both Inputs', () => {
+  loadPreset(preset('clean').entry);
+  setInputs(inputsA);
+  const a = capture();
+  expect(a).toMatchObject(inputsA);
+  switchCompare('b');
+  loadPreset(preset('lead').entry);
+  setInputs(inputsB);
+  const b = capture();
+  expect(b).toMatchObject(inputsB);
+
+  for (const [side, showing, hidden] of [['a', a, b], ['b', b, a]] as const) {
+    switchCompare(side);
+    expect(capture()).toEqual(showing);
+    expect(state.compareOther.get()).toEqual(hidden);
+    history.undo();
+    expect(capture()).toEqual(hidden);
+    expect(state.compareOther.get()).toEqual(showing);
+    history.redo();
+    expect(capture()).toEqual(showing);
+    expect(state.compareOther.get()).toEqual(hidden);
+
+    copyCompare();
+    expect(history.undoLabel()).toBe(`Copy ${side.toUpperCase()} to ${side === 'a' ? 'B' : 'A'}`);
+    expect(state.compareOther.get()).toEqual(showing);
+    history.undo();
+    expect(state.compareOther.get()).toEqual(hidden);
+    expect(capture()).toEqual(showing);
+    history.redo();
+    expect(state.compareOther.get()).toEqual(showing);
+    history.undo();
+
+    const before = values();
+    reset();
+    for (const parameter of all) expect(parameter.get(), parameter.info.id).toBe(parameter.info.default);
+    expect(state.compareOther.get()).toEqual(hidden);
+    expect(state.compareSide.get()).toBe(side);
+    history.undo();
+    expect(values()).toEqual(before);
+    expect(capture()).toEqual(showing);
+    expect(state.compareOther.get()).toEqual(hidden);
+    history.redo();
+    for (const parameter of all) expect(parameter.get(), parameter.info.id).toBe(parameter.info.default);
+    expect(state.compareOther.get()).toEqual(hidden);
+    history.undo();
+  }
 });

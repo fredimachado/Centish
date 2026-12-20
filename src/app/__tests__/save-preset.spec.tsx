@@ -1,4 +1,4 @@
-import { render, screen, testPresets, testState, userEvent, within } from '@soundor/testing-library/react';
+import { render, screen, testParameters, testPresets, testState, userEvent, within } from '@soundor/testing-library/react';
 import { history } from 'soundor:history';
 import { parameters, type ParameterInfo } from 'soundor:parameters';
 import { presets, type Preset } from 'soundor:presets';
@@ -312,9 +312,23 @@ test('a saved boost preset reloads all three values', async () => {
   expect(parameters.boostLevel.get()).toBe(Math.fround(18.4));
 });
 
-test('a saved input EQ preset reloads all eight values', async () => {
+test('saved presets reload both complete Inputs and disabled EQ settings', async () => {
   const user = await openDialog();
   await user.keyboard('{Escape}');
+
+  const rightActive = {
+    rightInputBoost: false, rightBoostType: 'trebleBoost', rightBoostLevel: 4.5,
+    rightInEq: false, rightInEqType: 'highShelf', rightInEqFreq: 3200,
+    rightInEqQ: Math.fround(2.8), rightInEqGain: Math.fround(-4.2),
+    rightInLowCut: 90, rightInHighCut: 12000, rightDefinition: Math.fround(-5.4),
+  } as const;
+  const rightStashed = {
+    rightInputBoost: true, rightBoostType: 'superOd', rightBoostLevel: 21,
+    rightInEq: true, rightInEqType: 'lowShelf', rightInEqFreq: 500,
+    rightInEqQ: Math.fround(1.2), rightInEqGain: Math.fround(7.4),
+    rightInLowCut: 200, rightInHighCut: 7000, rightDefinition: Math.fround(3.2),
+  } as const;
+  for (const [id, value] of Object.entries(rightActive)) testParameters.set(id, value);
 
   // Enabled EQ preset with all eight values non-default.
   parameters.inEq.set(true);
@@ -329,6 +343,7 @@ test('a saved input EQ preset reloads all eight values', async () => {
   await user.click(button('Save preset'));
   await saveAs(user, 'EQ Active');
   expect(file('EQ Active').parameters).toMatchObject({
+    ...rightActive,
     inEq: true,
     inEqType: 'lowShelf',
     inEqFreq: 750,
@@ -338,6 +353,8 @@ test('a saved input EQ preset reloads all eight values', async () => {
     inHighCut: 6200,
     definition: Math.fround(3.4),
   });
+
+  for (const [id, value] of Object.entries(rightStashed)) testParameters.set(id, value);
 
   // Disabled EQ preset with deliberately non-neutral stored settings.
   parameters.inEq.set(false);
@@ -352,6 +369,7 @@ test('a saved input EQ preset reloads all eight values', async () => {
   await user.click(button('Save preset'));
   await saveAs(user, 'EQ Stashed');
   expect(file('EQ Stashed').parameters).toMatchObject({
+    ...rightStashed,
     inEq: false,
     inEqType: 'highShelf',
     inEqFreq: 3400,
@@ -369,6 +387,7 @@ test('a saved input EQ preset reloads all eight values', async () => {
   expect(stashed).toBeDefined();
 
   loadPreset(active);
+  expect(panelValues()).toMatchObject(rightActive);
   expect(parameters.inEq.get()).toBe(true);
   expect(parameters.inEqType.get()).toBe('lowShelf');
   expect(parameters.inEqFreq.get()).toBe(750);
@@ -379,6 +398,7 @@ test('a saved input EQ preset reloads all eight values', async () => {
   expect(parameters.definition.get()).toBe(Math.fround(3.4));
 
   loadPreset(stashed);
+  expect(panelValues()).toMatchObject(rightStashed);
   expect(parameters.inEq.get()).toBe(false);
   expect(parameters.inEqType.get()).toBe('highShelf');
   expect(parameters.inEqFreq.get()).toBe(3400);
@@ -394,6 +414,10 @@ test('a saved input EQ preset reloads all eight values', async () => {
   };
   for (const key of ['inEq', 'inEqType', 'inEqFreq', 'inEqQ', 'inEqGain', 'inLowCut', 'inHighCut', 'definition']) {
     delete base.parameters[key];
+  }
+  for (const key of Object.keys(parameters).filter(id => id.startsWith('right'))) {
+    delete base.parameters[key];
+    expect(base.parameters).not.toHaveProperty(key);
   }
   await testPresets.write('Old Preset', JSON.stringify({ ...base, schema: 2, name: 'Old Preset' }));
   const older = userPresets().find(entry => entry.name === 'Old Preset')!;
