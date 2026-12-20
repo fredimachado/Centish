@@ -61,7 +61,6 @@ impl Gate {
         input * self.gain
     }
 
-    #[cfg(test)]
     pub(crate) fn gain(&self) -> f32 {
         self.gain
     }

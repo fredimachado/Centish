@@ -12,8 +12,8 @@ const all = Object.values(parameters);
 const panelIds = Object.keys(frontPanel);
 const panel = all.filter(parameter => panelIds.includes(parameter.info.id));
 // The setup around the amp, which neither presets nor A/B touch.
-const setup = [parameters.input, parameters.output, parameters.cab, parameters.double,
-  parameters.spread, parameters.oversampling, parameters.bypass];
+const setup = [parameters.input, parameters.gate, parameters.output, parameters.cab,
+  parameters.double, parameters.spread, parameters.oversampling, parameters.bypass];
 
 /** A valid value that is not the parameter's default. */
 function elsewhere(info: ParameterInfo): number | boolean | string {
@@ -249,6 +249,7 @@ test('a user preset is stepped to, remembered by its side, and a deleted one doe
 test('a saved session with B showing restores B, and A behind it with its preset', () => {
   const crunch = preset('crunch');
   const lead = preset('lead');
+  parameters.gate.set(-20);
   const a = { ...crunch.expected, treble: 2.5, preset: { source: 'factory', id: 'crunch' } };
   const report = testState.restore({
     version: 1,
@@ -260,6 +261,7 @@ test('a saved session with B showing restores B, and A behind it with its preset
 
   expect(report).toMatchObject({ ignored: [] });
   expect(report.replaced.filter(entry => entry.path.startsWith('state.'))).toEqual([]);
+  expect(parameters.gate.get()).toBe(-40);
   expect(state.compareSide.get()).toBe('b');
   expectPanel(lead.expected);
   expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: false });
@@ -277,10 +279,12 @@ test('a saved session with B showing restores B, and A behind it with its preset
 
 test('a session saved before presets and A/B restores to A, B unused, and the preset its values match', () => {
   const lead = preset('lead');
+  parameters.gate.set(-20);
   const report = testState.restore({ version: 1, parameters: { ...lead.expected, output: -6 }, state: {} });
   expect(report.ignored).toEqual([]);
   expect(report.replaced.map(entry => entry.path))
-    .toEqual(expect.arrayContaining(['state.compareSide', 'state.compareOther']));
+    .toEqual(expect.arrayContaining(['parameters.gate', 'state.compareSide', 'state.compareOther']));
+  expect(parameters.gate.get()).toBe(-40);
   expect(state.compareSide.get()).toBe('a');
   expect(state.compareOther.get()).toBeNull();
   expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: false });

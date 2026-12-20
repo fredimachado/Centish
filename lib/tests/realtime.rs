@@ -1,5 +1,5 @@
 use plugin::PluginProcessor;
-use soundor::testing::{CountingAllocator, TestProcessor};
+use soundor::testing::{CountingAllocator, Status, TestProcessor, count_allocations};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -31,11 +31,13 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("leadBright", 1.),
         ("leadFat", 1.),
         ("input", 6.),
+        ("gate", -90.),
         ("output", -6.),
         ("spread", 20.),
     ],
     &[
         ("lead", 0.),
+        ("gate", -20.),
         ("eq", 2.),
         ("eq80", -10.),
         ("eq750", -3.),
@@ -57,9 +59,16 @@ const MOVES: [&[(&str, f64)]; 4] = [
         ("lead", 1.),
         ("double", 1.),
         ("spread", 3.),
+        ("gate", -40.),
         ("leadBright", 0.),
     ],
-    &[("bypass", 0.), ("eq", 1.), ("eq240", 10.), ("input", -12.)],
+    &[
+        ("bypass", 0.),
+        ("eq", 1.),
+        ("eq240", 10.),
+        ("input", -12.),
+        ("gate", -90.),
+    ],
 ];
 
 #[test]
@@ -97,27 +106,47 @@ fn changing_oversampling_does_not_allocate() {
     let input = input();
     for layout in ["mono", "guitar", "stereo"] {
         for block_size in [1, 63, 4096] {
-            let mut processor = TestProcessor::<PluginProcessor>::new()
-                .named_layout(layout)
-                .block_size(block_size)
-                .parameter("double", 1.)
-                .parameter("oversampling", 0.)
-                .build();
-            let mut channels = vec![input.as_slice()];
-            if layout == "stereo" {
-                channels.push(input.as_slice());
-            }
-            processor.process(&[Vec::<f32>::new()]);
-            processor.process(&channels);
-            for (factor, option) in [(16, 2.), (8, 1.)] {
-                processor.set_parameter("oversampling", option);
+            for gate in [-90., -40., -20.] {
+                let mut processor = TestProcessor::<PluginProcessor>::new()
+                    .named_layout(layout)
+                    .block_size(block_size)
+                    .parameter("gate", gate)
+                    .parameter("double", 1.)
+                    .parameter("oversampling", 0.)
+                    .build();
+                let mut channels = vec![input.as_slice()];
+                if layout == "stereo" {
+                    channels.push(input.as_slice());
+                }
+                processor.process(&[Vec::<f32>::new()]);
                 processor.process(&channels);
-                assert_eq!(
-                    processor.allocations(),
-                    0,
-                    "{layout} block size {block_size}, changing to {factor}x"
-                );
+                for (factor, option) in [(16, 2.), (8, 1.)] {
+                    processor.set_parameter("oversampling", option);
+                    processor.process(&channels);
+                    assert_eq!(
+                        processor.allocations(),
+                        0,
+                        "{layout} block size {block_size} gate {gate}, changing to {factor}x"
+                    );
+                }
             }
         }
+    }
+}
+
+#[test]
+fn reset_after_a_note_does_not_allocate() {
+    let note = input();
+    for gate in [-90., -40., -20.] {
+        let mut processor = TestProcessor::<PluginProcessor>::new()
+            .parameter("gate", gate)
+            .parameter("double", 1.)
+            .build();
+
+        processor.process(&[note.as_slice()]);
+        let (status, allocations) = count_allocations(|| processor.reset());
+
+        assert_eq!(status, Status::Ok, "Gate {gate}");
+        assert_eq!(allocations, 0, "Gate {gate}");
     }
 }

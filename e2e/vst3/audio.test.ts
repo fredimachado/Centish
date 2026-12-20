@@ -69,23 +69,32 @@ test('the graphic EQ sliders shape the sound only while the EQ is in', async () 
   expect(change(inFlat, inBoosted)).toBeGreaterThan(0.1);
 });
 
-test('sessions recall amp settings, Cab and Double', async () => {
-  const first = await launchHost();
-  await first.parameter('Lead Drive').set({ plain: 6.5 });
-  await first.parameter('EQ 750').set({ plain: 3 });
-  await first.parameter('Lead').set(0);
-  await first.parameter('EQ').set(1);
-  await first.parameter('Oversampling').set(1);
-  await first.parameter('Double').set(1);
-  await first.parameter('Cab').set(0);
-  const state = await first.getState();
-  const second = await launchHost();
-  await second.setState(state);
-  expect((await second.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
-  expect((await second.parameter('EQ 750').get()).plain).toBeCloseTo(3);
-  expect((await second.parameter('Lead').get()).normalized).toBe(0);
-  expect((await second.parameter('EQ').get()).normalized).toBe(1);
-  expect((await second.parameter('Oversampling').get()).normalized).toBe(1);
-  expect((await second.parameter('Double').get()).plain).toBe(1);
-  expect((await second.parameter('Cab').get()).plain).toBe(0);
+test('sessions recall amp settings, Gate, Cab and Double', async () => {
+  for (const gate of [-25, -90]) {
+    const first = await launchHost();
+    await first.parameter('Lead Drive').set({ plain: 6.5 });
+    await first.parameter('EQ 750').set({ plain: 3 });
+    await first.parameter('Lead').set(0);
+    await first.parameter('EQ').set(1);
+    await first.parameter('Oversampling').set(1);
+    await first.parameter('Double').set(1);
+    await first.parameter('Cab').set(0);
+    await first.parameter('Gate').set({ plain: gate });
+    const state = await first.getState();
+
+    const second = await launchHost();
+    // Move Gate away from both the default and the saved value before restoring.
+    await second.parameter('Gate').set({ plain: -20 });
+    expect((await second.parameter('Gate').get()).plain).toBeCloseTo(-20);
+    await second.setState(state);
+    expect((await second.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
+    expect((await second.parameter('EQ 750').get()).plain).toBeCloseTo(3);
+    expect((await second.parameter('Lead').get()).normalized).toBe(0);
+    expect((await second.parameter('EQ').get()).normalized).toBe(1);
+    expect((await second.parameter('Oversampling').get()).normalized).toBe(1);
+    expect((await second.parameter('Double').get()).plain).toBe(1);
+    expect((await second.parameter('Cab').get()).plain).toBe(0);
+    expect((await second.parameter('Gate').get()).plain).toBeCloseTo(gate);
+    expect((await second.parameter('Gate').get()).display).toBe(gate === -90 ? 'Off' : '-25.0 dB');
+  }
 });

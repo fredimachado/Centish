@@ -1,4 +1,4 @@
-import { defineSoundorConfig } from '@soundor/config';
+import { defineSoundorConfig, type Float32Parameter } from '@soundor/config';
 import { vst3Runtime } from '@soundor/vst3-runtime';
 import { webRuntime } from '@soundor/web-runtime';
 
@@ -8,8 +8,8 @@ import manifest from './package.json' with { type: 'json' };
 const dial = (label: string, value = 5) => ({
   type: 'float32', label, min: 0, max: 10, step: 0.1, default: value,
 } as const);
-// Input and Output trim the amp for the guitar and the session, so presets
-// and A/B leave them alone.
+// Input, Gate and Output trim and gate the amp for the guitar and the session,
+// so presets and A/B leave them alone.
 const level = (label: string, min: number, max: number, value = 0) => ({
   type: 'float32', label, unit: 'dB', min, max, step: 0.1, default: value, preset: false,
 } as const);
@@ -63,6 +63,7 @@ export default defineSoundorConfig({
   native: { streams: {
     inputPeak: { type: 'float32' },
     outputPeak: { type: 'float32' },
+    gateGain: { type: 'float32' },
   } },
   // Settings of the amp's front panel: what a preset and an A/B setup hold.
   presets: factoryPresets,
@@ -143,6 +144,23 @@ export default defineSoundorConfig({
         ],
         preset: false,
       },
+      // Level after Input above which the gate is fully open; minimum is Off.
+      gate: {
+        ...level('Gate', -90, -20, -40),
+        format: e => e.if(
+          e.eq(e.value, -90),
+          'Off',
+          e.concat(e.fixed(e.value, 1), ' dB'),
+        ),
+        parse: e => {
+          const text = e.lower(e.trim(e.text));
+          return e.if(
+            e.eq(text, 'off'),
+            e.float32(-90),
+            e.parseFloat32(e.removeSuffix(text, 'db')),
+          );
+        },
+      } satisfies Float32Parameter,
     },
   },
 });

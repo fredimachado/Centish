@@ -1,6 +1,6 @@
-// The factory presets: settings of the amp's front panel. Input, Output, Cab,
-// Double, Spread, Bypass and Oversampling belong to the setup around the amp,
-// and a preset leaves them alone.
+// The factory presets: settings of the amp's front panel. Input, Gate, Output,
+// Cab, Double, Spread, Bypass and Oversampling belong to the setup around the
+// amp, and a preset leaves them alone.
 //
 // Keep the ids, and the order, stable once released: a saved session names
 // its preset by id. Values are in each control's own units, on its 0.1 step.

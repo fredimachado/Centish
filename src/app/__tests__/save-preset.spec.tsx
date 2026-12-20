@@ -9,7 +9,7 @@ import { App } from '../app';
 import { frontPanel, switchCompare } from '../compare';
 import { loadPreset } from '../toolbar';
 
-const setupIds = ['input', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass'];
+const setupIds = ['input', 'gate', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass'];
 const panel = Object.values(parameters).filter(parameter => parameter.info.id in frontPanel);
 
 /** A valid value that is not the parameter's default. */

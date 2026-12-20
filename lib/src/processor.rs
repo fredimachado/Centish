@@ -132,6 +132,7 @@ impl Amp {
 #[derive(Default)]
 struct Controls {
     input: f32,
+    threshold: f32,
     knobs: Knobs,
     eq: f32,
     sliders: [f32; 5],
@@ -148,6 +149,7 @@ impl Controls {
         let on = |flag: bool| u8::from(flag) as f32;
         Self {
             input: linear(p.input),
+            threshold: if p.gate == -90. { 0. } else { linear(p.gate) },
             knobs: Knobs {
                 volume: p.volume / 10.,
                 treble: p.treble / 10.,
@@ -186,6 +188,7 @@ impl Controls {
         let (k, t) = (&mut self.knobs, &target.knobs);
         for (x, to) in [
             (&mut self.input, target.input),
+            (&mut self.threshold, target.threshold),
             (&mut k.volume, t.volume),
             (&mut k.treble, t.treble),
             (&mut k.bass, t.bass),
@@ -284,7 +287,7 @@ impl PluginProcessor {
         self.wait -= 1;
         let c = &self.controls;
         let input = (left + right) * 0.5 * c.input;
-        let guitar = self.expander.tick(input, 0.011);
+        let guitar = self.expander.tick(input, c.threshold);
         let one = self.amps[0].tick(guitar * self.audible, c.eq, c.cab, self.send) * self.audible;
         let other = self.extra.tick(guitar, c.spread);
         let two = if c.double > 0. {
@@ -384,5 +387,6 @@ impl Processor for PluginProcessor {
         ctx.streams
             .output_peak
             .publish(20. * self.peaks[1].max(1e-6).log10());
+        ctx.streams.gate_gain.publish(self.expander.gain());
     }
 }

@@ -8,6 +8,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 /// defaults. Lead, EQ out with flat sliders, one voice, cab on, 8x.
 fn panel(q: &mut Parameters) {
     q.input = 0.;
+    q.gate = -40.;
     q.volume = 6.;
     q.treble = 6.;
     q.bass = 4.;
@@ -169,59 +170,67 @@ fn default_sound_is_centred_and_reports_levels() {
     );
 }
 
+const GATES: [f64; 3] = [-90., -40., -20.];
+
 #[test]
 fn all_layouts_handle_silence_and_double_at_variable_block_sizes() {
     for rate in [44100., 48000., 96000.] {
         let x = chord(rate as f32, 6600);
-        let build = |size, layout| {
-            amp()
-                .block_size(size)
-                .sample_rate(rate)
-                .named_layout(layout)
-                .parameter("double", 1.)
-                .parameter("output", -12.)
-        };
-        let mut baseline = Vec::new();
-        for size in [4096, 127, 1] {
-            let mut p = build(size, "guitar").build();
-            let y = p.process(&[&x]);
-            if baseline.is_empty() {
-                baseline = y.clone();
-            }
-            assert_eq!(baseline, y, "{rate} {size}");
-            // At a Spread of 6 ms the second take is never less than 4 ms behind.
-            assert!(y[1][..(0.004 * rate) as usize].iter().all(|&s| s == 0.));
-            assert!(rms(&y[1]) > 0.02);
-            assert!(y[0].iter().zip(&y[1]).any(|(a, b)| (a - b).abs() > 0.05));
-            // The fold below is exact only with the limiter idle.
-            assert!(peak(&y[0]) + peak(&y[1]) < 0.8 * 2f32.sqrt());
-            p.reset();
-            assert_eq!(p.process(&[&x]), y);
-            p.reset();
-            assert!(
-                p.process(&[vec![0.; 1024]])
-                    .iter()
-                    .flatten()
-                    .all(|&s| s == 0.)
-            );
+        for gate in GATES {
+            let build = |size, layout| {
+                amp()
+                    .block_size(size)
+                    .sample_rate(rate)
+                    .named_layout(layout)
+                    .parameter("gate", gate)
+                    .parameter("double", 1.)
+                    .parameter("output", -12.)
+            };
+            let mut baseline = Vec::new();
+            for size in [4096, 127, 1] {
+                let mut p = build(size, "guitar").build();
+                let y = p.process(&[&x]);
+                if baseline.is_empty() {
+                    baseline = y.clone();
+                }
+                assert_eq!(baseline, y, "{rate} gate {gate} {size}");
+                // At a Spread of 6 ms the second take is never less than 4 ms behind.
+                assert!(y[1][..(0.004 * rate) as usize].iter().all(|&s| s == 0.));
+                assert!(rms(&y[1]) > 0.02, "{rate} gate {gate} {size}");
+                assert!(y[0].iter().zip(&y[1]).any(|(a, b)| (a - b).abs() > 0.05));
+                // The fold below is exact only with the limiter idle.
+                assert!(peak(&y[0]) + peak(&y[1]) < 0.8 * 2f32.sqrt());
+                p.reset();
+                assert_eq!(p.process(&[&x]), y);
+                p.reset();
+                assert!(
+                    p.process(&[vec![0.; 1024]])
+                        .iter()
+                        .flatten()
+                        .all(|&s| s == 0.)
+                );
 
-            let mut stereo = build(size, "stereo").build();
-            assert_eq!(stereo.process(&[&x, &x]), y);
-            stereo.reset();
-            let silence = stereo.process(&[vec![0.; 1024], vec![0.; 1024]]);
-            assert!(silence.iter().flatten().all(|&s| s == 0.));
+                let mut stereo = build(size, "stereo").build();
+                assert_eq!(stereo.process(&[&x, &x]), y);
+                stereo.reset();
+                let silence = stereo.process(&[vec![0.; 1024], vec![0.; 1024]]);
+                assert!(silence.iter().flatten().all(|&s| s == 0.));
 
-            let mut mono = build(size, "mono").parameter("double", 0.).build();
-            assert_eq!(mono.process(&[&x])[0], y[0]);
-            mono.set_parameter("double", 1.);
-            mono.prepare(rate, size);
-            let fold = mono.process(&[&x]);
-            for (i, sample) in fold[0].iter().enumerate() {
-                let expected = (y[0][i] + y[1][i]) * FRAC_1_SQRT_2;
-                assert!((expected - sample).abs() < 1e-5, "{rate} {size} {i}");
+                let mut mono = build(size, "mono").parameter("double", 0.).build();
+                assert_eq!(mono.process(&[&x])[0], y[0]);
+                mono.set_parameter("double", 1.);
+                mono.prepare(rate, size);
+                let fold = mono.process(&[&x]);
+                for (i, sample) in fold[0].iter().enumerate() {
+                    let expected = (y[0][i] + y[1][i]) * FRAC_1_SQRT_2;
+                    assert!(
+                        (expected - sample).abs() < 1e-5,
+                        "{rate} gate {gate} {size} {i}"
+                    );
+                }
+                mono.reset();
+                assert!(mono.process(&[vec![0.; 1024]])[0].iter().all(|&s| s == 0.));
             }
-            mono.reset();
-            assert!(mono.process(&[vec![0.; 1024]])[0].iter().all(|&s| s == 0.));
         }
     }
 }
@@ -297,6 +306,25 @@ fn every_control_changes_the_audio() {
             if change < 0.02 {
                 weak.push(format!("lead {lead}: {id} changes the output by {change}"));
             }
+        }
+        // Quiet sine sits between -90 (Off) and -20 dB so Gate clearly changes it.
+        let quiet = sine(48000., 220., 0.012, 12000);
+        let run_gate = |v| {
+            shaped(amp())
+                .parameter("lead", lead)
+                .parameter("output", -12.)
+                .parameter("eq", 1.)
+                .parameter("gate", v)
+                .build()
+                .process(&[&quiet])
+        };
+        let (off, closed) = (run_gate(-90.), run_gate(-20.));
+        let reference = rms(&off[0][6000..]);
+        let change = relative(&off[0][6000..], &closed[0][6000..]);
+        if !(reference > 0. && change.is_finite() && change >= 0.02) {
+            weak.push(format!(
+                "lead {lead}: gate reference {reference}, change {change}"
+            ));
         }
     }
     assert!(weak.is_empty(), "{}", weak.join("\n"));
@@ -471,51 +499,57 @@ const RATES: [f64; 5] = [32000., 44100., 48000., 96000., 192000.];
 fn silence_bad_samples_and_minimum_settings_at_every_rate() {
     for rate in RATES {
         for cab in [0., 1.] {
-            let mut p = amp()
-                .sample_rate(rate)
-                .parameters(hot)
-                .parameter("cab", cab)
-                .build();
-            assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
-            let mut x = square(rate as f32, 12000);
-            x[..4].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX]);
-            x[6000] = f32::MIN;
-            x[6001] = f32::NAN;
-            let y = p.process(&[x]);
-            assert!(
-                y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.),
-                "{rate} cab {cab}"
-            );
-            assert!(rms(&y[0]) > 0.01 && rms(&y[1]) > 0.01, "{rate} cab {cab}");
-            // Everything to its minimum while it plays.
-            for id in [
-                "volume",
-                "treble",
-                "bass",
-                "mid",
-                "leadDrive",
-                "leadMaster",
-                "master",
-                "lead",
-                "rhythmBright",
-                "leadBright",
-                "leadFat",
-                "double",
-                "eq",
-                "oversampling",
-            ] {
-                p.set_parameter(id, 0.);
+            for gate in GATES {
+                let mut p = amp()
+                    .sample_rate(rate)
+                    .parameters(hot)
+                    .parameter("cab", cab)
+                    .parameter("gate", gate)
+                    .build();
+                assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
+                let mut x = square(rate as f32, 12000);
+                x[..4].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX]);
+                x[6000] = f32::MIN;
+                x[6001] = f32::NAN;
+                let y = p.process(&[x]);
+                assert!(
+                    y.iter().flatten().all(|s| s.is_finite() && s.abs() <= 1.),
+                    "{rate} cab {cab} gate {gate}"
+                );
+                assert!(
+                    rms(&y[0]) > 0.01 && rms(&y[1]) > 0.01,
+                    "{rate} cab {cab} gate {gate}"
+                );
+                // Everything to its minimum while it plays; keep the selected Gate.
+                for id in [
+                    "volume",
+                    "treble",
+                    "bass",
+                    "mid",
+                    "leadDrive",
+                    "leadMaster",
+                    "master",
+                    "lead",
+                    "rhythmBright",
+                    "leadBright",
+                    "leadFat",
+                    "double",
+                    "eq",
+                    "oversampling",
+                ] {
+                    p.set_parameter(id, 0.);
+                }
+                for id in SLIDERS {
+                    p.set_parameter(id, -10.);
+                }
+                p.set_parameter("input", -24.);
+                p.set_parameter("output", -36.);
+                let y = p.process(&[chord(rate as f32, 16000)]);
+                assert!(
+                    y.iter().flatten().all(|s| s.is_finite()),
+                    "{rate} cab {cab} gate {gate}"
+                );
             }
-            for id in SLIDERS {
-                p.set_parameter(id, -10.);
-            }
-            p.set_parameter("input", -24.);
-            p.set_parameter("output", -36.);
-            let y = p.process(&[chord(rate as f32, 16000)]);
-            assert!(
-                y.iter().flatten().all(|s| s.is_finite()),
-                "{rate} cab {cab}"
-            );
         }
     }
 }
@@ -532,19 +566,22 @@ fn tail_dies_away_after_loud_input_at_maximum_settings() {
     let mut loud = Vec::new();
     for rate in RATES {
         for cab in [0., 1.] {
-            let mut p = amp()
-                .sample_rate(rate)
-                .parameters(hot)
-                .parameter("cab", cab)
-                .build();
-            p.process(&[square(rate as f32, 12000)]);
-            let tail = p.process(&[vec![0.; (rate * TAIL_SECONDS) as usize]]);
-            for (c, channel) in tail.iter().enumerate() {
-                let level = rms(&channel[channel.len() - 256..]);
-                if level >= TAIL_RMS {
-                    loud.push(format!(
-                        "{rate} Hz, cab {cab}, channel {c}: RMS {level:.3e} after {TAIL_SECONDS} s"
-                    ));
+            for gate in GATES {
+                let mut p = amp()
+                    .sample_rate(rate)
+                    .parameters(hot)
+                    .parameter("cab", cab)
+                    .parameter("gate", gate)
+                    .build();
+                p.process(&[square(rate as f32, 12000)]);
+                let tail = p.process(&[vec![0.; (rate * TAIL_SECONDS) as usize]]);
+                for (c, channel) in tail.iter().enumerate() {
+                    let level = rms(&channel[channel.len() - 256..]);
+                    if level >= TAIL_RMS {
+                        loud.push(format!(
+                            "{rate} Hz, cab {cab}, gate {gate}, channel {c}: RMS {level:.3e} after {TAIL_SECONDS} s"
+                        ));
+                    }
                 }
             }
         }
@@ -559,26 +596,29 @@ fn loud_burst_at_maximum_settles_to_exact_zeros() {
     let mut residue = Vec::new();
     for rate in RATES {
         for cab in [0., 1.] {
-            let mut p = amp()
-                .sample_rate(rate)
-                .parameters(hot)
-                .parameter("cab", cab)
-                .build();
-            p.process(&[square(rate as f32, 12000)]);
-            // Render a little past the bound, so that "reached zero" also
-            // means "stayed there".
-            let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
-            let tail = p.process(&[vec![0.; n]]);
-            for (c, channel) in tail.iter().enumerate() {
-                let last = channel.iter().rposition(|&s| s != 0.).unwrap_or(0);
-                if last as f64 >= rate * SETTLE_SECONDS {
-                    let end = &channel[n - (rate * 0.1) as usize..];
-                    residue.push(format!(
-                        "{rate} Hz, cab {cab}, channel {c}: non-zero at {:.3} s, \
-                         peak of the last 0.1 s {:.3e}",
-                        last as f64 / rate,
-                        peak(end)
-                    ));
+            for gate in GATES {
+                let mut p = amp()
+                    .sample_rate(rate)
+                    .parameters(hot)
+                    .parameter("cab", cab)
+                    .parameter("gate", gate)
+                    .build();
+                p.process(&[square(rate as f32, 12000)]);
+                // Render a little past the bound, so that "reached zero" also
+                // means "stayed there".
+                let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
+                let tail = p.process(&[vec![0.; n]]);
+                for (c, channel) in tail.iter().enumerate() {
+                    let last = channel.iter().rposition(|&s| s != 0.).unwrap_or(0);
+                    if last as f64 >= rate * SETTLE_SECONDS {
+                        let end = &channel[n - (rate * 0.1) as usize..];
+                        residue.push(format!(
+                            "{rate} Hz, cab {cab}, gate {gate}, channel {c}: non-zero at {:.3} s, \
+                             peak of the last 0.1 s {:.3e}",
+                            last as f64 / rate,
+                            peak(end)
+                        ));
+                    }
                 }
             }
         }
@@ -621,35 +661,38 @@ fn each_oversampling_option_is_deterministic_and_silent_at_rest() {
     for rate in [44100., 96000.] {
         let x = chord(rate as f32, 4800);
         for os in [0., 1., 2.] {
-            let mut baseline = Vec::new();
-            for size in [4096, 127, 1] {
-                let mut p = amp()
-                    .sample_rate(rate)
-                    .block_size(size)
-                    .parameter("double", 1.)
-                    .parameter("oversampling", os)
-                    .build();
-                assert!(
-                    p.process(&[vec![0.; 512]])
-                        .iter()
-                        .flatten()
-                        .all(|&s| s == 0.)
-                );
-                p.reset();
-                let y = p.process(&[&x]);
-                if baseline.is_empty() {
-                    baseline = y.clone();
+            for gate in GATES {
+                let mut baseline = Vec::new();
+                for size in [4096, 127, 1] {
+                    let mut p = amp()
+                        .sample_rate(rate)
+                        .block_size(size)
+                        .parameter("gate", gate)
+                        .parameter("double", 1.)
+                        .parameter("oversampling", os)
+                        .build();
+                    assert!(
+                        p.process(&[vec![0.; 512]])
+                            .iter()
+                            .flatten()
+                            .all(|&s| s == 0.)
+                    );
+                    p.reset();
+                    let y = p.process(&[&x]);
+                    if baseline.is_empty() {
+                        baseline = y.clone();
+                    }
+                    assert_eq!(baseline, y, "{rate} {os} gate {gate} {size}");
+                    p.reset();
+                    assert_eq!(p.process(&[&x]), y, "{rate} {os} gate {gate} {size}");
+                    p.reset();
+                    assert!(
+                        p.process(&[vec![0.; 512]])
+                            .iter()
+                            .flatten()
+                            .all(|&s| s == 0.)
+                    );
                 }
-                assert_eq!(baseline, y, "{rate} {os} {size}");
-                p.reset();
-                assert_eq!(p.process(&[&x]), y, "{rate} {os} {size}");
-                p.reset();
-                assert!(
-                    p.process(&[vec![0.; 512]])
-                        .iter()
-                        .flatten()
-                        .all(|&s| s == 0.)
-                );
             }
         }
     }
@@ -781,4 +824,253 @@ fn spread_sets_how_far_behind_the_second_take_plays() {
         lags.push(lag);
     }
     assert!(lags[0] < lags[1] && lags[1] < lags[2], "{lags:?}");
+}
+
+#[test]
+fn gate_reads_the_trimmed_guitar_before_both_voices() {
+    let x = sine(48000., 220., 0.012, 12000);
+    let db = |v: f32| 20. * f64::from(v).log10();
+
+    // Below -20's lower knee (~0.0273): both wet channels stay silent while
+    // the input meter still reads the signal before attenuation.
+    let mut closed = amp()
+        .sample_rate(48000.)
+        .parameter("gate", -20.)
+        .parameter("double", 1.)
+        .build();
+    let y_closed = closed.process(&[&x]);
+    assert_eq!(peak(&y_closed[0]), 0.);
+    assert_eq!(peak(&y_closed[1]), 0.);
+    assert_eq!(closed.stream("gateGain"), Some(0.));
+    let input_meter = closed.stream("inputPeak").unwrap();
+    assert!(
+        input_meter <= db(peak(&x)) + 0.01 && input_meter > db(peak(&x)) - 6.,
+        "input meter {input_meter}"
+    );
+
+    // Above -40 and at Off: both wet channels produce audio and gate is open.
+    for gate in [-40., -90.] {
+        let mut open = amp()
+            .sample_rate(48000.)
+            .parameter("gate", gate)
+            .parameter("double", 1.)
+            .build();
+        let y = open.process(&[&x]);
+        assert!(
+            rms(&y[0][6000..]) > 0.01 && rms(&y[1][6000..]) > 0.01,
+            "gate {gate}"
+        );
+        assert!(
+            (open.stream("gateGain").unwrap() - 1.).abs() < 2e-6,
+            "gate {gate}: {:?}",
+            open.stream("gateGain")
+        );
+    }
+
+    // Moving Input and Gate together by the same dB holds the settled gain.
+    let mid_knee = sine(48000., 220., 0.0063, 12000);
+    let settled = |input_db, gate_db| {
+        let mut p = amp()
+            .sample_rate(48000.)
+            .parameter("input", input_db)
+            .parameter("gate", gate_db)
+            .build();
+        p.process(&[&mid_knee]);
+        p.stream("gateGain").unwrap()
+    };
+    let g_base = settled(0., -40.);
+    let g_shifted = settled(6., -34.);
+    assert!(
+        g_base > 0.3 && g_base < 0.7 && (g_base - g_shifted).abs() < 1e-4,
+        "base {g_base} shifted {g_shifted}"
+    );
+
+    // Moving Input alone crosses the knee.
+    assert_eq!(settled(-12., -40.), 0.);
+    assert!((settled(12., -40.) - 1.).abs() < 2e-6);
+
+    // Mono, equal stereo, and cancelling stereo folding.
+    let mut mono = amp()
+        .sample_rate(48000.)
+        .named_layout("mono")
+        .parameter("gate", -40.)
+        .build();
+    let y_mono = mono.process(&[&x]);
+    assert!(rms(&y_mono[0][6000..]) > 0.01);
+    assert!((mono.stream("gateGain").unwrap() - 1.).abs() < 2e-6);
+
+    let mut equal = amp()
+        .sample_rate(48000.)
+        .named_layout("stereo")
+        .parameter("gate", -40.)
+        .build();
+    let y_equal = equal.process(&[&x, &x]);
+    assert_eq!(y_equal[0], y_mono[0]);
+    assert!((equal.stream("gateGain").unwrap() - 1.).abs() < 2e-6);
+
+    let neg_x: Vec<f32> = x.iter().map(|v| -v).collect();
+    let mut cancel = amp()
+        .sample_rate(48000.)
+        .named_layout("stereo")
+        .parameter("gate", -40.)
+        .parameter("double", 1.)
+        .build();
+    let y_cancel = cancel.process(&[&x, &neg_x]);
+    assert_eq!(peak(&y_cancel[0]), 0.);
+    assert_eq!(peak(&y_cancel[1]), 0.);
+    assert_eq!(cancel.stream("gateGain"), Some(0.));
+}
+
+#[test]
+fn gate_gain_reports_the_last_sample_of_each_block() {
+    let mut p = amp()
+        .sample_rate(48000.)
+        .block_size(4800)
+        .parameter("gate", -20.)
+        .build();
+
+    // Closed block.
+    p.process(&[vec![0.01_f32; 480]]);
+    assert_eq!(p.stream("gateGain"), Some(0.));
+
+    // Opening block (~0.56 ms = 27 samples of 0.5 reaches ~0.9).
+    p.process(&[vec![0.5_f32; 27]]);
+    let opened = p.stream("gateGain").unwrap();
+    assert!((0.88..0.93).contains(&opened), "opening gain {opened}");
+
+    // Zero-length block publishes the current gain without advancing the detector.
+    p.process(&[Vec::<f32>::new()]);
+    assert_eq!(p.stream("gateGain"), Some(opened));
+
+    // Sustained loud block reaches unity.
+    p.process(&[vec![0.5_f32; 4800]]);
+    assert!((p.stream("gateGain").unwrap() - 1.).abs() < 2e-6);
+
+    // Closing block after loud stop: 48 ms of silence is partway down.
+    p.process(&[vec![0.0_f32; 2304]]);
+    let closing = p.stream("gateGain").unwrap();
+    assert!(closing > 0.05 && closing < 0.9, "closing gain {closing}");
+
+    // Long silence block reaches exact zero.
+    p.process(&[vec![0.0_f32; 14400]]);
+    assert_eq!(p.stream("gateGain"), Some(0.));
+
+    // Block partitioning preserves both audio and final published gain.
+    let mut seq = vec![0.5_f32; 1200];
+    seq.extend(std::iter::repeat_n(0.0_f32, 2304));
+    let mut reference = amp()
+        .sample_rate(48000.)
+        .block_size(seq.len())
+        .parameter("gate", -40.)
+        .build();
+    let ref_y = reference.process(&[&seq]);
+    let ref_gain = reference.stream("gateGain").unwrap();
+    for size in [127, 1] {
+        let mut parted = amp()
+            .sample_rate(48000.)
+            .block_size(size)
+            .parameter("gate", -40.)
+            .build();
+        let y = parted.process(&[&seq]);
+        assert_eq!(y, ref_y, "size {size}");
+        assert_eq!(parted.stream("gateGain"), Some(ref_gain), "size {size}");
+    }
+}
+
+#[test]
+fn moving_gate_eases_the_linear_threshold_all_the_way_to_off() {
+    let mut p = amp().sample_rate(48000.).parameter("gate", -20.).build();
+
+    p.process(&[vec![0.01_f32; 4800]]);
+    assert_eq!(p.stream("gateGain"), Some(0.));
+
+    p.set_parameter("gate", -90.);
+    p.process(&[vec![0.01_f32; 48]]);
+    assert_eq!(p.stream("gateGain"), Some(0.));
+
+    p.process(&[vec![0.01_f32; 432]]);
+    let mid = p.stream("gateGain").unwrap();
+    assert!(
+        (mid - 0.325).abs() < 0.01,
+        "10 ms checkpoint: got {mid}, want ~0.325"
+    );
+
+    p.process(&[vec![0.01_f32; 4320]]);
+    assert!((p.stream("gateGain").unwrap() - 1.).abs() < 2e-6);
+
+    for frames in [19200, 4800] {
+        p.process(&[vec![0_f32; frames]]);
+        assert!((p.stream("gateGain").unwrap() - 1.).abs() < 2e-6);
+    }
+
+    // Returning to -20 closes on the same sub-knee signal.
+    p.set_parameter("gate", -20.);
+    p.process(&[vec![0.01_f32; 24000]]);
+    assert_eq!(p.stream("gateGain"), Some(0.));
+
+    // Partition invariance when moves happen at the same sample.
+    let run_partition = |size| {
+        let mut q = amp()
+            .sample_rate(48000.)
+            .block_size(size)
+            .parameter("gate", -20.)
+            .build();
+        let a = q.process(&[vec![0.01_f32; 4800]]);
+        q.set_parameter("gate", -90.);
+        let b = q.process(&[vec![0.01_f32; 480]]);
+        (a, b, q.stream("gateGain").unwrap())
+    };
+    let ref_part = run_partition(4800);
+    for size in [128, 1] {
+        assert_eq!(run_partition(size), ref_part, "partition size {size}");
+    }
+
+    // -89.9 <-> Off with a steady input below -89.9's lower knee (~8.72e-6).
+    let mut low = amp().sample_rate(48000.).parameter("gate", -89.9).build();
+    low.process(&[vec![0.000005_f32; 4800]]);
+    assert_eq!(low.stream("gateGain"), Some(0.));
+
+    low.set_parameter("gate", -90.);
+    low.process(&[vec![0.000005_f32; 4800]]);
+    assert!((low.stream("gateGain").unwrap() - 1.).abs() < 2e-6);
+
+    for frames in [19200, 4800] {
+        low.process(&[vec![0_f32; frames]]);
+        assert!((low.stream("gateGain").unwrap() - 1.).abs() < 2e-6);
+    }
+
+    low.set_parameter("gate", -89.9);
+    low.process(&[vec![0.000005_f32; 24000]]);
+    assert_eq!(low.stream("gateGain"), Some(0.));
+}
+
+#[test]
+fn bypass_preserves_a_signal_the_gate_closes() {
+    let left = sine(48000., 220., 0.005, 6000);
+    let right: Vec<f32> = (0..6000)
+        .map(|i| 0.002 * (TAU * 330. * i as f32 / 48000.).cos())
+        .collect();
+    let mut bypassed = amp()
+        .sample_rate(48000.)
+        .named_layout("stereo")
+        .parameter("gate", -20.)
+        .parameter("double", 1.)
+        .parameter("bypass", 1.)
+        .build();
+    assert_eq!(
+        bypassed.process(&[&left, &right]),
+        [left.clone(), right.clone()]
+    );
+
+    let mut active = amp()
+        .sample_rate(48000.)
+        .named_layout("stereo")
+        .parameter("gate", -20.)
+        .parameter("double", 1.)
+        .parameter("bypass", 0.)
+        .build();
+    let wet = active.process(&[&left, &right]);
+    assert_eq!(peak(&wet[0]), 0.);
+    assert_eq!(peak(&wet[1]), 0.);
+    assert_eq!(active.stream("gateGain"), Some(0.));
 }
