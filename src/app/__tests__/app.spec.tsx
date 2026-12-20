@@ -586,6 +586,143 @@ test('the gate light follows gain only while Gate is enabled', async () => {
 const lowerPanel = () => screen.getByRole('radiogroup', { name: 'Lower panel' });
 const pageRadio = (name: 'Amp' | 'Input') => within(lowerPanel()).getByRole('radio', { name });
 
+function pageSvg(name: 'Amp' | 'Input') {
+  const icons = pageRadio(name).children.filter(node => node.type === 'svg');
+  expect(icons).toHaveLength(1);
+  return icons[0]!;
+}
+
+// Transcribed from the owner's approved SVG literals, independently of production artwork.
+const approvedAmpShapes = [
+  { type: 'path', d: 'M3 2V22', presentation: { strokeWidth: 1.4 } },
+  { type: 'rect', x: 1.3, y: 3.3, width: 3.4, height: 2.6, rx: 0.8, presentation: { fill: 'currentColor', stroke: 'none' } },
+  { type: 'path', d: 'M7.5 2V22', presentation: { strokeWidth: 1.4 } },
+  { type: 'rect', x: 5.8, y: 11.1, width: 3.4, height: 2.6, rx: 0.8, presentation: { fill: 'currentColor', stroke: 'none' } },
+  { type: 'path', d: 'M12 2V22', presentation: { strokeWidth: 1.4 } },
+  { type: 'rect', x: 10.3, y: 17.1, width: 3.4, height: 2.6, rx: 0.8, presentation: { fill: 'currentColor', stroke: 'none' } },
+  { type: 'path', d: 'M16.5 2V22', presentation: { strokeWidth: 1.4 } },
+  { type: 'rect', x: 14.8, y: 15.1, width: 3.4, height: 2.6, rx: 0.8, presentation: { fill: 'currentColor', stroke: 'none' } },
+  { type: 'path', d: 'M21 2V22', presentation: { strokeWidth: 1.4 } },
+  { type: 'rect', x: 19.3, y: 5.1, width: 3.4, height: 2.6, rx: 0.8, presentation: { fill: 'currentColor', stroke: 'none' } },
+];
+const approvedPlugShapes = [
+  { type: 'path', d: 'M-1.2 -7.6V-8.4L0 -9.6L1.2 -8.4V-7.6Z' },
+  { type: 'rect', x: -1.5, y: -7.6, width: 3, height: 0.8, presentation: { fill: 'currentColor', stroke: 'none' } },
+  { type: 'path', d: 'M-0.75 -6.8V-1.8M0.75 -6.8V-1.8' },
+  { type: 'path', d: 'M-1.9 -1.8H1.9V4.4L1 5.8H-1L-1.9 4.4Z' },
+  { type: 'path', d: 'M-1.9 0.1H1.9' },
+];
+const approvedCable = 'M7.4 13.6L5.2 15.8a3.2 3.2 0 0 0 4.52 4.52L16.8 13.2a2.4 2.4 0 0 1 3.4 3.4L14.6 22.2';
+
+test('Amp shows the approved five-band EQ above its caption', async () => {
+  await render(<App />);
+  expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+  expect(pageRadio('Amp').children.map(node => node.type)).toEqual(['svg', 'text']);
+  expect(pageRadio('Amp').style).toMatchObject({ height: 56, alignItems: 'center', justifyContent: 'center', gap: 4 });
+});
+
+test('Input shows the approved diagonal mono guitar plug and looped cable', async () => {
+  await render(<App />);
+  const shapes = pageSvg('Input').svgScene?.children;
+  expect(shapes).toHaveLength(2);
+  const group = shapes![0]!;
+  expect(group.type).toBe('g');
+  if (group.type !== 'g') throw new Error('Missing plug group');
+  expect(group.children).toEqual(approvedPlugShapes);
+  const matrix = group.presentation?.transform;
+  expect(matrix).toHaveLength(6);
+  [Math.SQRT1_2, Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT1_2, 11.5, 9.5].forEach((value, index) => expect(matrix![index]).toBeCloseTo(value, 10));
+  expect(shapes![1]).toEqual({ type: 'path', d: approvedCable });
+});
+
+test('page icons keep their approved presentation and follow selection', async () => {
+  await render(<App />); const user = userEvent.setup();
+  for (const selected of ['Amp', 'Input', 'Amp'] as const) {
+    await user.click(pageRadio(selected));
+    for (const page of ['Amp', 'Input'] as const) {
+      const icon = pageSvg(page), color = selected === page ? '#f0f2ea' : '#485047';
+      expect(icon.style).toMatchObject({ width: 20, height: 20 });
+      expect(icon.svgScene).toMatchObject({ viewBox: [0, 0, 24, 24], presentation: {
+        color, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
+      } });
+      expect(pageRadio(page).children.find(node => node.type === 'text')?.style).toMatchObject({ color, fontSize: 12, fontWeight: 'bold' });
+      expect(icon.accessibility.accessible).toBe(false);
+    }
+    expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+  }
+});
+
+test('the Amp icon remains the approved default EQ drawing', async () => {
+  await render(<App />); const user = userEvent.setup();
+  for (const id of ['eq80', 'eq240', 'eq750', 'eq2200', 'eq6600']) testParameters.set(id, -10);
+  expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+  await user.click(button('Next preset'));
+  expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+});
+
+test('Lower panel has exactly two radios and one Tab stop', async () => {
+  await render(<App />); const user = userEvent.setup();
+  expect(within(lowerPanel()).getAllByRole('radio')).toHaveLength(2);
+  expect(within(lowerPanel()).queryAllByRole('image')).toHaveLength(0);
+  expect(within(lowerPanel()).queryAllByRole('button')).toHaveLength(0);
+  for (const page of ['Amp', 'Input'] as const) {
+    await user.click(pageRadio(page));
+    expect([pageRadio('Amp'), pageRadio('Input')].filter(node => node.tabStop)).toEqual([pageRadio(page)]);
+    screen.getByRole('adjustable', { name: 'Output' }).focus(); await user.tab();
+    expect(pageRadio(page)).toHaveFocus();
+    if (page === 'Input') {
+      await user.tab(); expect(inputSideRadio('left')).toHaveFocus();
+      await user.tab({ shift: true }); expect(pageRadio('Input')).toHaveFocus();
+    }
+  }
+});
+
+test('arrows wrap and Home and End select and focus', async () => {
+  await render(<App />); const user = userEvent.setup();
+  for (const from of ['Amp', 'Input'] as const) for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+    await user.click(pageRadio(from)); pageRadio(from).focus();
+    const next = key === 'Home' ? 'Amp' : key === 'End' ? 'Input' : from === 'Amp' ? 'Input' : 'Amp';
+    const event = fireEvent.keyDown(pageRadio(from), { key });
+    expect(event.defaultPrevented).toBe(true);
+    expect(pageRadio(next)).toBeChecked(); expect(pageRadio(next)).toHaveFocus();
+    expect(Boolean(screen.queryByRole('adjustable', { name: 'EQ 80' }))).toBe(next === 'Amp');
+  }
+  await user.click(pageRadio('Input')); inputSideRadio('left').focus(); await user.keyboard('{ArrowRight}');
+  expect(inputSideRadio('right')).toHaveFocus(); expect(pageRadio('Input')).toBeChecked();
+});
+
+test('pointer keyboard and accessibility activation share selection', async () => {
+  await render(<App />); const user = userEvent.setup();
+  for (const next of ['Input', 'Amp'] as const) for (const method of ['icon', 'face', 'Enter', ' ', 'activate']) {
+    await user.click(pageRadio(next === 'Amp' ? 'Input' : 'Amp'));
+    const radio = pageRadio(next); radio.focus();
+    if (method === 'icon') await user.click(pageSvg(next));
+    else if (method === 'face') await user.click(radio);
+    else if (method === 'activate') await user.accessibilityAction(radio, 'activate');
+    else await user.keyboard(method === ' ' ? ' ' : '{Enter}');
+    expect(radio).toBeChecked(); expect(radio).toHaveFocus();
+    expect(within(lowerPanel()).getAllByRole('radio', { checked: true })).toHaveLength(1);
+    expect(radio.accessibility.actions?.filter(action => action.name === 'activate')).toHaveLength(1);
+  }
+  expect(history.canUndo()).toBe(false);
+});
+
+test('unhandled keys and page changes preserve the amp', async () => {
+  const view = await render(<App />); const user = userEvent.setup();
+  const values = all.map(parameter => parameter.get()), snapshot = history.snapshot(), other = state.compareOther.get();
+  for (const key of ['a', 'PageDown', 'F2']) expect(fireEvent.keyDown(pageRadio('Amp'), { key }).defaultPrevented).toBe(false);
+  await user.click(pageRadio('Amp')); await user.click(pageRadio('Input'));
+  await user.click(inputSideRadio('right')); await user.click(pageRadio('Amp')); await user.click(pageRadio('Input'));
+  expect(inputSideRadio('right')).toBeChecked();
+  expect(all.map(parameter => parameter.get())).toEqual(values); expect(history.snapshot()).toEqual(snapshot);
+  expect(state.compareOther.get()).toEqual(other);
+  await user.click(pageRadio('Amp'));
+  await user.click(screen.getByRole('togglebutton', { name: 'Lead' }));
+  pageRadio('Amp').focus(); await user.keyboard('{Control>}z{/Control}');
+  expect(parameters.lead.get()).toBe(parameters.lead.info.default);
+  await view.unmount(); await render(<App />); expect(pageRadio('Amp')).toBeChecked();
+});
+
 test('the lower panel starts on Amp and shows one page at a time', async () => {
   await render(<App />);
   const user = userEvent.setup();

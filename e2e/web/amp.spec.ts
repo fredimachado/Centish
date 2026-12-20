@@ -10,6 +10,70 @@ const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'L
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
+test('the built web selector renders the approved artwork above both labels', async ({ page }) => {
+  await page.goto('./?embed');
+  const group = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
+  await expect(group.getByRole('radio')).toHaveCount(2);
+  for (const selected of ['Amp', 'Input']) {
+    await group.getByRole('radio', { name: selected, exact: true }).click();
+    for (const name of ['Amp', 'Input']) {
+      const radio = group.getByRole('radio', { name, exact: true });
+      const viewport = radio.locator('svg[viewBox="0 0 24 24"]');
+      await expect(viewport).toHaveCount(1);
+      const art = viewport.locator(':scope > g');
+      await expect(art).toHaveAttribute('color', name === selected ? '#f0f2ea' : '#485047');
+      await expect(art).toHaveAttribute('fill', 'none'); await expect(art).toHaveAttribute('stroke', 'currentColor');
+      await expect(art).toHaveAttribute('stroke-width', '1.5');
+      await expect(art).toHaveAttribute('stroke-linecap', 'round'); await expect(art).toHaveAttribute('stroke-linejoin', 'round');
+      const drawing = await viewport.boundingBox(), caption = await radio.getByText(name, { exact: true }).boundingBox();
+      if (!drawing || !caption) throw new Error('Missing selector layout');
+      expect(drawing.y + drawing.height).toBeLessThan(caption.y);
+      expect(drawing.width).toBeCloseTo(20, 1); expect(drawing.height).toBeCloseTo(20, 1);
+      expect(Math.abs(drawing.x + drawing.width / 2 - caption.x - caption.width / 2)).toBeLessThan(1);
+      const tags = await art.evaluate(element => Array.from(element.children, child => child.tagName));
+      if (name === 'Amp') {
+        expect(tags).toEqual(['path', 'rect', 'path', 'rect', 'path', 'rect', 'path', 'rect', 'path', 'rect']);
+        expect(await art.locator(':scope > path').evaluateAll(elements => elements.map(element => [element.getAttribute('d'), element.getAttribute('stroke-width')]))).toEqual([
+          ['M3 2V22', '1.4'], ['M7.5 2V22', '1.4'], ['M12 2V22', '1.4'], ['M16.5 2V22', '1.4'], ['M21 2V22', '1.4'],
+        ]);
+        expect(await art.locator('rect').evaluateAll(elements => elements.map(element => ['x', 'y', 'width', 'height', 'rx', 'fill', 'stroke'].map(attribute => element.getAttribute(attribute))))).toEqual([
+          ['1.3', '3.3', '3.4', '2.6', '0.8', 'currentColor', 'none'], ['5.8', '11.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
+          ['10.3', '17.1', '3.4', '2.6', '0.8', 'currentColor', 'none'], ['14.8', '15.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
+          ['19.3', '5.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
+        ]);
+      } else {
+        expect(tags).toEqual(['g', 'path']);
+        const plug = art.locator(':scope > g');
+        expect(await plug.locator(':scope > path').evaluateAll(elements => elements.map(element => element.getAttribute('d')))).toEqual([
+          'M-1.2 -7.6V-8.4L0 -9.6L1.2 -8.4V-7.6Z', 'M-0.75 -6.8V-1.8M0.75 -6.8V-1.8',
+          'M-1.9 -1.8H1.9V4.4L1 5.8H-1L-1.9 4.4Z', 'M-1.9 0.1H1.9',
+        ]);
+        await expect(plug.locator('rect')).toHaveAttribute('fill', 'currentColor');
+        await expect(plug.locator('rect')).toHaveAttribute('stroke', 'none');
+        await expect(art.locator(':scope > path')).toHaveAttribute('d', 'M7.4 13.6L5.2 15.8a3.2 3.2 0 0 0 4.52 4.52L16.8 13.2a2.4 2.4 0 0 1 3.4 3.4L14.6 22.2');
+        const matrix = await plug.evaluate(element => {
+          if (!(element instanceof SVGGraphicsElement)) throw new Error('Missing SVG group');
+          const matrix = element.transform.baseVal.consolidate()?.matrix; if (!matrix) throw new Error('Missing transform');
+          return [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f];
+        });
+        [Math.SQRT1_2, Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT1_2, 11.5, 9.5].forEach((value, index) => expect(matrix[index]).toBeCloseTo(value, 6));
+      }
+    }
+  }
+  await page.getByRole('slider', { name: 'Output', exact: true }).focus(); await page.keyboard.press('Tab');
+  await expect(group.getByRole('radio', { name: 'Input', exact: true })).toBeFocused();
+  await page.keyboard.press('Home'); await expect(group.getByRole('radio', { name: 'Amp', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowLeft'); await expect(group.getByRole('radio', { name: 'Input', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab'); await expect(page.getByRole('radio', { name: 'L', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowRight'); await expect(page.getByRole('radio', { name: 'R', exact: true })).toBeFocused();
+  for (const name of ['Amp', 'Input']) {
+    const box = await group.getByRole('radio', { name, exact: true }).locator('svg').first().boundingBox(); if (!box) throw new Error('Missing icon');
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(group.getByRole('radio', { name, exact: true })).toBeChecked();
+  }
+  await expect(page.getByRole('radio', { name: 'R', exact: true })).toBeChecked();
+});
+
 test('marker wheel remains usable at supported sizes', async ({ page }) => {
   test.setTimeout(120_000);
   for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
