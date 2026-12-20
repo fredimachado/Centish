@@ -191,6 +191,15 @@ enum BandMove {
     Switch(BandKind),
 }
 
+fn step_f32(x: &mut f32, to: f32, a: f32) {
+    let d = to - *x;
+    *x = if d.abs() < 1e-5 * to.abs().max(1.) {
+        to
+    } else {
+        *x + a * d
+    };
+}
+
 fn step_f64(x: &mut f64, to: f64, a: f32) {
     let d = to - *x;
     *x = if d.abs() < 1e-5 * to.abs().max(1.) {
@@ -236,12 +245,35 @@ impl EqSettings {
 }
 
 #[derive(Clone, Copy, Default)]
+struct BoostControls {
+    mix: f32,
+    gain: f32,
+    weights: [f32; 5],
+}
+
+impl BoostControls {
+    fn new(enabled: bool, level: f32, kind: u32) -> Self {
+        Self {
+            mix: u8::from(enabled) as f32,
+            gain: linear(level),
+            weights: BoostType::ALL.map(|option| u8::from(option.index() == kind) as f32),
+        }
+    }
+
+    fn slide(&mut self, target: &Self, a: f32) {
+        step_f32(&mut self.mix, target.mix, a);
+        step_f32(&mut self.gain, target.gain, a);
+        for (weight, to) in self.weights.iter_mut().zip(target.weights) {
+            step_f32(weight, to, a);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 struct Controls {
     input: f32,
     threshold: f32,
-    boost_mix: f32,
-    boost_gain: f32,
-    boost_weights: [f32; 5],
+    boost: [BoostControls; 2],
     input_eq: EqSettings,
     input_eq_mix: f64,
     knobs: Knobs,
@@ -261,9 +293,14 @@ impl Controls {
         Self {
             input: linear(p.input),
             threshold: if p.gate == -90. { 0. } else { linear(p.gate) },
-            boost_mix: on(p.input_boost),
-            boost_gain: linear(p.boost_level),
-            boost_weights: BoostType::ALL.map(|kind| on(kind == p.boost_type)),
+            boost: [
+                BoostControls::new(p.input_boost, p.boost_level, p.boost_type.index()),
+                BoostControls::new(
+                    p.right_input_boost,
+                    p.right_boost_level,
+                    p.right_boost_type.index(),
+                ),
+            ],
             input_eq: EqSettings::from(p),
             input_eq_mix: if p.in_eq { 1. } else { 0. },
             knobs: Knobs {
@@ -293,20 +330,10 @@ impl Controls {
         }
     }
     fn slide(&mut self, target: &Self, a: f32) {
-        let step = |x: &mut f32, to: f32| {
-            let d = to - *x;
-            *x = if d.abs() < 1e-5 * to.abs().max(1.) {
-                to
-            } else {
-                *x + a * d
-            };
-        };
         let (k, t) = (&mut self.knobs, &target.knobs);
         for (x, to) in [
             (&mut self.input, target.input),
             (&mut self.threshold, target.threshold),
-            (&mut self.boost_mix, target.boost_mix),
-            (&mut self.boost_gain, target.boost_gain),
             (&mut k.volume, t.volume),
             (&mut k.treble, t.treble),
             (&mut k.bass, t.bass),
@@ -325,13 +352,13 @@ impl Controls {
             (&mut self.spread, target.spread),
             (&mut self.bypass, target.bypass),
         ] {
-            step(x, to);
+            step_f32(x, to, a);
         }
         for (x, to) in self.sliders.iter_mut().zip(target.sliders) {
-            step(x, to);
+            step_f32(x, to, a);
         }
-        for (weight, to) in self.boost_weights.iter_mut().zip(target.boost_weights) {
-            step(weight, to);
+        for (boost, to) in self.boost.iter_mut().zip(&target.boost) {
+            boost.slide(to, a);
         }
         if self.input_eq_mix == 0. {
             self.input_eq = target.input_eq;
@@ -371,7 +398,7 @@ pub struct PluginProcessor {
     resting: bool,
     stereo_in: bool,
     expander: Gate,
-    boost: Boost,
+    boosts: [Boost; 2],
     settled: bool,
     peaks: [f32; 2],
     meter_decay: f32,
@@ -424,11 +451,17 @@ impl PluginProcessor {
         let c = &self.controls;
         let input = (left + right) * 0.5 * c.input;
         let guitar = self.expander.tick(input, c.threshold);
-        let guitar = self
-            .boost
-            .tick(guitar, c.boost_mix, c.boost_gain, c.boost_weights);
-        let one = self.amps[0].tick(guitar * self.audible, c, self.send) * self.audible;
-        let other = self.extra.tick(guitar, c.spread);
+        let [left_boost, right_boost] = c.boost;
+        let first =
+            self.boosts[0].tick(guitar, left_boost.mix, left_boost.gain, left_boost.weights);
+        let second = self.boosts[1].tick(
+            guitar,
+            right_boost.mix,
+            right_boost.gain,
+            right_boost.weights,
+        );
+        let one = self.amps[0].tick(first * self.audible, c, self.send) * self.audible;
+        let other = self.extra.tick(second, c.spread);
         let two = if c.double > 0. {
             if self.resting {
                 self.resting = false;
@@ -474,7 +507,9 @@ impl Processor for PluginProcessor {
         self.controls = Controls::from(ctx.params);
         self.smoothing = approach(rate, 0.006);
         self.expander.prepare(rate);
-        self.boost.prepare(ctx.sample_rate);
+        for boost in &mut self.boosts {
+            boost.prepare(ctx.sample_rate);
+        }
         self.meter_decay = 1. - approach(rate, 0.22);
         self.voiced = Knobs {
             master: VOICED_MASTERS[0],
@@ -494,7 +529,9 @@ impl Processor for PluginProcessor {
     fn reset(&mut self) {
         self.settled = false;
         self.expander.reset();
-        self.boost.reset();
+        for boost in &mut self.boosts {
+            boost.reset();
+        }
         self.wait = 0;
         self.audible = 1.;
         self.resting = false;
@@ -580,8 +617,25 @@ mod tests {
         }
     }
 
+    fn boost_pair_params(
+        left: (bool, BoostType, f32),
+        right: (bool, soundor::choices::RightBoostType, f32),
+    ) -> Parameters {
+        Parameters {
+            input_boost: left.0,
+            boost_type: left.1,
+            boost_level: left.2,
+            right_input_boost: right.0,
+            right_boost_type: right.1,
+            right_boost_level: right.2,
+            ..Parameters::default()
+        }
+    }
+
     #[test]
     fn boost_controls_crossfade_running_outputs() {
+        use soundor::choices::RightBoostType;
+
         // Independently step a 6 ms one-pole smoother in f64 (never calling Controls::slide).
         let smooth_step = |value: &mut f64, target: f64, alpha: f64| {
             let d = target - *value;
@@ -621,9 +675,9 @@ mod tests {
                 controls.slide(&target, a);
                 prev = f64::from(boost.tick(
                     x,
-                    controls.boost_mix,
-                    controls.boost_gain,
-                    controls.boost_weights,
+                    controls.boost[0].mix,
+                    controls.boost[0].gain,
+                    controls.boost[0].weights,
                 ));
                 for (i, r) in refs.iter_mut().enumerate() {
                     let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
@@ -651,9 +705,9 @@ mod tests {
                     smooth_step(&mut ref_weights[1], 1., alpha);
                     let got = f64::from(boost.tick(
                         x,
-                        controls.boost_mix,
-                        controls.boost_gain,
-                        controls.boost_weights,
+                        controls.boost[0].mix,
+                        controls.boost[0].gain,
+                        controls.boost[0].weights,
                     ));
                     let expected_wet = ref_ys[0] * ref_weights[0] + ref_ys[1] * ref_weights[1];
                     let expected = expected_wet * ref_gain;
@@ -668,9 +722,9 @@ mod tests {
                 } else {
                     prev = f64::from(boost.tick(
                         x,
-                        controls.boost_mix,
-                        controls.boost_gain,
-                        controls.boost_weights,
+                        controls.boost[0].mix,
+                        controls.boost[0].gain,
+                        controls.boost[0].weights,
                     ));
                     n += 1;
                 }
@@ -708,9 +762,9 @@ mod tests {
                     }
                     let got = f64::from(boost.tick(
                         x,
-                        controls.boost_mix,
-                        controls.boost_gain,
-                        controls.boost_weights,
+                        controls.boost[0].mix,
+                        controls.boost[0].gain,
+                        controls.boost[0].weights,
                     ));
                     let ref_ys: [f64; 5] = std::array::from_fn(|i| {
                         let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
@@ -740,14 +794,15 @@ mod tests {
 
             // Settled at Treble Boost 0 dB (within f32 smoother precision, including at 192 kHz).
             assert!(
-                (controls.boost_weights[BoostType::TrebleBoost.index() as usize] - 1.).abs() < 1e-4,
+                (controls.boost[0].weights[BoostType::TrebleBoost.index() as usize] - 1.).abs()
+                    < 1e-4,
                 "rate={rate} weight={:?}",
-                controls.boost_weights
+                controls.boost[0].weights
             );
             assert!(
-                (controls.boost_gain - 1.).abs() < 1e-4,
+                (controls.boost[0].gain - 1.).abs() < 1e-4,
                 "rate={rate} gain={}",
-                controls.boost_gain
+                controls.boost[0].gain
             );
 
             // Disable and settle: boost follows the independent fade-out to exact mix 0.
@@ -760,9 +815,9 @@ mod tests {
                 smooth_step(&mut ref_gain, off_gain_target, alpha);
                 let got = f64::from(boost.tick(
                     x,
-                    controls.boost_mix,
-                    controls.boost_gain,
-                    controls.boost_weights,
+                    controls.boost[0].mix,
+                    controls.boost[0].gain,
+                    controls.boost[0].weights,
                 ));
                 let ref_ys: [f64; 5] = std::array::from_fn(|i| {
                     let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
@@ -777,15 +832,15 @@ mod tests {
                 );
                 n += 1;
             }
-            assert_eq!(controls.boost_mix, 0., "rate={rate} did not snap to 0");
+            assert_eq!(controls.boost[0].mix, 0., "rate={rate} did not snap to 0");
             for x in [0f32, -0., 0.37, -0.81] {
                 assert_eq!(
                     boost
                         .tick(
                             x,
-                            controls.boost_mix,
-                            controls.boost_gain,
-                            controls.boost_weights
+                            controls.boost[0].mix,
+                            controls.boost[0].gain,
+                            controls.boost[0].weights
                         )
                         .to_bits(),
                     x.to_bits()
@@ -812,17 +867,17 @@ mod tests {
                 }
                 let got = boost.tick(
                     x,
-                    controls.boost_mix,
-                    controls.boost_gain,
-                    controls.boost_weights,
+                    controls.boost[0].mix,
+                    controls.boost[0].gain,
+                    controls.boost[0].weights,
                 );
                 assert_eq!(
                     got,
                     fresh.tick(
                         x,
-                        fresh_controls.boost_mix,
-                        fresh_controls.boost_gain,
-                        fresh_controls.boost_weights
+                        fresh_controls.boost[0].mix,
+                        fresh_controls.boost[0].gain,
+                        fresh_controls.boost[0].weights
                     )
                 );
                 let expected = f64::from(fresh_indep.tick(
@@ -837,6 +892,145 @@ mod tests {
                     "rate={rate} re-enable k={k}: got={got} expected={expected}"
                 );
                 n += 1;
+            }
+
+            // Drive opposite movements and rapid type reversals on both paths simultaneously.
+            let mut dual = Controls::from(&boost_pair_params(
+                (true, BoostType::T808, 24.),
+                (false, RightBoostType::TrebleBoost, 0.),
+            ));
+            let mut dual_mix = [1.0_f64, 0.0_f64];
+            let mut dual_gain = [10_f64.powf(24. / 20.), 1.0_f64];
+            let mut dual_weights = [[0., 1., 0., 0., 0.], [0., 0., 0., 0., 1.]];
+            let mut pair_boosts = [Boost::default(), Boost::default()];
+            let mut pair_refs: [[Boost; 5]; 2] = std::array::from_fn(|_| {
+                std::array::from_fn(|_| {
+                    let mut b = Boost::default();
+                    b.prepare(rate);
+                    b
+                })
+            });
+            for b in &mut pair_boosts {
+                b.prepare(rate);
+            }
+
+            type DualStage = ((bool, BoostType, f32), (bool, RightBoostType, f32), usize);
+            let dual_stages: &[DualStage] = &[
+                // Left fades out while Right fades in and jumps to 24 dB AcBoost.
+                (
+                    (false, BoostType::Neutral, 0.),
+                    (true, RightBoostType::AcBoost, 24.),
+                    short,
+                ),
+                // Rapid opposing type reversals before prior transitions complete.
+                (
+                    (true, BoostType::TrebleBoost, 18.),
+                    (true, RightBoostType::SuperOd, 6.),
+                    short,
+                ),
+                (
+                    (true, BoostType::SuperOd, 6.),
+                    (true, RightBoostType::T808, 21.),
+                    short,
+                ),
+                // Settle opposing endpoints: Left Off, Right On at Treble Boost 12 dB.
+                (
+                    (false, BoostType::Neutral, 0.),
+                    (true, RightBoostType::TrebleBoost, 12.),
+                    settle,
+                ),
+                // Flip endpoints: Left On at T808 18 dB, Right Off at 0 dB.
+                (
+                    (true, BoostType::T808, 18.),
+                    (false, RightBoostType::Neutral, 0.),
+                    settle,
+                ),
+            ];
+            for (stage_idx, &(left_t, right_t, count)) in dual_stages.iter().enumerate() {
+                let target = Controls::from(&boost_pair_params(left_t, right_t));
+                let t_mix = [
+                    f64::from(u8::from(left_t.0)),
+                    f64::from(u8::from(right_t.0)),
+                ];
+                let t_gain = [
+                    10_f64.powf(f64::from(left_t.2) / 20.),
+                    10_f64.powf(f64::from(right_t.2) / 20.),
+                ];
+                let t_idx = [left_t.1.index() as usize, right_t.1.index() as usize];
+                for k in 0..count {
+                    let x = signal(rate, n);
+                    dual.slide(&target, a);
+                    for side in 0..2 {
+                        smooth_step(&mut dual_mix[side], t_mix[side], alpha);
+                        smooth_step(&mut dual_gain[side], t_gain[side], alpha);
+                        for (i, weight) in dual_weights[side].iter_mut().enumerate() {
+                            let tw = if i == t_idx[side] { 1. } else { 0. };
+                            smooth_step(weight, tw, alpha);
+                        }
+                        let c = dual.boost[side];
+                        assert!(
+                            (f64::from(c.mix) - dual_mix[side]).abs() < 2e-4,
+                            "rate={rate} stage={stage_idx} side={side} k={k}: mix {} vs {}",
+                            c.mix,
+                            dual_mix[side]
+                        );
+                        assert!(
+                            (f64::from(c.gain) - dual_gain[side]).abs()
+                                < 2e-3 * dual_gain[side].max(1.),
+                            "rate={rate} stage={stage_idx} side={side} k={k}: gain {} vs {}",
+                            c.gain,
+                            dual_gain[side]
+                        );
+                        for (i, (&got_w, &exp_w)) in
+                            c.weights.iter().zip(&dual_weights[side]).enumerate()
+                        {
+                            assert!(
+                                (f64::from(got_w) - exp_w).abs() < 2e-4,
+                                "rate={rate} stage={stage_idx} side={side} k={k} w[{i}]: {got_w} vs {exp_w}"
+                            );
+                        }
+                        let got = f64::from(pair_boosts[side].tick(x, c.mix, c.gain, c.weights));
+                        let ref_ys: [f64; 5] = std::array::from_fn(|i| {
+                            let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
+                            f64::from(pair_refs[side][i].tick(x, 1., 1., w))
+                        });
+                        let wet: f64 = ref_ys
+                            .iter()
+                            .zip(dual_weights[side])
+                            .map(|(&y, w)| y * w)
+                            .sum();
+                        let expected =
+                            f64::from(x) + dual_mix[side] * (wet * dual_gain[side] - f64::from(x));
+                        let tol = 2e-3 * expected.abs().max(1.);
+                        assert!(
+                            (got - expected).abs() < tol,
+                            "rate={rate} stage={stage_idx} side={side} k={k}: got={got} expected={expected}"
+                        );
+                    }
+                    n += 1;
+                }
+                if stage_idx == 3 {
+                    assert_eq!(dual.boost[0].mix, 0., "rate={rate} Left did not snap to 0");
+                    assert!(
+                        (dual.boost[1].mix - 1.).abs() < 1e-4,
+                        "rate={rate} Right did not settle near 1: {}",
+                        dual.boost[1].mix
+                    );
+                    if rate == 48000. {
+                        assert_eq!(dual.boost[1].mix, 1., "rate={rate} Right did not snap to 1");
+                    }
+                }
+                if stage_idx == 4 {
+                    assert!(
+                        (dual.boost[0].mix - 1.).abs() < 1e-4,
+                        "rate={rate} Left did not settle near 1: {}",
+                        dual.boost[0].mix
+                    );
+                    if rate == 48000. {
+                        assert_eq!(dual.boost[0].mix, 1., "rate={rate} Left did not snap to 1");
+                    }
+                    assert_eq!(dual.boost[1].mix, 0., "rate={rate} Right did not snap to 0");
+                }
             }
         }
     }
