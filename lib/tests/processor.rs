@@ -2269,8 +2269,72 @@ fn input_eq_restart_uses_the_first_nonempty_blocks_settings() {
 
 #[test]
 fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
+    // All layouts (guitar, stereo, mono) with non-neutral active EQ: block-size invariance,
+    // stereo equivalence, mono fold, silence and reset.
+    for rate in [44100., 48000., 96000.] {
+        let x = chord(rate as f32, 4800);
+        let build = |size, layout| {
+            amp()
+                .block_size(size)
+                .sample_rate(rate)
+                .named_layout(layout)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("inEq", 1.)
+                .parameter("inEqType", 0.)
+                .parameter("inEqFreq", 800.)
+                .parameter("inEqQ", 1.8)
+                .parameter("inEqGain", 6.)
+                .parameter("inLowCut", 220.)
+                .parameter("inHighCut", 7500.)
+                .parameter("definition", 4.)
+        };
+        let mut baseline = Vec::new();
+        for size in [4096, 127, 1] {
+            let mut p = build(size, "guitar").build();
+            let y = p.process(&[&x]);
+            if baseline.is_empty() {
+                baseline = y.clone();
+            }
+            assert_eq!(baseline, y, "guitar {rate} {size}");
+            assert!(rms(&y[1]) > 0.02, "guitar {rate} {size}");
+            assert!(y[0].iter().zip(&y[1]).any(|(a, b)| (a - b).abs() > 0.05));
+            assert!(peak(&y[0]) + peak(&y[1]) < 0.8 * 2f32.sqrt());
+            p.reset();
+            assert_eq!(p.process(&[&x]), y);
+            p.reset();
+            assert!(
+                p.process(&[vec![0.; 1024]])
+                    .iter()
+                    .flatten()
+                    .all(|&s| s == 0.)
+            );
+
+            let mut stereo = build(size, "stereo").build();
+            assert_eq!(stereo.process(&[&x, &x]), y, "stereo {rate} {size}");
+            stereo.reset();
+            let silence = stereo.process(&[vec![0.; 1024], vec![0.; 1024]]);
+            assert!(silence.iter().flatten().all(|&s| s == 0.));
+
+            let mut mono = build(size, "mono").parameter("double", 0.).build();
+            assert_eq!(mono.process(&[&x])[0], y[0], "mono off {rate} {size}");
+            mono.set_parameter("double", 1.);
+            mono.prepare(rate, size);
+            let fold = mono.process(&[&x]);
+            for (i, sample) in fold[0].iter().enumerate() {
+                let expected = (y[0][i] + y[1][i]) * FRAC_1_SQRT_2;
+                assert!(
+                    (expected - sample).abs() < 1e-5,
+                    "mono fold {rate} {size} {i}"
+                );
+            }
+            mono.reset();
+            assert!(mono.process(&[vec![0.; 1024]])[0].iter().all(|&s| s == 0.));
+        }
+    }
+
     let x = chord(48000., 4800);
-    // Block-size invariance, silence and reset across all shapes, oversampling and layouts.
+    // Block-size invariance, silence and reset across all shapes and oversampling factors.
     for kind in InEqType::ALL {
         for os in [0., 1., 2.] {
             let mut baseline = Vec::new();
@@ -2353,7 +2417,7 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
     p.set_parameter("double", 0.);
     p.process(&[&x]); // voice 2 rests
     p.set_parameter("inEqType", 2.);
-    p.process(&[&x]); // shape changes while voice 2 rests
+    p.process(&[&chord(48000., 7200)]); // full shape transition while voice 2 rests
     p.set_parameter("inEq", 0.);
     p.process(&[&x]); // global disable while voice 2 rests
     p.set_parameter("inEq", 1.);
@@ -2407,19 +2471,18 @@ fn input_eq_all_layouts_oversampling_double_and_extreme_bounds() {
     }
 }
 
-#[test]
-fn tail_dies_away_and_settles_with_active_input_eq() {
+fn check_active_input_eq_tail_and_settle(kind: f64, gain: f64, def: f64) {
     const TAIL_SECONDS: f64 = 0.7;
     const TAIL_RMS: f32 = 1e-4;
     const SETTLE_SECONDS: f64 = 4.;
-    for rate in [32000., 48000., 192000.] {
-        for &(kind, gain, def) in &[(1., 12., 10.), (2., -12., -10.)] {
-            for cab in [0., 1.] {
+    for rate in RATES {
+        for cab in [0., 1.] {
+            for gate in [-90., -40.] {
                 let mut p = amp()
                     .sample_rate(rate)
                     .parameters(hot)
                     .parameter("cab", cab)
-                    .parameter("gate", -90.)
+                    .parameter("gate", gate)
                     .parameter("inputBoost", 1.)
                     .parameter("boostType", 1.)
                     .parameter("boostLevel", 24.)
@@ -2440,16 +2503,82 @@ fn tail_dies_away_and_settles_with_active_input_eq() {
                     let level = rms(&channel[idx07 - 256..idx07]);
                     assert!(
                         level < TAIL_RMS,
-                        "rate {rate} kind {kind} cab {cab} ch {c}: RMS {level:.3e} after {TAIL_SECONDS} s"
+                        "rate {rate} kind {kind} cab {cab} gate {gate} ch {c}: RMS {level:.3e} after {TAIL_SECONDS} s"
                     );
                     let last = channel.iter().rposition(|&s| s != 0.).unwrap_or(0);
                     assert!(
                         (last as f64) < rate * SETTLE_SECONDS,
-                        "rate {rate} kind {kind} cab {cab} ch {c}: non-zero at {:.3} s",
+                        "rate {rate} kind {kind} cab {cab} gate {gate} ch {c}: non-zero at {:.3} s",
                         last as f64 / rate
                     );
                 }
             }
         }
     }
+}
+
+#[test]
+fn tail_dies_away_and_settles_with_active_low_shelf_input_eq() {
+    check_active_input_eq_tail_and_settle(1., 12., 10.);
+}
+
+#[test]
+fn tail_dies_away_and_settles_with_active_high_shelf_input_eq() {
+    check_active_input_eq_tail_and_settle(2., -12., -10.);
+}
+
+#[test]
+fn subsonic_high_q_peaking_input_eq_stays_bounded_and_settles_within_five_seconds() {
+    // Owner-accepted exception to the 0.7 s / 4 s gates: a 20 Hz, Q 4, +12 dB
+    // Peaking band at maximum gain rings ahead of the valves (measured worst
+    // case: 4.589 s to exact zero at 192 kHz, cab off, channel 0).
+    const SETTLE_SECONDS: f64 = 5.;
+    let mut residue = Vec::new();
+    for rate in RATES {
+        let burst = sine(rate as f32, 20., 0.5, (rate * 0.25) as usize);
+        let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
+        for cab in [0., 1.] {
+            for gate in [-90., -40.] {
+                let mut p = amp()
+                    .sample_rate(rate)
+                    .parameters(hot)
+                    .parameter("cab", cab)
+                    .parameter("gate", gate)
+                    .parameter("inEq", 1.)
+                    .parameter("inEqType", 0.)
+                    .parameter("inEqFreq", 20.)
+                    .parameter("inEqQ", 4.)
+                    .parameter("inEqGain", 12.)
+                    .parameter("inLowCut", 20.)
+                    .parameter("inHighCut", 20_000.)
+                    .parameter("definition", 0.)
+                    .build();
+                let driven = p.process(&[&burst]);
+                assert!(
+                    driven
+                        .iter()
+                        .flatten()
+                        .all(|s| s.is_finite() && s.abs() <= 1.),
+                    "{rate} Hz cab {cab} gate {gate}: burst out of bounds"
+                );
+                let tail = p.process(&[vec![0.; n]]);
+                assert!(
+                    tail.iter()
+                        .flatten()
+                        .all(|s| s.is_finite() && s.abs() <= 1.),
+                    "{rate} Hz cab {cab} gate {gate}: tail out of bounds"
+                );
+                for (c, channel) in tail.iter().enumerate() {
+                    let last = channel.iter().rposition(|&s| s != 0.).unwrap_or(0);
+                    if last as f64 >= rate * SETTLE_SECONDS {
+                        residue.push(format!(
+                            "{rate} Hz, cab {cab}, gate {gate}, ch {c}: non-zero at {:.3} s",
+                            last as f64 / rate
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(residue.is_empty(), "{}", residue.join("\n"));
 }

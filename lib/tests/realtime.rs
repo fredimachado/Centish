@@ -347,19 +347,25 @@ fn retargeting_and_resting_input_eq_does_not_allocate() {
                        offset: &mut usize,
                        frames: usize,
                        tag: &str| {
-                let end = (*offset + frames).min(input.len());
-                let slice = &input[*offset..end];
-                *offset = if end == input.len() { 0 } else { end };
-                let mut channels = vec![slice];
-                if layout == "stereo" {
-                    channels.push(slice);
+                let mut remaining = frames;
+                while remaining > 0 {
+                    let take = remaining.min(input.len() - *offset);
+                    let slice = &input[*offset..*offset + take];
+                    *offset = (*offset + take) % input.len();
+                    let mut channels = vec![slice];
+                    if layout == "stereo" {
+                        channels.push(slice);
+                    }
+                    let out = processor.process(&channels);
+                    assert_eq!(processor.allocations(), 0, "{layout} {block_size} {tag}");
+                    assert!(out.iter().flatten().all(|s| s.is_finite()));
+                    remaining -= take;
                 }
-                let out = processor.process(&channels);
-                assert_eq!(processor.allocations(), 0, "{layout} {block_size} {tag}");
-                assert!(out.iter().flatten().all(|s| s.is_finite()));
             };
 
-            // Rapid shape/setting retargets separated by 1, 16, 32, 63 frames + both Type legs.
+            // Rapid shape/setting retargets separated by 1, 16, 32, 63 frames, followed by a
+            // complete Type transition (both fade legs at 48 kHz need ~6,800 frames), full
+            // disable into sustained rest (>3,317 frames), disabled edits, true wake and resample.
             run(&mut processor, &mut offset, 256, "warm");
             for (id, value, frames) in [
                 ("inEqType", 1., 1),
@@ -370,16 +376,17 @@ fn retargeting_and_resting_input_eq_does_not_allocate() {
                 ("inLowCut", 450., 32),
                 ("inHighCut", 3200., 1),
                 ("definition", -8., 63),
-                // Complete Type transition + fade out into sustained rest.
-                ("inEqType", 0., 2400),
-                ("inEq", 0., 2400),
-                // Disabled edits while resting.
+                // Complete Type transition to Low Shelf (fade out -> neutral swap -> fade in).
+                ("inEqType", 1., 8000),
+                // Full fade-out into sustained rest.
+                ("inEq", 0., 4800),
+                // Disabled edits while truly resting.
                 ("inEqType", 2., 63),
                 ("inEqFreq", 500., 32),
                 ("inEqGain", 12., 16),
                 ("inLowCut", 20., 1),
-                // Wake and resample.
-                ("inEq", 1., 512),
+                // Wake from rest, settle, and resample.
+                ("inEq", 1., 4800),
                 ("oversampling", 2., 1024),
                 ("oversampling", 0., 1024),
             ] {
