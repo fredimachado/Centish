@@ -1,6 +1,6 @@
 import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Slider, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
-import { StyleSheet, Text, View, useNativeStream } from '@soundor/react';
+import { StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
 import { useEffect } from 'react';
 import { streams } from 'soundor:native';
 import { parameters as p } from 'soundor:parameters';
@@ -52,11 +52,28 @@ function Meter({ input }: { input: boolean }) {
   );
 }
 
-function Trim({ parameter }: { parameter: typeof p.input | typeof p.output }) {
+function GateLight() {
+  const threshold = useParameter(p.gate);
+  const gain = useNativeStream(streams.gateGain);
+  const enabled = threshold !== p.gate.info.min;
+  const lit = enabled && gain !== undefined && gain > 0.5;
+  const label = !enabled ? 'Gate off' : lit ? 'Gate open' : 'Gate closed';
+  return (
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={label}
+      style={[styles.gateLight, lit && styles.gateLightLit]}
+    />
+  );
+}
+
+function Trim({ parameter }: { parameter: typeof p.input | typeof p.gate | typeof p.output }) {
   return (
     <View style={styles.trim}>
       <Knob parameter={parameter} size="md" resetOnHome
         styles={{ label: { fontSize: 12 }, value: { fontSize: 12 } }} />
+      {parameter === p.gate && <GateLight />}
     </View>
   );
 }
@@ -88,6 +105,7 @@ export function App() {
         <Toolbar />
         <View style={styles.knobs}>
           <Trim parameter={p.input} />
+          <Trim parameter={p.gate} />
           <View style={styles.knobRule} />
           {dials.map(dial => (
             <View key={dial.info.id} style={styles.dial}>
@@ -142,7 +160,23 @@ const styles = StyleSheet.create({
   name: { fontSize: 26, fontWeight: 'bold', color: '#222926', letterSpacing: 1.7 },
   subtitle: { fontSize: 11, fontWeight: 'bold', letterSpacing: 2, color: '#545b51', marginTop: 4 },
   knobs: { height: 170, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
-  trim: { width: 92, alignItems: 'center' },
+  trim: { width: 92, alignItems: 'center', position: 'relative' },
+  gateLight: {
+    position: 'absolute',
+    top: 2,
+    right: 10,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    borderWidth: 1,
+    pointerEvents: 'none',
+    backgroundColor: '#c9cebf',
+    borderColor: '#8d9486',
+  },
+  gateLightLit: {
+    backgroundColor: '#92d141',
+    borderColor: '#568023',
+  },
   knobRule: { width: 1, height: 104, marginHorizontal: 6, backgroundColor: '#c5ccba' },
   dial: { flex: 1, alignItems: 'center' },
   panel: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 36,

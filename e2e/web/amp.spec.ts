@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 // Exact names throughout: Lead, Lead Drive, Lead Master and Master share words.
 const sliders = [
-  'Input', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output',
+  'Input', 'Gate', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output',
   'EQ 80', 'EQ 240', 'EQ 750', 'EQ 2200', 'EQ 6600', 'Spread',
 ];
 const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'Lead Bright', 'Lead Fat',
@@ -59,6 +59,25 @@ test('a knob answers the keyboard, and Reset restores the matched sound', async 
   await expect(page.getByRole('radio', { name: '16x', exact: true })).not.toHaveAttribute('aria-checked', 'true');
 });
 
+test('Gate responds to keyboard and reset in the browser', async ({ page }) => {
+  await page.goto('./');
+  const gate = page.getByRole('slider', { name: 'Gate', exact: true });
+  await expect(gate).toHaveAttribute('aria-valuetext', '-40.0 dB');
+  await expect(page.getByRole('img', { name: 'Gate closed', exact: true })).toBeVisible();
+
+  await gate.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(gate).not.toHaveAttribute('aria-valuetext', '-40.0 dB');
+
+  await page.keyboard.press('Home');
+  await expect(gate).toHaveAttribute('aria-valuetext', '-40.0 dB');
+
+  await page.keyboard.press('ArrowDown');
+  await expect(gate).not.toHaveAttribute('aria-valuetext', '-40.0 dB');
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await expect(gate).toHaveAttribute('aria-valuetext', '-40.0 dB');
+});
+
 test('the demo DI plays through the amp in WebAssembly', async ({ page }) => {
   await page.goto('./');
   const output = page.getByRole('progressbar', { name: 'Output peak' });
@@ -68,6 +87,7 @@ test('the demo DI plays through the amp in WebAssembly', async ({ page }) => {
     .poll(async () => Number(await output.getAttribute('aria-valuenow')), { timeout: 20_000 })
     .toBeGreaterThan(-40);
   await expect(page.getByRole('progressbar', { name: 'Input peak' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Gate open', exact: true })).toBeVisible({ timeout: 20_000 });
 });
 
 test.describe('with a microphone', () => {
