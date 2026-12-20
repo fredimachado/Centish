@@ -913,7 +913,7 @@ function setInputs(input: Pick<CompareSnapshot, keyof typeof inputsA>) {
 }
 
 test('every factory preset restores two matching Input sets', () => {
-  for (const parameter of setup) parameter.set(elsewhere(parameter.info) as never);
+  for (const parameter of setup) testParameters.set(parameter.info.id, elsewhere(parameter.info));
   setInputs(inputsB);
   switchCompare('b');
   const hidden = state.compareOther.get();

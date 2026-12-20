@@ -577,9 +577,12 @@ async function webRecord(page: Page, store: WebStore, key: string, write?: { val
   }), { store, key, write });
 }
 
+class MissingWebDocumentError extends Error {}
+
 async function readWebDocument(page: Page, store: WebStore, key: string): Promise<WebDocument> {
   const text = await webRecord(page, store, key);
-  if (typeof text !== 'string') throw new Error(`Missing or non-string web fixture: ${store}/${key}`);
+  if (text === undefined) throw new MissingWebDocumentError(`Missing web fixture: ${store}/${key}`);
+  if (typeof text !== 'string') throw new Error(`Non-string web fixture: ${store}/${key}`);
   const value: unknown = JSON.parse(text);
   return checkedWebDocument(value, store);
 }
@@ -633,10 +636,21 @@ const matchingInputs = (left: typeof leftInput | typeof otherInput) => ({
 });
 
 async function committedProject(page: Page, expected: Record<string, unknown>): Promise<WebDocument> {
-  await expect(async () => {
-    expect(await readWebDocument(page, 'storage', projectKey)).toMatchObject(expected);
-  }).toPass({ timeout: 10_000 });
-  return readWebDocument(page, 'storage', projectKey);
+  let committed: WebDocument | undefined;
+  await expect.poll(async () => {
+    let document: WebDocument;
+    try { document = await readWebDocument(page, 'storage', projectKey); }
+    catch (error) {
+      if (error instanceof MissingWebDocumentError) return false;
+      throw error;
+    }
+    try { expect(document).toMatchObject(expected); }
+    catch { return false; }
+    committed = document;
+    return true;
+  }, { timeout: 10_000 }).toBe(true);
+  if (!committed) throw new Error('No matching committed project');
+  return committed;
 }
 
 async function saveWebPreset(page: Page, name: string) {
@@ -800,6 +814,22 @@ test('web migration fixtures contain only historical Input members', async ({ pa
   await writeWebDocument(storage, 'storage', projectKey, historicalProject);
   expect(await readWebDocument(storage, 'presets', saved.key)).toEqual(historicalPreset);
   expect(await readWebDocument(storage, 'storage', projectKey)).toEqual(historicalProject);
+  // One corrupt read must invalidate polling even when the next read would be healthy.
+  await storage.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    let corrupt = true;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (this.name === 'storage' && key === 'soundor:snapshot:v1' && corrupt) {
+        corrupt = false;
+        request.addEventListener('success', () => Object.defineProperty(request, 'result', { value: '{}' }));
+      }
+      return request;
+    };
+  });
+  await expect(committedProject(storage, { schema: 3 })).rejects.toThrow(/unsupported Soundor snapshot/);
+  expect(await readWebDocument(storage, 'storage', projectKey)).toEqual(historicalProject);
+  await storage.reload();
   await expect(readWebDocument(storage, 'presets', 'Missing fixture')).rejects.toThrow(/missing/i);
   await expect(readWebDocument(storage, 'storage', 'wrong key')).rejects.toThrow(/store or key/);
   for (const invalid of [
