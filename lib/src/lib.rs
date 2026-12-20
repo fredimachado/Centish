@@ -5,6 +5,8 @@ mod filters;
 mod gate;
 mod graphic;
 mod network;
+#[cfg(test)]
+mod one_pole;
 mod preamp;
 mod processor;
 mod triode;
