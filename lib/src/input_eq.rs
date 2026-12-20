@@ -520,7 +520,12 @@ mod tests {
         assert!(parse_reference(r#"[[20, 50]]"#).is_err());
         let valid = include_str!("../tests/input-eq-reference.json");
         // Missing frequency
-        assert!(parse_reference(&valid.replacen("10000]", "]", 1)).is_err());
+        let missing_freq = parse_reference(&valid.replacen(", 10000]", "]", 1))
+            .expect_err("missing frequency must be rejected");
+        assert!(
+            missing_freq.contains("expected 14 frequencies, got 13"),
+            "unexpected error: {missing_freq}"
+        );
         // Reordered frequency
         assert!(parse_reference(&valid.replacen("20, 50", "50, 20", 1)).is_err());
         // Non-numeric cell
