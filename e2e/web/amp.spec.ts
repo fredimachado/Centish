@@ -10,6 +10,49 @@ const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'L
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
+test('the response layers remain legible at supported sizes', async ({ page }) => {
+  test.setTimeout(120_000);
+  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+    await page.setViewportSize({ width, height }); await page.goto('./?embed');
+    await page.getByRole('button', { name: 'Reset', exact: true }).click();
+    await page.getByRole('radio', { name: 'Input', exact: true }).click();
+    await page.getByRole('button', { name: 'Input EQ', exact: true }).click();
+    const left = page.getByRole('slider', { name: 'Input EQ band', exact: true });
+    for (let index = 0; index < 20; index++) await left.press('ArrowUp');
+    await page.getByRole('radio', { name: 'R', exact: true }).click();
+    await page.getByRole('button', { name: 'Input EQ R', exact: true }).click();
+    const right = page.getByRole('slider', { name: 'Input EQ band R', exact: true });
+    for (let index = 0; index < 20; index++) await right.press('ArrowDown');
+    for (const side of ['L', 'R']) for (const double of [false, true]) {
+      await page.getByRole('radio', { name: side, exact: true }).click();
+      const toggle = page.getByRole('button', { name: 'Double', exact: true });
+      if ((await toggle.getAttribute('aria-pressed')) !== String(double)) await toggle.click();
+      const suffix = side === 'L' ? '' : ' R';
+      const plot = page.getByRole('img', { name: `Input EQ response${suffix}`, exact: true });
+      const faintPixels = await plot.evaluate(element => {
+        const canvas = element instanceof HTMLCanvasElement ? element : element.querySelector('canvas');
+        if (!canvas) throw new Error('Missing plot canvas');
+        const context = canvas.getContext('2d'); if (!context) throw new Error('Missing plot context');
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let count = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+          if (Math.abs(pixels[index]! - 72) < 5 && Math.abs(pixels[index + 1]! - 80) < 5
+            && Math.abs(pixels[index + 2]! - 71) < 5 && pixels[index + 3]! > 20 && pixels[index + 3]! <= 70) count++;
+        }
+        return count;
+      });
+      expect(faintPixels).toBeGreaterThan(20);
+      await expect(page.getByRole('slider', { name: /Input EQ band/ })).toHaveCount(1);
+      const marker = page.getByRole('slider', { name: `Input EQ band${suffix}`, exact: true });
+      await marker.focus(); await expect(marker).toBeFocused(); await marker.press('ArrowRight');
+      await expect(plot).toBeInViewport();
+    }
+    await page.getByRole('button', { name: 'Copy R to L', exact: true }).click();
+    await expect(page.getByRole('slider', { name: /Input EQ band/ })).toHaveCount(1);
+    await page.getByRole('slider', { name: 'Input EQ band R', exact: true }).press('ArrowUp');
+  }
+});
+
 test('a browser preset reload retains both Input sets', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('./');
