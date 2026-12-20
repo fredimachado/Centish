@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod boost;
 mod cabinet;
 mod controller;
 mod double;
