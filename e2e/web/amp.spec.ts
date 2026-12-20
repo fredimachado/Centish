@@ -78,7 +78,7 @@ test('the built web selector renders the approved artwork above both labels', as
 
 test('marker wheel remains usable at supported sizes', async ({ page }) => {
   test.setTimeout(120_000);
-  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+  for (const [width, height] of [[900, 576], [1200, 768], [3600, 2304]] as const) {
     await page.setViewportSize({ width, height }); await page.goto('./?embed');
     await page.getByRole('radio', { name: 'Input', exact: true }).click();
     for (const side of ['L', 'R']) for (const double of [false, true]) {
@@ -118,7 +118,7 @@ test('marker wheel remains usable at supported sizes', async ({ page }) => {
 });
 
 test('wheel outside the selected marker leaves Q alone', async ({ page }) => {
-  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+  for (const [width, height] of [[900, 576], [1200, 768], [3600, 2304]] as const) {
     await page.setViewportSize({ width, height }); await page.goto('./?embed');
     await page.getByRole('radio', { name: 'Input', exact: true }).click();
     await page.getByRole('radio', { name: 'R', exact: true }).click();
@@ -142,7 +142,7 @@ test('wheel outside the selected marker leaves Q alone', async ({ page }) => {
 
 test('the response layers remain legible at supported sizes', async ({ page }) => {
   test.setTimeout(120_000);
-  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+  for (const [width, height] of [[900, 576], [1200, 768], [3600, 2304]] as const) {
     await page.setViewportSize({ width, height }); await page.goto('./?embed');
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
     await page.getByRole('radio', { name: 'Input', exact: true }).click();
@@ -269,7 +269,7 @@ test('the scaled editor fits both pages and keeps pointer and keyboard editing a
   test.setTimeout(120_000);
   let previousFrequency: number | undefined;
   let previousGain: number | undefined;
-  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+  for (const [width, height] of [[900, 576], [1200, 768], [3600, 2304]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto('./?embed');
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
