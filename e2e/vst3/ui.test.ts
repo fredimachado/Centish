@@ -42,33 +42,74 @@ test('all editor rows and both lower pages fit the design', async () => {
       { x: 0, y: 332, width: 1200, height: 312 },
       { x: 0, y: 644, width: 1200, height: 76 },
     ]);
-    // Compare siblings only; nested controls and plot markers intentionally overlap their parents.
-    for (const parent of tree.nodes.filter(node => node.visible)) {
-      const children = tree.nodes.filter(node => node.parent === parent.ref.id && node.visible && node.bounds);
-      for (const child of children) {
-        if (!parent.bounds || !child.bounds) continue;
-        expect(child.bounds.x, child.ref.id).toBeGreaterThanOrEqual(parent.bounds.x - 1);
-        expect(child.bounds.y, child.ref.id).toBeGreaterThanOrEqual(parent.bounds.y - 1);
-        expect(child.bounds.x + child.bounds.width, child.ref.id).toBeLessThanOrEqual(parent.bounds.x + parent.bounds.width + 1);
-        expect(child.bounds.y + child.bounds.height, child.ref.id).toBeLessThanOrEqual(parent.bounds.y + parent.bounds.height + 1);
+    for (const node of tree.nodes.filter(node => node.visible)) {
+      let ancestor = node;
+      while (ancestor.parent && !app?.children.includes(ancestor.ref.id)) {
+        const parent = tree.nodes.find(candidate => candidate.ref.id === ancestor.parent);
+        if (!parent) break;
+        ancestor = parent;
+      }
+      if (!app?.children.includes(ancestor.ref.id)) continue;
+      expect(node.bounds.x, node.ref.id).toBeGreaterThanOrEqual(ancestor.bounds.x - 1);
+      expect(node.bounds.y, node.ref.id).toBeGreaterThanOrEqual(ancestor.bounds.y - 1);
+      expect(node.bounds.x + node.bounds.width, node.ref.id).toBeLessThanOrEqual(ancestor.bounds.x + ancestor.bounds.width + 1);
+      expect(node.bounds.y + node.bounds.height, node.ref.id).toBeLessThanOrEqual(ancestor.bounds.y + ancestor.bounds.height + 1);
+    }
+    // Slider tracks extend past their internal travel box; compare composed siblings, not those internals.
+    const lower = tree.nodes.find(node => node.ref.id === app?.children[3]);
+    const pageContent = tree.nodes.find(node => node.ref.id === lower?.children.at(-1));
+    const eqContent = page === 'Input' ? tree.nodes.find(node => node.ref.id === pageContent?.children.at(-1)) : undefined;
+    for (const [parent, gap] of [[pageContent, page === 'Amp' ? 64 : 32], [eqContent, 32]] as const) {
+      if (!parent) continue;
+      const children = parent.children.map(id => tree.nodes.find(node => node.ref.id === id)!);
+      for (let index = 1; index < children.length; index++) {
+        const previous = children[index - 1]!;
+        const next = children[index]!;
+        expect(next.bounds.x - previous.bounds.x - previous.bounds.width).toBeCloseTo(gap, 0);
+      }
+    }
+    for (const id of [...(app?.children ?? []), pageContent?.ref.id, eqContent?.ref.id]) {
+      const children = tree.nodes.filter(node => node.parent === id && node.visible && node.bounds.width > 0);
+      for (let index = 1; index < children.length; index++) {
+        const previous = children[index - 1]!;
+        const next = children[index]!;
+        expect(next.bounds.x - previous.bounds.x - previous.bounds.width, `${page}: ${id}`).toBeGreaterThanOrEqual(0);
       }
     }
     const rail = await plugin.getByRole('radiogroup', { name: 'Lower panel', exact: true }).getBounds();
     expect(rail.x).toBe(24);
     expect(rail.width).toBe(96);
+    let previousRight = 0;
+    for (const name of ['Input', 'Gate', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output']) {
+      const knob = await plugin.getByRole('adjustable', { name, exact: true }).getBounds();
+      expect(knob.x - previousRight, name).toBeGreaterThan(0);
+      previousRight = knob.x + knob.width;
+    }
     for (const name of ['Input', 'Gate', 'Output']) {
       const knob = await plugin.getByRole('adjustable', { name, exact: true }).getNode();
-      const cell = tree.nodes.find(node => node.ref.id === knob.parent);
+      const group = tree.nodes.find(node => node.ref.id === knob.parent);
+      const cell = tree.nodes.find(node => node.ref.id === group?.parent);
       expect(cell?.bounds?.width).toBe(96);
     }
     for (const name of ['Input peak', 'Output peak']) {
-      expect((await plugin.getByRole('meter', { name, exact: true }).getBounds()).width).toBe(300);
+      expect((await plugin.getByRole('progressbar', { name, exact: true }).getBounds()).width).toBe(300);
     }
     if (page === 'Input') {
       const boost = await plugin.getByRole('togglebutton', { name: 'Input Boost', exact: true }).getNode();
       expect(tree.nodes.find(node => node.ref.id === boost.parent)?.bounds?.width).toBe(232);
       expect((await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).getBounds()).width).toBe(200);
       expect((await plugin.getByRole('image', { name: 'Input EQ response', exact: true }).getBounds())).toMatchObject({ width: 328, height: 214 });
+      const frequency = await plugin.getByRole('adjustable', { name: 'EQ Frequency', exact: true }).getNode();
+      const knob = tree.nodes.find(node => node.ref.id === frequency.parent);
+      const cell = tree.nodes.find(node => node.ref.id === knob?.parent);
+      const row = tree.nodes.find(node => node.ref.id === cell?.parent);
+      expect(cell?.bounds.width).toBe(113);
+      expect(row?.bounds.width).toBe(367);
+    } else {
+      expect((await plugin.getByRole('adjustable', { name: 'EQ 750', exact: true }).getBounds()).height).toBe(160);
+      const switches = await plugin.getByText('SWITCHES', { exact: true }).getBounds();
+      const graphic = await plugin.getByText('GRAPHIC EQ', { exact: true }).getBounds();
+      expect(Math.abs(switches.y - graphic.y)).toBeLessThanOrEqual(1);
     }
   }
 }, 120_000);
@@ -109,7 +150,7 @@ test('editor controls remain usable at both limits and default', async () => {
     await plugin.parameter('EQ 750').set({ plain: 0 });
     await plugin.getByRole('adjustable', { name: 'EQ 750', exact: true }).drag({ deltaY: -20 });
     await expect.poll(async () => (await plugin.parameter('EQ 750').get()).plain).toBeGreaterThan(0);
-    await plugin.getByRole('radio', { name: '16x', exact: true }).press(' ');
+    await plugin.getByRole('radio', { name: '16x', exact: true }).click();
     await expect(plugin.parameter('Oversampling')).toHaveNormalizedValue(1);
     await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
     await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).click();
@@ -378,4 +419,3 @@ test('the Input EQ controls and band handle edit the host and follow automation'
   await expect(highCut).toHaveValueText('6500.0 Hz');
   await expect(definition).toHaveValueText('-4.2');
 });
-

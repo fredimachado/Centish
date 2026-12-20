@@ -12,9 +12,10 @@ const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] }
 
 test('the scaled editor fits both pages and keeps pointer and keyboard editing aligned', async ({ page }) => {
   test.setTimeout(120_000);
-  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]]) {
-    await page.setViewportSize({ width: width!, height: height! });
+  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+    await page.setViewportSize({ width, height });
     await page.goto('./?embed');
+    await page.getByRole('button', { name: 'Reset', exact: true }).click();
     const editor = page.locator('.soundor-viewport');
     await expect(editor).toBeVisible();
     const frame = await editor.boundingBox();
@@ -30,13 +31,29 @@ test('the scaled editor fits both pages and keeps pointer and keyboard editing a
       for (const box of boxes) {
         expect(box.x, box.name ?? '').toBeGreaterThanOrEqual(0);
         expect(box.y, box.name ?? '').toBeGreaterThanOrEqual(0);
-        expect(box.right, box.name ?? '').toBeLessThanOrEqual(width! + 1);
-        expect(box.bottom, box.name ?? '').toBeLessThanOrEqual(height! + 1);
+        expect(box.right, box.name ?? '').toBeLessThanOrEqual(width + 1);
+        expect(box.bottom, box.name ?? '').toBeLessThanOrEqual(height + 1);
       }
+      const clipped = await editor.locator('.sd-text').evaluateAll((elements, scale) => elements.flatMap(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const text = range.getBoundingClientRect();
+        if (!text.width || !text.height) return [];
+        for (let parent: Element | null = element; parent; parent = parent.parentElement) {
+          const style = getComputedStyle(parent);
+          const rect = parent.getBoundingClientRect();
+          if ((['hidden', 'clip'].includes(style.overflowX) && (text.left < rect.left - scale || text.right > rect.right + scale))
+            || (['hidden', 'clip'].includes(style.overflowY) && (text.top < rect.top - scale || text.bottom > rect.bottom + scale))) {
+            return [element.textContent];
+          }
+        }
+        return [];
+      }), width / 1200);
+      expect(clipped).toEqual([]);
     }
     const plot = page.getByRole('img', { name: 'Input EQ response', exact: true });
     const graph = await plot.boundingBox();
-    expect(graph?.width).toBeCloseTo(328 * width! / 1200, 0);
+    expect(graph?.width).toBeCloseTo(328 * width / 1200, 0);
     const marker = page.getByRole('slider', { name: 'Input EQ band', exact: true });
     await marker.focus();
     await expect(marker).toBeFocused();

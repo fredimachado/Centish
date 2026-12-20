@@ -14,8 +14,8 @@ import type { UiNode } from 'soundor:ui';
 import { copyCompare, otherSide, switchCompare } from './compare';
 import { SaveDialog } from './save-preset';
 
-export const TOOLBAR_HEIGHT = 40;
-const MENU_WIDTH = 210;
+export const TOOLBAR_HEIGHT = 48;
+const MENU_WIDTH = 250;
 const ink = '#222926';
 const muted = '#545b51';
 const icon = '#485047';
@@ -183,16 +183,16 @@ function IconButton({ icon: Icon, label, tip = label, disabled, onPress, ref }: 
     <Tooltip content={tip}>
       <Button ref={ref} size="sm" variant="ghost" accessibilityLabel={label} disabled={disabled} onPress={onPress}
         leading={<Icon size={15} color={icon} strokeWidth={1.75} />}
-        styles={{ root: { width: 26, paddingHorizontal: 0 } }} />
+        styles={{ root: { width: 30, paddingHorizontal: 0 } }} />
     </Tooltip>
   );
 }
 
 const styles = StyleSheet.create({
-  toolbar: { height: TOOLBAR_HEIGHT, paddingHorizontal: 28, flexDirection: 'row', alignItems: 'center', gap: 10,
+  toolbar: { height: TOOLBAR_HEIGHT, paddingHorizontal: 32, flexDirection: 'row', alignItems: 'center', gap: 12,
     backgroundColor: '#e3e6dc', borderBottomWidth: 1, borderColor: '#c5ccba' },
   caption: { fontSize: 10, fontWeight: 'bold', letterSpacing: 1.3, color: muted },
-  group: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  group: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rule: { width: 1, height: 20, marginHorizontal: 6, backgroundColor: '#c5ccba' },
   menuFace: { width: MENU_WIDTH - 20, flexDirection: 'row', alignItems: 'center', gap: 8 },
   index: { fontSize: 11, fontWeight: 'bold', color: muted, width: 16 },

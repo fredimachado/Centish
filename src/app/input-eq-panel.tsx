@@ -105,6 +105,8 @@ export function InputEqPanel(): JSX.Element {
       <View style={styles.controls}>
         <View style={styles.headerRow}>
           <Toggle parameter={p.inEq} color="lime" style={styles.toggle} />
+        </View>
+        <View style={styles.headerRow}>
           <SegmentedControl
             parameter={p.inEqType}
             size="sm"
@@ -199,22 +201,22 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
+    gap: 32,
   },
   rule: {
     width: 1,
-    height: 196,
+    height: 236,
     backgroundColor: '#c5ccba',
   },
   controls: {
-    width: 316,
-    gap: 8,
+    width: 367,
+    gap: 10,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    justifyContent: 'center',
+    gap: 12,
   },
   toggle: {
     width: 102,
@@ -226,9 +228,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: 14,
   },
   knobCell: {
-    width: 102,
+    width: 113,
     alignItems: 'center',
   },
 });
