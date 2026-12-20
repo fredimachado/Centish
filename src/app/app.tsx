@@ -99,7 +99,7 @@ function AmpPage(): JSX.Element {
       <View style={styles.panelRule} />
       <ControlGroup title="Graphic EQ" gap={56} styles={{ content: { alignItems: 'center' } }}>
         <View style={{ width: 216, alignItems: 'center' }}>
-          <SegmentedControl parameter={p.eq} />
+          <SegmentedControl parameter={p.eq} style={{ alignSelf: 'center' }} />
         </View>
         <View style={styles.faders}>
           {bands.map(({ parameter, label }) => (
@@ -118,7 +118,7 @@ function InputPage(): JSX.Element {
     <View style={styles.inputPage}>
       <View style={styles.boostGroup}>
         <Toggle parameter={p.inputBoost} color="lime" style={styles.switch} />
-        <Select parameter={p.boostType} width={200} />
+        <Select parameter={p.boostType} width={200} style={{ alignSelf: 'center' }} />
         <Knob parameter={p.boostLevel} size="md" resetOnHome />
       </View>
       <InputEqPanel />

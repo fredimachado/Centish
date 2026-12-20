@@ -98,7 +98,10 @@ test('all editor rows and both lower pages fit the design', async () => {
     if (page === 'Input') {
       const boost = await plugin.getByRole('togglebutton', { name: 'Input Boost', exact: true }).getNode();
       expect(tree.nodes.find(node => node.ref.id === boost.parent)?.bounds?.width).toBe(232);
-      expect((await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).getBounds()).width).toBe(200);
+      const boostType = await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).getBounds();
+      const boostLevel = await plugin.getByRole('adjustable', { name: 'Boost Level', exact: true }).getBounds();
+      expect(boostType.width).toBe(200);
+      expect.soft(Math.abs(boostType.x + boostType.width / 2 - boostLevel.x - boostLevel.width / 2), 'Boost Type centers on Boost Level').toBeLessThanOrEqual(1);
       expect((await plugin.getByRole('image', { name: 'Input EQ response', exact: true }).getBounds())).toMatchObject({ width: 328, height: 214 });
       const frequency = await plugin.getByRole('adjustable', { name: 'EQ Frequency', exact: true }).getNode();
       const knob = tree.nodes.find(node => node.ref.id === frequency.parent);
@@ -107,6 +110,12 @@ test('all editor rows and both lower pages fit the design', async () => {
       expect(cell?.bounds.width).toBe(113);
       expect(row?.bounds.width).toBe(367);
     } else {
+      const mode = await plugin.getByRole('radiogroup', { name: 'EQ', exact: true }).getNode();
+      const allocation = tree.nodes.find(node => node.ref.id === mode.parent);
+      expect(allocation?.bounds.width).toBe(216);
+      expect(allocation).toBeDefined();
+      if (!allocation) throw new Error('Missing Graphic EQ mode allocation');
+      expect.soft(Math.abs(mode.bounds.x + mode.bounds.width / 2 - allocation.bounds.x - allocation.bounds.width / 2), 'Graphic EQ mode centers in its allocation').toBeLessThanOrEqual(1);
       expect((await plugin.getByRole('adjustable', { name: 'EQ 750', exact: true }).getBounds()).height).toBe(160);
       const switches = await plugin.getByText('SWITCHES', { exact: true }).getBounds();
       const graphic = await plugin.getByText('GRAPHIC EQ', { exact: true }).getBounds();
