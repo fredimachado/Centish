@@ -1313,6 +1313,9 @@ fn boost_off_ignores_type_and_level_on_both_voices() {
         .parameter("inputBoost", 0.)
         .parameter("boostType", 0.)
         .parameter("boostLevel", 12.)
+        .parameter("rightInputBoost", 0.)
+        .parameter("rightBoostType", 0.)
+        .parameter("rightBoostLevel", 12.)
         .build()
         .process(&[&x]);
     assert!(rms(&reference[0]) > 0.01 && rms(&reference[1]) > 0.01);
@@ -1497,6 +1500,7 @@ fn neutral_gain_matches_more_input_with_gate_off() {
             .parameter("double", 1.)
             .parameter("input", 12.)
             .parameter("inputBoost", 0.)
+            .parameter("rightInputBoost", 0.)
             .build();
         let y_input = via_input.process(&[&x]);
 
@@ -1875,6 +1879,9 @@ fn boosted_all_layouts_oversampling_and_extreme_bounds() {
                     .parameter("inputBoost", 1.)
                     .parameter("boostType", f64::from(kind.index()))
                     .parameter("boostLevel", 15.)
+                    .parameter("rightInputBoost", 1.)
+                    .parameter("rightBoostType", f64::from(kind.index()))
+                    .parameter("rightBoostLevel", 15.)
                     .build();
                 assert!(
                     p.process(&[vec![0.; 512]])
@@ -2028,6 +2035,9 @@ fn check_boosted_loud_burst_settles(kind: BoostType) {
                 .parameter("inputBoost", 1.)
                 .parameter("boostType", f64::from(kind.index()))
                 .parameter("boostLevel", 24.)
+                .parameter("rightInputBoost", 1.)
+                .parameter("rightBoostType", f64::from(kind.index()))
+                .parameter("rightBoostLevel", 24.)
                 .build();
             p.process(&[square(rate as f32, 12000)]);
             let n = (rate * (SETTLE_SECONDS + 0.25)) as usize;
@@ -2466,31 +2476,9 @@ fn double_wakes_with_its_own_boost_history() {
             .build()
     };
 
-    // 1. Equal moving settings during sleep and across wake remain bit-identical.
-    {
-        let mut a = make((1., 1., 4.), (1., 1., 4.));
-        let mut b = make((1., 1., 4.), (1., 1., 4.));
-        for step in 0..10 {
-            let lvl = 4. + 2. * step as f64;
-            for p in [&mut a, &mut b] {
-                p.set_parameter("boostLevel", lvl);
-                p.set_parameter("rightBoostLevel", lvl);
-                if step == 4 {
-                    p.set_parameter("double", 1.);
-                }
-                if step == 5 {
-                    p.set_parameter("boostType", 4.);
-                    p.set_parameter("rightBoostType", 4.);
-                }
-            }
-            let chunk = &x[step * 1000..(step + 1) * 1000];
-            let ya = a.process(&[chunk]);
-            let yb = b.process(&[chunk]);
-            assert_eq!(ya, yb, "equal moving wake step {step}");
-        }
-    }
-
-    // 2. Differing type and level during sleep, wake directly into those settings.
+    // 1. Differing type and level during sleep, wake directly into those settings.
+    // (Equal moving settings during sleep and across wake are verified bit-identically
+    // against 54c350c by the mirrored compatibility harness's wake_boost scenarios.)
     {
         let l = (1., 0., 0.);
         let r = (1., 1., 24.);
@@ -2509,7 +2497,7 @@ fn double_wakes_with_its_own_boost_history() {
         assert_wake_matches_independent_history("differing_type_level", &wa, &wr, Some(&wl));
     }
 
-    // 3. Opposing enables during sleep (Left On / Right Off, and Left Off / Right On).
+    // 2. Opposing enables during sleep (Left On / Right Off, and Left Off / Right On).
     for (label, l, r) in [
         ("left_on_right_off", (1., 1., 24.), (0., 4., 24.)),
         ("left_off_right_on", (0., 1., 24.), (1., 4., 24.)),
@@ -2529,7 +2517,7 @@ fn double_wakes_with_its_own_boost_history() {
         assert_wake_matches_independent_history(label, &wa, &wr, Some(&wl));
     }
 
-    // 4. Earlier divergence during sleep followed by equal targets right before wake:
+    // 3. Earlier divergence during sleep followed by equal targets right before wake:
     // Left was On T808 24 dB while Right was Off; then both target On T808 24 dB on wake.
     // Right must NOT copy Left's warm filter history on wake.
     {
@@ -2547,7 +2535,7 @@ fn double_wakes_with_its_own_boost_history() {
         assert_wake_matches_independent_history("diverge_then_equal_on_wake", &wa, &wr, None);
     }
 
-    // 5. Edits to Right during sleep (changing enable, type and level before wake).
+    // 4. Edits to Right during sleep (changing enable, type and level before wake).
     {
         let l = (1., 0., 6.);
         let mut asym = make(l, (0., 0., 0.));
@@ -2580,7 +2568,7 @@ fn double_wakes_with_its_own_boost_history() {
         assert_wake_matches_independent_history("edits_during_sleep", &wa, &wr, Some(&wl));
     }
 
-    // 6. Pulse ending right before wake (within SecondTake's ~849-sample delay at 20 ms)
+    // 5. Pulse ending right before wake (within SecondTake's ~849-sample delay at 20 ms)
     // followed by silence: an always-on Double reference has an identical idle amps[1] state
     // at wake (since nothing has exited SecondTake yet) and never executes wake code, so this
     // directly detects resetting boosts[1] on wake or failing to advance extra.tick during sleep.
