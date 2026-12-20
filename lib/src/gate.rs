@@ -12,7 +12,9 @@ pub(crate) struct Gate {
     rise: f32,
     fall: f32,
     tail_fall: f32,
-    sustaining: bool,
+    sustain_left: usize,
+    baseline: f32,
+    follow: f32,
     threshold: f32,
     decay: f32,
 }
@@ -23,6 +25,7 @@ impl Gate {
         self.rise = approach(rate, 0.00025);
         self.fall = approach(rate, 0.006);
         self.tail_fall = approach(rate, 0.030);
+        self.follow = approach(rate, 0.012);
         self.decay = 1. - approach(rate, 0.008);
         self.reset();
     }
@@ -33,7 +36,8 @@ impl Gate {
         self.count = 0;
         self.envelope = 0.;
         self.gain = 0.;
-        self.sustaining = false;
+        self.sustain_left = 0;
+        self.baseline = 0.;
         self.threshold = 0.;
     }
 
@@ -58,21 +62,24 @@ impl Gate {
             ((self.envelope - floor) / width).clamp(0., 1.)
         };
 
-        // A note that opened the gate gets a gentler release. A mute empties
-        // the peak window before the envelope decays, so it still closes fast.
-        // Never hold the gain against a moving Gate control.
-        if threshold == 0. || threshold != self.threshold || recent < 0.5 * floor {
-            self.sustaining = false;
-        } else if recent >= threshold {
-            self.sustaining = true;
-        } else if recent > 1.5 * (floor + width * self.gain) {
-            // A fresh pick can be below threshold. Require a 3.5 dB rise
-            // from the level represented by the held gain to distinguish it
-            // from the small swells of two strings beating together.
-            self.sustaining = false;
+        // A soft pick must clear the held gain by 3.5 dB and rise sharply
+        // above the 12 ms average. Slow swells can clear the first test alone.
+        let pick = recent > 1.5 * (floor + width * self.gain) && recent > 1.25 * self.baseline;
+        self.baseline += self.follow * (recent.max(floor) - self.baseline);
+        if self.baseline < 1e-15 {
+            self.baseline = 0.;
+        }
+        // Remember the tail through short gaps, even though a mute still
+        // closes fast. After half a second below the knee, start fresh.
+        if threshold == 0. || threshold != self.threshold || (recent < threshold && pick) {
+            self.sustain_left = 0;
+        } else if recent >= threshold || (self.sustain_left > 0 && recent >= floor) {
+            self.sustain_left = 200 * self.span;
+        } else {
+            self.sustain_left = self.sustain_left.saturating_sub(1);
         }
         self.threshold = threshold;
-        let speed = if self.sustaining && open < 1. {
+        let speed = if self.sustain_left > 0 && recent >= 0.5 * floor && open < 1. {
             if open > self.gain { 0. } else { self.tail_fall }
         } else if open > self.gain {
             self.rise
@@ -385,6 +392,35 @@ mod tests {
                 gate.tick(0.1, threshold);
             }
             assert!(gate.gain() > 0.97, "{rate}: missed loud pick");
+        }
+    }
+
+    #[test]
+    fn a_quiet_return_after_a_short_gap_needs_a_new_attack() {
+        for rate in RATES {
+            let threshold = linear(-40.);
+            let mut gate = Gate::default();
+            gate.prepare(rate);
+            for _ in 0..(rate * 0.1) as usize {
+                gate.tick(0.1, threshold);
+            }
+            for _ in 0..(rate * 0.3) as usize {
+                gate.tick(0., threshold);
+            }
+            // The same chord swells back into the knee over 250 ms.
+            for i in 0..(rate * 0.25) as usize {
+                let t = i as f64 / f64::from(rate);
+                gate.tick(
+                    threshold * (2.4 * t * (TAU * 80. * t).sin()) as f32,
+                    threshold,
+                );
+                assert_eq!(gate.gain(), 0., "{rate}: reopened at {t}");
+            }
+            // A distinct pick still gets through below the full-open threshold.
+            for _ in 0..(rate * 0.002) as usize {
+                gate.tick(0.85 * threshold, threshold);
+            }
+            assert!(gate.gain() > 0.75, "{rate}: missed pick");
         }
     }
 

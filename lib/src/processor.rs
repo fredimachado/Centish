@@ -5,6 +5,7 @@ use crate::double::SecondTake;
 use crate::filters::{Filter, Shape::*, approach, cascade};
 use crate::gate::Gate;
 use crate::graphic::Graphic;
+use crate::lead_tail::LeadTail;
 use crate::preamp::{Knobs, Preamp};
 use soundor::choices::{BoostType, Eq, Oversampling};
 use soundor::prelude::*;
@@ -37,6 +38,7 @@ struct Amp {
     oversample: usize,
     images: [Filter; 3],
     anti_alias: [Filter; 3],
+    tail: LeadTail,
     cabinet: Cabinet,
     dc_block: Filter,
     previous: f32,
@@ -51,6 +53,7 @@ impl Amp {
         let pitch = if other { 1.016 } else { 1. };
         self.resample(oversample, controls);
         self.cabinet.prepare(rate, other, pitch);
+        self.tail.prepare(rate);
         // The raw amp path needs its own rejection of what is below the guitar.
         self.dc_block = Filter::new(rate, 25., std::f64::consts::FRAC_1_SQRT_2, High);
         self.attack = approach(rate, 0.002);
@@ -72,6 +75,7 @@ impl Amp {
         self.level = 0.;
         self.previous = 0.;
         self.cabinet.reset();
+        self.tail.reset();
     }
 
     /// Runs the valve stages at another multiple of the session's rate,
@@ -99,9 +103,9 @@ impl Amp {
         self.graphic.set(controls.sliders);
     }
 
-    fn tick(&mut self, sample: f32, eq: f32, cab: f32, send: f32) -> f32 {
+    fn tick(&mut self, sample: f32, controls: &Controls, send: f32) -> f32 {
         let step = (sample - self.previous) / self.oversample as f32;
-        let eq = f64::from(eq);
+        let eq = f64::from(controls.eq);
         let mut y = 0.;
         for k in 1..=self.oversample {
             let x = cascade(&mut self.images, self.previous + step * k as f32);
@@ -114,7 +118,7 @@ impl Amp {
         // Keep both paths warm so toggling Cab never starts with empty filters.
         let y = y * send;
         let direct = self.dc_block.tick(y) * DIRECT;
-        let y = crossfade(direct, self.cabinet.tick(y), cab);
+        let y = crossfade(direct, self.cabinet.tick(y), controls.cab);
         // Gentle bus compression, with no lookahead.
         let delta = y * y - self.level;
         self.level += delta
@@ -126,7 +130,10 @@ impl Amp {
         if self.level < 1e-25 {
             self.level = 0.;
         }
-        y / (1. + 10. * self.level).sqrt() / send
+        let y = y / (1. + 10. * self.level).sqrt() / send;
+        let k = controls.knobs;
+        self.tail
+            .tick(sample, y, k.lead * (2. * k.lead_drive - 1.).max(0.))
     }
 }
 
@@ -305,7 +312,7 @@ impl PluginProcessor {
         let guitar = self
             .boost
             .tick(guitar, c.boost_mix, c.boost_gain, c.boost_weights);
-        let one = self.amps[0].tick(guitar * self.audible, c.eq, c.cab, self.send) * self.audible;
+        let one = self.amps[0].tick(guitar * self.audible, c, self.send) * self.audible;
         let other = self.extra.tick(guitar, c.spread);
         let two = if c.double > 0. {
             if self.resting {
@@ -313,7 +320,7 @@ impl PluginProcessor {
                 self.amps[1].refresh(c);
                 self.amps[1].reset();
             }
-            self.amps[1].tick(other * self.audible, c.eq, c.cab, self.send) * self.audible
+            self.amps[1].tick(other * self.audible, c, self.send) * self.audible
         } else {
             self.resting = true;
             0.

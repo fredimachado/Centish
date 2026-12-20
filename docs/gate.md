@@ -4,9 +4,9 @@
 
 The original design below covers individual notes. On a sustained chord, the strings can beat slowly enough that even the 20 ms peak window follows their swells. The expander then makes those swells louder.
 
-Once a note reaches the threshold, the gate uses a 30 ms release inside the knee and holds the gain against small rises. It opens normally at the threshold. A softer pick can also retrigger it if the peak rises by a factor of 1.5 (about 3.5 dB) above the input level corresponding to the held gain. A very soft new note can therefore stay attenuated during a fade. Lower Gate if you want those notes to pass.
+Once a note reaches the threshold, the gate uses a 30 ms release inside the knee and holds the gain against small rises. It opens normally at the threshold. A softer pick can also retrigger it when the peak exceeds both 1.5 times the input level corresponding to the held gain and 1.25 times the 12 ms average of recent peaks. This second check keeps a slowly returning chord from triggering a new attack. A very soft new note can therefore stay attenuated during a fade. Lower Gate if you want those notes to pass.
 
-A recent peak below half the bottom of the knee clears the hold and restores the 6 ms release for mutes. Moving Gate also clears the hold. The 0.25 ms attack, Off setting and static gain curve are unchanged.
+A recent peak below half the bottom of the knee restores the 6 ms release for mutes. The gate remembers that the chord was fading through short gaps. Half a second below the knee or a move of the Gate knob clears that history. The 0.25 ms attack, Off setting and static gain curve are unchanged.
 
 ## Original design
 
