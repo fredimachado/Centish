@@ -17,12 +17,13 @@ test('the editor opens at its design size and accepts every Live scale', async (
 
 test('editor constraints reject sizes beyond both limits', async () => {
   const descriptor: unknown = JSON.parse(await readFile('.soundor/generated/runtimes/vst3/descriptor.json', 'utf8'));
-  expect(descriptor).toMatchObject({ editor: {
+  expect.soft(descriptor).toMatchObject({ editor: {
     width: 1200, height: 720, minWidth: 900, minHeight: 540, maxWidth: 3600, maxHeight: 2160,
+    scale: true, keepAspectRatio: true,
   } });
   const plugin = await launchPlugin({ scale: 1 });
-  expect(await plugin.host.resizeEditor(800, 480)).toMatchObject({ width: 900, height: 540 });
-  expect(await plugin.host.resizeEditor(4000, 2400)).toMatchObject({ width: 3600, height: 2160 });
+  expect.soft(await plugin.host.resizeEditor(800, 480)).toMatchObject({ width: 900, height: 540 });
+  expect.soft(await plugin.host.resizeEditor(4000, 2400)).toMatchObject({ width: 3600, height: 2160 });
 }, 120_000);
 
 test('all editor rows and both lower pages fit the design', async () => {
@@ -117,6 +118,8 @@ test('all editor rows and both lower pages fit the design', async () => {
 test('resizing preserves the active page and graph editing', async () => {
   const plugin = await launchPlugin({ scale: 1 });
   const input = plugin.getByRole('radio', { name: 'Input', exact: true });
+  let previousFrequency: number | undefined;
+  let previousGain: number | undefined;
   await input.click();
   for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
     expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height });
@@ -124,9 +127,18 @@ test('resizing preserves the active page and graph editing', async () => {
     await plugin.parameter('EQ Frequency').set({ plain: 1000 });
     await plugin.parameter('EQ Gain').set({ plain: 0 });
     await expect(plugin.getByRole('adjustable', { name: 'EQ Frequency', exact: true })).toHaveValueText('1000 Hz');
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Gain', exact: true })).toHaveValueText('0.0 dB');
     await plugin.getByRole('adjustable', { name: 'Input EQ band', exact: true }).drag({ deltaX: 30, deltaY: -20 });
     await expect.poll(async () => (await plugin.parameter('EQ Frequency').get()).plain).toBeGreaterThan(1200);
     await expect.poll(async () => (await plugin.parameter('EQ Gain').get()).plain).toBeGreaterThan(1);
+    const frequency = (await plugin.parameter('EQ Frequency').get()).plain;
+    const gain = (await plugin.parameter('EQ Gain').get()).plain;
+    if (previousFrequency !== undefined && previousGain !== undefined) {
+      expect(frequency / previousFrequency).toBeCloseTo(1, 1);
+      expect(gain / previousGain).toBeCloseTo(1, 1);
+    }
+    previousFrequency = frequency;
+    previousGain = gain;
   }
 }, 120_000);
 
@@ -146,6 +158,10 @@ test('editor controls remain usable at both limits and default', async () => {
     await plugin.getByRole('button', { name: 'Save preset', exact: true }).click();
     await expect(plugin.getByRole('dialog', { name: 'Save preset', exact: true })).toBeVisible();
     await plugin.keyboard.press('Escape');
+    const volume = plugin.getByRole('adjustable', { name: 'Volume', exact: true });
+    await volume.press('ArrowUp');
+    await expect(volume).toHaveFocus();
+    await expect.poll(async () => (await plugin.parameter('Volume').get()).plain).toBeCloseTo(5.6);
     await plugin.getByRole('radio', { name: 'Amp', exact: true }).click();
     await plugin.parameter('EQ 750').set({ plain: 0 });
     await plugin.getByRole('adjustable', { name: 'EQ 750', exact: true }).drag({ deltaY: -20 });

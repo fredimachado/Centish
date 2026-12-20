@@ -12,6 +12,8 @@ const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] }
 
 test('the scaled editor fits both pages and keeps pointer and keyboard editing aligned', async ({ page }) => {
   test.setTimeout(120_000);
+  let previousFrequency: number | undefined;
+  let previousGain: number | undefined;
   for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto('./?embed');
@@ -59,6 +61,24 @@ test('the scaled editor fits both pages and keeps pointer and keyboard editing a
     await expect(marker).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(page.getByRole('slider', { name: 'EQ Gain', exact: true })).toHaveAttribute('aria-valuetext', '0.3 dB');
+    const handle = await marker.boundingBox();
+    if (!graph || !handle) throw new Error('Missing graph or marker bounds');
+    const x = handle.x + handle.width / 2;
+    const y = handle.y + handle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + graph.width * 0.08, y - graph.height * 0.08, { steps: 5 });
+    await page.mouse.up();
+    const frequency = Number(await page.getByRole('slider', { name: 'EQ Frequency', exact: true }).getAttribute('aria-valuenow'));
+    const gain = Number(await page.getByRole('slider', { name: 'EQ Gain', exact: true }).getAttribute('aria-valuenow'));
+    expect(frequency).toBeGreaterThan(1200);
+    expect(gain).toBeGreaterThan(1);
+    if (previousFrequency !== undefined && previousGain !== undefined) {
+      expect(frequency / previousFrequency).toBeCloseTo(1, 1);
+      expect(gain / previousGain).toBeCloseTo(1, 1);
+    }
+    previousFrequency = frequency;
+    previousGain = gain;
     await page.getByRole('combobox', { name: 'Boost Type', exact: true }).click();
     await expect(page.getByRole('menuitem', { name: 'Treble Boost', exact: true })).toBeInViewport();
     await page.keyboard.press('Escape');
