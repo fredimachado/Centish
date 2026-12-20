@@ -20,6 +20,13 @@ const flag = (label: string, value = false) => ({
 const slider = (hz: number, value = 0) => ({
   type: 'float32', label: `EQ ${hz}`, min: -10, max: 10, step: 0.1, default: value,
 } as const);
+const boostOptions = [
+  { value: 'neutral',     label: 'Neutral' },
+  { value: 't808',        label: 'T808' },
+  { value: 'superOd',     label: 'Super OD' },
+  { value: 'acBoost',     label: 'AC Boost' },
+  { value: 'trebleBoost', label: 'Treble Boost' },
+] as const;
 
 export default defineSoundorConfig({
   plugin: {
@@ -68,10 +75,13 @@ export default defineSoundorConfig({
   // Settings of the amp's front panel: what a preset and an A/B setup hold.
   presets: factoryPresets,
   schema: {
+    version: 2,
     types: {
       CompareSide: { enum: ['a', 'b'] },
       // The EQ parameter's option values.
       EqMode: { enum: ['in', 'out', 'auto'] },
+      // The Boost Type parameter's option values.
+      BoostMode: { enum: boostOptions.map(option => option.value) },
       // Which preset a setup was on: soundor:presets' PresetRef.
       PresetSource: { enum: ['factory', 'user'] },
       SlotPreset: { struct: { source: 'PresetSource', id: 'string' } },
@@ -84,6 +94,7 @@ export default defineSoundorConfig({
         lead: 'boolean', rhythmBright: 'boolean', leadBright: 'boolean', leadFat: 'boolean',
         eq: 'EqMode', eq80: 'float32', eq240: 'float32', eq750: 'float32',
         eq2200: 'float32', eq6600: 'float32',
+        inputBoost: 'boolean', boostType: 'BoostMode', boostLevel: 'float32',
         preset: 'SlotPreset?',
       } },
     },
@@ -161,6 +172,15 @@ export default defineSoundorConfig({
           );
         },
       } satisfies Float32Parameter,
+      inputBoost: flag('Input Boost'),
+      boostType: {
+        type: 'choice', label: 'Boost Type',
+        default: 'neutral', options: boostOptions,
+      },
+      boostLevel: {
+        type: 'float32', label: 'Boost Level', unit: 'dB',
+        min: 0, max: 24, step: 0.1, default: 12,
+      },
     },
   },
 });

@@ -246,16 +246,29 @@ test('a user preset is stepped to, remembered by its side, and a deleted one doe
   expect(selection().selected).toEqual(preset('clean').entry.ref);
 });
 
-test('a saved session with B showing restores B, and A behind it with its preset', () => {
+test('a current session restores both boost setups', () => {
   const crunch = preset('crunch');
   const lead = preset('lead');
   parameters.gate.set(-20);
-  const a = { ...crunch.expected, treble: 2.5, preset: { source: 'factory', id: 'crunch' } };
+  const a = {
+    ...crunch.expected,
+    treble: 2.5,
+    inputBoost: false,
+    boostType: 'trebleBoost',
+    boostLevel: 0,
+    preset: { source: 'factory', id: 'crunch' },
+  };
+  const b = {
+    ...lead.expected,
+    inputBoost: true,
+    boostType: 't808',
+    boostLevel: 17.3,
+  };
   const report = testState.restore({
     version: 1,
-    schema: 1,
+    schema: 2,
     preset: { source: 'factory', id: 'lead', name: lead.entry.name },
-    parameters: { ...lead.expected, input: 3, cab: false },
+    parameters: { ...b, input: 3, cab: false },
     state: { compareSide: 'b', compareOther: a },
   });
 
@@ -263,18 +276,19 @@ test('a saved session with B showing restores B, and A behind it with its preset
   expect(report.replaced.filter(entry => entry.path.startsWith('state.'))).toEqual([]);
   expect(parameters.gate.get()).toBe(-40);
   expect(state.compareSide.get()).toBe('b');
-  expectPanel(lead.expected);
-  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: false });
+  expectPanel(b);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
   expect(history.canUndo()).toBe(false);
 
   switchCompare('a');
   expectPanel(a);
+  expect(parameters.boostLevel.get()).toBe(0);
   expect(parameters.input.get()).toBe(3);
   expect(parameters.cab.get()).toBe(false);
   expect(selection()).toMatchObject({ selected: crunch.entry.ref, modified: true });
   switchCompare('b');
-  expectPanel(lead.expected);
-  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: false });
+  expectPanel(b);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
 });
 
 test('a session saved before presets and A/B restores to A, B unused, and the preset its values match', () => {
@@ -294,4 +308,190 @@ test('a session saved before presets and A/B restores to A, B unused, and the pr
   expect(selection().selected).toBeNull();
   switchCompare('b');
   expect(state.compareOther.get()?.preset).toBeNull();
+});
+
+test('boost parameters have the released contract', () => {
+  expect(parameters.inputBoost.info).toEqual({
+    id: 'inputBoost',
+    label: 'Input Boost',
+    access: 'automatable',
+    type: 'boolean',
+    default: false,
+  });
+  expect(parameters.boostType.info).toEqual({
+    id: 'boostType',
+    label: 'Boost Type',
+    access: 'automatable',
+    type: 'choice',
+    default: 'neutral',
+    options: [
+      { value: 'neutral', label: 'Neutral' },
+      { value: 't808', label: 'T808' },
+      { value: 'superOd', label: 'Super OD' },
+      { value: 'acBoost', label: 'AC Boost' },
+      { value: 'trebleBoost', label: 'Treble Boost' },
+    ],
+  });
+  expect(parameters.boostLevel.info).toEqual({
+    id: 'boostLevel',
+    label: 'Boost Level',
+    access: 'automatable',
+    type: 'float32',
+    unit: 'dB',
+    min: 0,
+    max: 24,
+    step: 0.1,
+    default: 12,
+  });
+});
+
+test('every factory preset clears the boost and restores its type and level', () => {
+  for (const parameter of setup) parameter.set(elsewhere(parameter.info) as never);
+  switchCompare('b');
+  parameters.inputBoost.set(true);
+  parameters.boostType.set('acBoost');
+  parameters.boostLevel.set(7.4);
+  switchCompare('a');
+  const other = state.compareOther.get();
+  const aroundAmp = setup.map(parameter => parameter.get());
+
+  for (const entry of presets.list()) {
+    parameters.inputBoost.set(true);
+    parameters.boostType.set('superOd');
+    parameters.boostLevel.set(19.7);
+    loadPreset(entry);
+    expect(parameters.inputBoost.get(), entry.ref.id).toBe(false);
+    expect(parameters.boostType.get(), entry.ref.id).toBe('neutral');
+    expect(parameters.boostLevel.get(), entry.ref.id).toBe(12);
+    expect(setup.map(parameter => parameter.get())).toEqual(aroundAmp);
+    expect(state.compareOther.get()).toEqual(other);
+  }
+});
+
+test('A and B retain independent boost settings through copy and undo', () => {
+  const crunch = preset('crunch');
+  const lead = preset('lead');
+  loadPreset(crunch.entry);
+  parameters.inputBoost.set(true);
+  parameters.boostType.set('t808');
+  parameters.boostLevel.set(17.3);
+
+  // First switch copies A to B without changing the panel.
+  switchCompare('b');
+  expect(parameters.inputBoost.get()).toBe(true);
+  expect(parameters.boostType.get()).toBe('t808');
+  expect(parameters.boostLevel.get()).toBe(Math.fround(17.3));
+
+  loadPreset(lead.entry);
+  parameters.inputBoost.set(false);
+  parameters.boostType.set('trebleBoost');
+  parameters.boostLevel.set(0);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
+
+  switchCompare('a');
+  expect(parameters.inputBoost.get()).toBe(true);
+  expect(parameters.boostType.get()).toBe('t808');
+  expect(parameters.boostLevel.get()).toBe(Math.fround(17.3));
+  expect(selection()).toMatchObject({ selected: crunch.entry.ref, modified: true });
+
+  switchCompare('b');
+  expect(parameters.inputBoost.get()).toBe(false);
+  expect(parameters.boostType.get()).toBe('trebleBoost');
+  expect(parameters.boostLevel.get()).toBe(0);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
+
+  copyCompare();
+  switchCompare('a');
+  expect(parameters.inputBoost.get()).toBe(false);
+  expect(parameters.boostType.get()).toBe('trebleBoost');
+  expect(parameters.boostLevel.get()).toBe(0);
+  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
+
+  // Undo switch, then undo copy: A returns to its T808/17.3 triple.
+  history.undo();
+  history.undo();
+  switchCompare('a');
+  expect(parameters.inputBoost.get()).toBe(true);
+  expect(parameters.boostType.get()).toBe('t808');
+  expect(parameters.boostLevel.get()).toBe(Math.fround(17.3));
+
+  // Undo back to B and redo.
+  history.undo();
+  expect(state.compareSide.get()).toBe('b');
+  expect(parameters.boostType.get()).toBe('trebleBoost');
+  expect(parameters.boostLevel.get()).toBe(0);
+  history.redo();
+  expect(state.compareSide.get()).toBe('a');
+  expect(parameters.boostType.get()).toBe('t808');
+  expect(parameters.boostLevel.get()).toBe(Math.fround(17.3));
+});
+
+test('old parameters default and invalid boost values follow Soundor restoration', () => {
+  parameters.inputBoost.set(true);
+  parameters.boostType.set('t808');
+  parameters.boostLevel.set(20);
+
+  // Missing keys default to Off, Neutral, 12 dB.
+  const missing = testState.restore({ version: 1, schema: 1, parameters: { volume: 4 }, state: {} });
+  expect(missing.replaced.map(entry => entry.path)).toEqual(
+    expect.arrayContaining(['parameters.inputBoost', 'parameters.boostType', 'parameters.boostLevel']),
+  );
+  expect(parameters.inputBoost.get()).toBe(false);
+  expect(parameters.boostType.get()).toBe('neutral');
+  expect(parameters.boostLevel.get()).toBe(12);
+
+  // Null, wrong types, unknown/wrong-case choices, wrong-case keys and extra keys.
+  const invalid = testState.restore({
+    version: 1,
+    schema: 2,
+    parameters: {
+      inputBoost: 'yes',
+      boostType: 'T808',
+      boostLevel: null,
+      InputBoost: true,
+      BoostType: 't808',
+      BoostLevel: 15,
+      extraParam: 1,
+    },
+    state: {},
+  });
+  expect(invalid.ignored).toEqual(
+    expect.arrayContaining(['parameters.InputBoost', 'parameters.BoostType', 'parameters.BoostLevel', 'parameters.extraParam']),
+  );
+  expect(invalid.replaced).toEqual(expect.arrayContaining([
+    { path: 'parameters.inputBoost', reason: 'wrong type' },
+    { path: 'parameters.boostType', reason: 'unknown value' },
+    { path: 'parameters.boostLevel', reason: 'wrong type' },
+  ]));
+  expect(parameters.inputBoost.get()).toBe(false);
+  expect(parameters.boostType.get()).toBe('neutral');
+  expect(parameters.boostLevel.get()).toBe(12);
+
+  // Clamping below 0, above 24, and snapping off the 0.1 dB step grid.
+  const low = testState.restore({ version: 1, schema: 2, parameters: { boostLevel: -5 }, state: {} });
+  expect(parameters.boostLevel.get()).toBe(0);
+  expect(low.replaced).toContainEqual({ path: 'parameters.boostLevel', reason: 'out of range' });
+
+  const high = testState.restore({ version: 1, schema: 2, parameters: { boostLevel: 30 }, state: {} });
+  expect(parameters.boostLevel.get()).toBe(24);
+  expect(high.replaced).toContainEqual({ path: 'parameters.boostLevel', reason: 'out of range' });
+
+  const offGrid = testState.restore({ version: 1, schema: 2, parameters: { boostLevel: 12.34 }, state: {} });
+  expect(parameters.boostLevel.get()).toBe(Math.fround(12.3));
+  expect(offGrid.replaced).toContainEqual({ path: 'parameters.boostLevel', reason: 'off the step grid' });
+
+  // Unsupported document envelopes are rejected without touching active settings.
+  parameters.inputBoost.set(true);
+  parameters.boostType.set('acBoost');
+  parameters.boostLevel.set(15.5);
+  for (const bad of [
+    '{not json',
+    { version: 99, schema: 2, parameters: { inputBoost: false }, state: {} },
+    { version: 1, kind: 'preset', schema: 2, name: 'X', parameters: { inputBoost: false } },
+  ]) {
+    expect(() => testState.restore(bad as never)).toThrow();
+    expect(parameters.inputBoost.get()).toBe(true);
+    expect(parameters.boostType.get()).toBe('acBoost');
+    expect(parameters.boostLevel.get()).toBe(Math.fround(15.5));
+  }
 });
