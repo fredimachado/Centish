@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readSnapshot, record } from '@soundor/core/state';
 
 // Exact names throughout: Lead, Lead Drive, Lead Master and Master share words.
 const sliders = [
@@ -446,4 +447,389 @@ test('the Input EQ responds to keyboard edits, switch, endpoints, Reset, A/B and
   await expect
     .poll(async () => Number(await output.getAttribute('aria-valuenow')), { timeout: 20_000 })
     .toBeGreaterThan(-40);
+});
+
+
+type WebStore = 'presets' | 'storage';
+type WebDocument = {
+  version: number;
+  kind: 'preset' | 'project';
+  schema: number;
+  parameters: Record<string, unknown>;
+  state: {
+    compareSide?: 'a' | 'b';
+    compareOther?: Record<string, unknown> | null;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+};
+
+const inputPairs = [
+  ['inputBoost', 'rightInputBoost'], ['boostType', 'rightBoostType'],
+  ['boostLevel', 'rightBoostLevel'], ['inEq', 'rightInEq'],
+  ['inEqType', 'rightInEqType'], ['inEqFreq', 'rightInEqFreq'],
+  ['inEqQ', 'rightInEqQ'], ['inEqGain', 'rightInEqGain'],
+  ['inLowCut', 'rightInLowCut'], ['inHighCut', 'rightInHighCut'],
+  ['definition', 'rightDefinition'],
+] as const;
+const leftInput = {
+  inputBoost: true, boostType: 't808', boostLevel: Math.fround(17.3),
+  inEq: true, inEqType: 'lowShelf', inEqFreq: 800,
+  inEqQ: Math.fround(1.8), inEqGain: Math.fround(6.2),
+  inLowCut: 300, inHighCut: 7000, definition: 4.5,
+} as const;
+const otherInput = {
+  inputBoost: false, boostType: 'trebleBoost', boostLevel: 4.5,
+  inEq: true, inEqType: 'highShelf', inEqFreq: 3200,
+  inEqQ: Math.fround(2.8), inEqGain: Math.fround(-4.2),
+  inLowCut: 90, inHighCut: 12000, definition: Math.fround(-5.4),
+} as const;
+const rightInput = {
+  rightInputBoost: true, rightBoostType: 'superOd', rightBoostLevel: 21,
+  rightInEq: false, rightInEqType: 'peaking', rightInEqFreq: 500,
+  rightInEqQ: Math.fround(1.2), rightInEqGain: Math.fround(7.4),
+  rightInLowCut: 200, rightInHighCut: 8500, rightDefinition: Math.fround(3.2),
+} as const;
+const projectKey = 'soundor:snapshot:v1';
+const setupIds = ['input', 'gate', 'output', 'cab', 'double', 'spread', 'oversampling', 'bypass'];
+
+function checkedWebDocument(value: unknown, store: WebStore): WebDocument {
+  readSnapshot(JSON.stringify(value));
+  if (!record(value) || value.version !== 1 || value.kind !== (store === 'presets' ? 'preset' : 'project')
+    || (value.schema !== 3 && value.schema !== 4) || !record(value.parameters) || !record(value.state)
+    || !record(value.plugin) || value.plugin.id !== 'local.fredi.centish'
+    || typeof value.plugin.version !== 'string' || value.plugin.version === '') {
+    throw new Error('Invalid web fixture envelope, kind or plugin');
+  }
+  const { version, schema, parameters, state } = value;
+  const kind = store === 'presets' ? 'preset' : 'project';
+  const { compareSide, compareOther } = state;
+  if (compareSide !== undefined && compareSide !== 'a' && compareSide !== 'b') throw new Error('Invalid comparison side');
+  if (compareOther !== undefined && compareOther !== null && !record(compareOther)) throw new Error('Invalid hidden setup');
+  for (const [left, right] of inputPairs) {
+    if (!Object.hasOwn(parameters, left) || (schema === 4 && !Object.hasOwn(parameters, right))) {
+      throw new Error(`Missing Input source ${left}`);
+    }
+  }
+  if (kind === 'project') {
+    if (compareSide === undefined || ((schema === 3 || compareSide === 'b') && !record(compareOther))) {
+      throw new Error('Historical project requires a complete hidden setup');
+    }
+    if (record(compareOther)) {
+      for (const key of [...Object.keys(parameters).filter(id => !setupIds.includes(id)), 'preset']) {
+        if (!Object.hasOwn(compareOther, key)) throw new Error(`Incomplete hidden setup: ${key}`);
+      }
+    }
+  }
+  return {
+    ...value, version, kind, schema, parameters,
+    state: { ...state, ...(compareSide === undefined ? {} : { compareSide }), ...(compareOther === undefined ? {} : { compareOther }) },
+  };
+}
+
+// The raw transaction also lets the fixture test install malformed records deliberately.
+async function webRecord(page: Page, store: WebStore, key: string, write?: { value: unknown }): Promise<unknown> {
+  if ((store !== 'presets' && store !== 'storage')
+    || (store === 'storage' ? key !== projectKey : !/^[A-Za-z0-9][A-Za-z0-9 -]{0,99}$/.test(key))) {
+    throw new Error('Unexpected web fixture store or key');
+  }
+  return page.evaluate(({ store, key, write }) => new Promise<unknown>((resolve, reject) => {
+    let database: IDBDatabase | undefined;
+    let transaction: IDBTransaction | undefined;
+    let settled = false;
+    const finish = (error?: Error, value?: unknown) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      database?.close();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      try { transaction?.abort(); }
+      catch (error) { finish(new Error(`IndexedDB fixture deadline; abort failed: ${String(error)}`)); return; }
+      finish(new Error('IndexedDB fixture step exceeded 10 seconds'));
+    }, 10_000);
+    const request = indexedDB.open('soundor/local.fredi.centish', 2);
+    request.onblocked = () => finish(new Error('IndexedDB fixture open blocked'));
+    request.onerror = () => finish(new Error(`IndexedDB fixture open failed: ${request.error?.message}`));
+    request.onupgradeneeded = () => {
+      request.transaction?.abort();
+      finish(new Error('Expected the application to create its database first'));
+    };
+    request.onsuccess = () => {
+      database = request.result;
+      if (settled) { database.close(); return; }
+      try {
+        transaction = database.transaction(store, write ? 'readwrite' : 'readonly');
+        let result: unknown;
+        transaction.oncomplete = () => finish(undefined, result);
+        transaction.onabort = () => finish(new Error(`IndexedDB fixture transaction aborted: ${transaction?.error?.message}`));
+        transaction.onerror = () => finish(new Error(`IndexedDB fixture transaction failed: ${transaction?.error?.message}`));
+        const objectStore = transaction.objectStore(store);
+        const operation = write ? objectStore.put(write.value, key) : objectStore.get(key);
+        operation.onsuccess = () => { result = operation.result; };
+        operation.onerror = () => finish(new Error(`IndexedDB fixture request failed: ${operation.error?.message}`));
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+  }), { store, key, write });
+}
+
+async function readWebDocument(page: Page, store: WebStore, key: string): Promise<WebDocument> {
+  const text = await webRecord(page, store, key);
+  if (typeof text !== 'string') throw new Error(`Missing or non-string web fixture: ${store}/${key}`);
+  const value: unknown = JSON.parse(text);
+  return checkedWebDocument(value, store);
+}
+
+async function writeWebDocument(page: Page, store: WebStore, key: string, document: WebDocument): Promise<void> {
+  checkedWebDocument(document, store);
+  await webRecord(page, store, key, { value: JSON.stringify(document) });
+}
+
+function schema3Document(current: WebDocument): WebDocument {
+  checkedWebDocument(current, current.kind === 'preset' ? 'presets' : 'storage');
+  if (current.schema !== 4) throw new Error('Expected an actual current save');
+  if (current.kind === 'project' && !record(current.state.compareOther)) throw new Error('Missing historical hidden setup');
+  const older = structuredClone(current);
+  older.schema = 3;
+  for (const [left, right] of inputPairs) {
+    if (!Object.hasOwn(older.parameters, left)) throw new Error(`Missing Input source ${left}`);
+    delete older.parameters[right];
+    if (older.state.compareOther) {
+      if (!Object.hasOwn(older.state.compareOther, left)) throw new Error(`Missing hidden Input source ${left}`);
+      delete older.state.compareOther[right];
+    }
+  }
+  return older;
+}
+
+function expectHistorical(older: WebDocument, current: WebDocument) {
+  expect(older).toMatchObject({ version: 1, kind: current.kind, schema: 3, plugin: current.plugin });
+  const rightIds: readonly string[] = inputPairs.map(([, right]) => right);
+  expect(older.parameters).toEqual(Object.fromEntries(Object.entries(current.parameters).filter(([id]) => !rightIds.includes(id))));
+  for (const [left, right] of inputPairs) {
+    expect(older.parameters).toHaveProperty(left, current.parameters[left]);
+    expect(older.parameters).not.toHaveProperty(right);
+    if (current.kind === 'project') {
+      expect(older.state.compareOther).toHaveProperty(left, current.state.compareOther?.[left]);
+      expect(older.state.compareOther).not.toHaveProperty(right);
+    }
+  }
+  if (current.kind === 'project') {
+    expect(older.state.compareOther).toEqual(Object.fromEntries(
+      Object.entries(current.state.compareOther!).filter(([id]) => !rightIds.includes(id)),
+    ));
+    expect(older.preset).toEqual(current.preset);
+    expect({ ...older.state, compareOther: current.state.compareOther }).toEqual(current.state);
+  } else expect(older.state).toEqual(current.state);
+  expect({ ...older, schema: current.schema, parameters: current.parameters, state: current.state }).toEqual(current);
+}
+
+const matchingInputs = (left: typeof leftInput | typeof otherInput) => ({
+  ...left, ...Object.fromEntries(inputPairs.map(([id, right]) => [right, left[id]])),
+});
+
+async function committedProject(page: Page, expected: Record<string, unknown>): Promise<WebDocument> {
+  await expect(async () => {
+    expect(await readWebDocument(page, 'storage', projectKey)).toMatchObject(expected);
+  }).toPass({ timeout: 10_000 });
+  return readWebDocument(page, 'storage', projectKey);
+}
+
+async function saveWebPreset(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Save preset', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Save preset', exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  await expect(presetMenu(page, name)).toBeVisible();
+  const project = await committedProject(page, { schema: 4, preset: { source: 'user', name } });
+  if (!record(project.preset) || typeof project.preset.id !== 'string') throw new Error('Missing saved preset ID');
+  const key = project.preset.id;
+  return { key, document: await readWebDocument(page, 'presets', key) };
+}
+
+async function fixturePage(page: Page) {
+  const context = page.context();
+  const url = new URL('migration-fixtures', page.url()).href;
+  await page.close();
+  const storage = await context.newPage();
+  await storage.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Fixture storage</title>' }));
+  await storage.goto(url);
+  return storage;
+}
+
+async function expectLeftControls(page: Page, left: typeof leftInput | typeof otherInput) {
+  await page.getByRole('radiogroup', { name: 'Lower panel', exact: true }).getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Input Boost', exact: true })).toHaveAttribute('aria-pressed', String(left.inputBoost));
+  await expect(page.getByRole('button', { name: 'Input EQ', exact: true })).toHaveAttribute('aria-pressed', String(left.inEq));
+  await expect(page.getByRole('combobox', { name: 'Boost Type', exact: true })).toContainText(left.boostType === 't808' ? 'T808' : 'Treble Boost');
+  await expect(page.getByRole('radiogroup', { name: 'EQ Type', exact: true }).getByRole('radio', {
+    name: left.inEqType === 'lowShelf' ? 'Low Shelf' : 'High Shelf', exact: true,
+  })).toHaveAttribute('aria-checked', 'true');
+  for (const [label, value] of [
+    ['Boost Level', left.boostLevel], ['EQ Frequency', left.inEqFreq], ['EQ Q', left.inEqQ],
+    ['EQ Gain', left.inEqGain], ['Low Cut', left.inLowCut], ['High Cut', left.inHighCut], ['Definition', left.definition],
+  ] as const) {
+    expect(Number(await page.getByRole('slider', { name: label, exact: true }).getAttribute('aria-valuenow')), label).toBeCloseTo(value, 3);
+  }
+}
+
+test('the built web application migrates a schema 3 user preset', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto('./');
+  const historical = await saveWebPreset(page, 'Historical Web Input');
+  const asymmetric = await saveWebPreset(page, 'Independent Web Input');
+  const source = structuredClone(historical.document);
+  Object.assign(source.parameters, leftInput);
+  const older = schema3Document(source);
+  expectHistorical(older, source);
+  expect(older.parameters).toMatchObject(leftInput);
+  const independent = structuredClone(asymmetric.document);
+  Object.assign(independent.parameters, otherInput, rightInput);
+  const storage = await fixturePage(page);
+  await writeWebDocument(storage, 'presets', historical.key, older);
+  await writeWebDocument(storage, 'presets', asymmetric.key, independent);
+  expect(await readWebDocument(storage, 'presets', historical.key)).toEqual(older);
+  await storage.goto('./');
+  await storage.getByRole('button', { name: /^Preset menu: / }).click();
+  await expect(storage.getByRole('menuitem', { name: 'Historical Web Input', exact: true })).toBeVisible();
+  await storage.getByRole('menuitem', { name: 'Independent Web Input', exact: true }).click();
+  await expect(presetMenu(storage, 'Independent Web Input')).toBeVisible();
+  await committedProject(storage, { schema: 4, parameters: { ...otherInput, ...rightInput } });
+  await presetMenu(storage, 'Independent Web Input').click();
+  await storage.getByRole('menuitem', { name: 'Historical Web Input', exact: true }).click();
+  await expect(presetMenu(storage, 'Historical Web Input')).toBeVisible();
+  await expectLeftControls(storage, leftInput);
+  const verified = await saveWebPreset(storage, 'Verified Historical Input');
+  expect(verified.document).toMatchObject({ version: 1, kind: 'preset', schema: 4, parameters: matchingInputs(leftInput) });
+  const unchanged = await readWebDocument(storage, 'presets', historical.key);
+  expect(unchanged).toEqual(older);
+  await test.info().attach('historical-preset-readback', {
+    contentType: 'application/json', body: JSON.stringify({ source: unchanged, recalled: verified.document }, null, 2),
+  });
+});
+
+test('the built web application migrates the saved session and hidden comparison', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await page.getByRole('radiogroup', { name: 'Compare A/B', exact: true }).getByRole('radio', { name: 'B', exact: true }).click();
+  await page.getByRole('button', { name: /^Preset menu: / }).click();
+  await page.getByRole('menuitem', { name: 'Singing Lead', exact: true }).click();
+  const current = await committedProject(page, {
+    schema: 4, preset: { id: 'lead' }, state: { compareSide: 'b', compareOther: { preset: { id: 'clean' } } },
+  });
+  Object.assign(current.parameters, otherInput);
+  Object.assign(current.state.compareOther!, leftInput);
+  const older = schema3Document(current);
+  expectHistorical(older, current);
+  const storage = await fixturePage(page);
+  await writeWebDocument(storage, 'storage', projectKey, older);
+  expect(await readWebDocument(storage, 'storage', projectKey)).toEqual(older);
+  await storage.goto('./');
+  const compare = storage.getByRole('radiogroup', { name: 'Compare A/B', exact: true });
+  await expect(compare.getByRole('radio', { name: 'B', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(presetMenu(storage, 'Singing Lead, modified')).toBeVisible();
+  await expectLeftControls(storage, otherInput);
+  // Cab is outside both A/B snapshots; its edit identifies a newly committed schema-4 project.
+  const cab = storage.getByRole('button', { name: 'Cab', exact: true });
+  await cab.click();
+  const migrated = await committedProject(storage, {
+    schema: 4, parameters: { ...matchingInputs(otherInput), cab: !current.parameters.cab },
+    state: { compareSide: 'b', compareOther: matchingInputs(leftInput) },
+  });
+  expect(migrated.parameters).toEqual({ ...older.parameters, ...matchingInputs(otherInput), cab: !current.parameters.cab });
+  expect(migrated.state).toEqual({ ...older.state, compareOther: { ...older.state.compareOther, ...matchingInputs(leftInput) } });
+  expect(migrated.preset).toEqual(older.preset);
+  await compare.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(presetMenu(storage, 'Clean Rhythm, modified')).toBeVisible();
+  await expectLeftControls(storage, leftInput);
+  await committedProject(storage, {
+    schema: 4, preset: { id: 'clean' }, parameters: matchingInputs(leftInput),
+    state: { compareSide: 'a', compareOther: { ...matchingInputs(otherInput), preset: { id: 'lead' } } },
+  });
+  await compare.getByRole('radio', { name: 'B', exact: true }).click();
+  await expect(presetMenu(storage, 'Singing Lead, modified')).toBeVisible();
+  await committedProject(storage, { schema: 4, parameters: matchingInputs(otherInput), state: { compareSide: 'b', compareOther: matchingInputs(leftInput) } });
+  await storage.reload();
+  await expect(presetMenu(storage, 'Singing Lead, modified')).toBeVisible();
+  await expectLeftControls(storage, otherInput);
+  await expect(compare.getByRole('radio', { name: 'B', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await cab.click();
+  const reloaded = await committedProject(storage, {
+    schema: 4, parameters: { ...matchingInputs(otherInput), cab: current.parameters.cab },
+    state: { compareSide: 'b', compareOther: matchingInputs(leftInput) },
+  });
+  expect(reloaded).toEqual({ ...migrated, parameters: { ...migrated.parameters, cab: current.parameters.cab } });
+  await test.info().attach('historical-project-readback', {
+    contentType: 'application/json', body: JSON.stringify({ migrated, reloaded }, null, 2),
+  });
+});
+
+test('web migration fixtures contain only historical Input members', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto('./');
+  const saved = await saveWebPreset(page, 'Web Fixture Source');
+  await page.getByRole('radiogroup', { name: 'Compare A/B', exact: true }).getByRole('radio', { name: 'B', exact: true }).click();
+  const current = await committedProject(page, { schema: 4, state: { compareSide: 'b', compareOther: { preset: { id: saved.key } } } });
+  Object.assign(current.parameters, otherInput);
+  Object.assign(current.state.compareOther!, leftInput);
+  const sourcePreset = structuredClone(saved.document);
+  Object.assign(sourcePreset.parameters, leftInput);
+  const historicalPreset = schema3Document(sourcePreset);
+  const historicalProject = schema3Document(current);
+  expectHistorical(historicalPreset, sourcePreset);
+  expectHistorical(historicalProject, current);
+  expect(historicalPreset.parameters).toMatchObject(leftInput);
+  expect(historicalProject.parameters).toMatchObject(otherInput);
+  expect(historicalProject.state.compareOther).toMatchObject(leftInput);
+  expect(current.schema).toBe(4);
+  expect(sourcePreset.schema).toBe(4);
+  for (const [, right] of inputPairs) {
+    expect(current.parameters).toHaveProperty(right);
+    expect(current.state.compareOther).toHaveProperty(right);
+    expect(sourcePreset.parameters).toHaveProperty(right);
+  }
+  const storage = await fixturePage(page);
+  await writeWebDocument(storage, 'presets', saved.key, historicalPreset);
+  await writeWebDocument(storage, 'storage', projectKey, historicalProject);
+  expect(await readWebDocument(storage, 'presets', saved.key)).toEqual(historicalPreset);
+  expect(await readWebDocument(storage, 'storage', projectKey)).toEqual(historicalProject);
+  await expect(readWebDocument(storage, 'presets', 'Missing fixture')).rejects.toThrow(/missing/i);
+  await expect(readWebDocument(storage, 'storage', 'wrong key')).rejects.toThrow(/store or key/);
+  for (const invalid of [
+    42, '{', JSON.stringify({}), JSON.stringify({ ...saved.document, version: 99 }),
+    JSON.stringify({ ...saved.document, kind: 'project' }),
+    JSON.stringify({ ...saved.document, schema: 2 }),
+    JSON.stringify({ ...saved.document, plugin: { id: 'other.plugin', version: '1' } }),
+    JSON.stringify({ ...saved.document, parameters: {} }),
+  ]) {
+    await webRecord(storage, 'presets', saved.key, { value: invalid });
+    await expect(readWebDocument(storage, 'presets', saved.key)).rejects.toThrow();
+  }
+  const incomplete = structuredClone(current);
+  delete incomplete.state.compareOther!.inEqFreq;
+  expect(() => schema3Document(incomplete)).toThrow(/hidden setup/);
+  const missingSource = structuredClone(sourcePreset);
+  delete missingSource.parameters.inEqFreq;
+  expect(() => schema3Document(missingSource)).toThrow(/Input source/);
+  await expect(writeWebDocument(storage, 'storage', projectKey, incomplete)).rejects.toThrow(/hidden setup/);
+  await writeWebDocument(storage, 'presets', saved.key, historicalPreset);
+  // Abort a real request, rather than supplying a successful fake IndexedDB result.
+  await storage.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      this.transaction.abort();
+      return request;
+    };
+  });
+  await expect(readWebDocument(storage, 'presets', saved.key)).rejects.toThrow(/abort/i);
+  await storage.reload();
+  expect(await readWebDocument(storage, 'presets', saved.key)).toEqual(historicalPreset);
 });
