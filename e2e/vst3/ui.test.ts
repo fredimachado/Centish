@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 
 const editorSizes = [
-  [900, 540], [1200, 720], [1500, 900], [1800, 1080],
-  [2100, 1260], [2400, 1440], [3000, 1800], [3600, 2160],
+  [900, 576], [1200, 768], [1500, 960], [1800, 1152],
+  [2100, 1344], [2400, 1536], [3000, 1920], [3600, 2304],
 ] as const;
 
 test('page icons and radio focus remain usable at supported sizes', async () => {
@@ -126,12 +126,17 @@ test('Input selection and copy controls fit and respond at supported sizes', asy
         await expect(knob).toHaveValueText('12.0 dB');
         await knob.press('ArrowUp');
         await expect.poll(async () => (await plugin.parameter(`Boost Level${suffix}`).get()).plain).toBeGreaterThan(12);
+        // L | R shares the editing bar with the copies: same centre line, not stretched to the bar.
+        const selector = await plugin.getByRole('radiogroup', { name: 'Input side', exact: true }).getBounds();
+        const radio = await plugin.getByRole('radio', { name: side, exact: true }).getBounds();
         for (const label of ['Copy L to R', 'Copy R to L']) {
           const button = plugin.getByRole('button', { name: label, exact: true });
           const box = await button.getBounds();
+          expect(Math.abs(radio.y + radio.height / 2 - box.y - box.height / 2)).toBeLessThanOrEqual(1);
+          expect(selector.height).toBeLessThan(box.height + 12);
           expect(Math.abs(box.width - 110)).toBeLessThanOrEqual(1);
           expect(box.y).toBeGreaterThan(332);
-          expect(box.y + box.height).toBeLessThan(644);
+          expect(box.y + box.height).toBeLessThan(692);
           await button.click();
         }
       }
@@ -141,7 +146,7 @@ test('Input selection and copy controls fit and respond at supported sizes', asy
 
 test('the editor opens at its design size and accepts every Live scale', async () => {
   const plugin = await launchPlugin({ scale: 1 });
-  expect(await plugin.openEditor({ scale: 1 })).toMatchObject({ width: 1200, height: 720, scale: 1 });
+  expect(await plugin.openEditor({ scale: 1 })).toMatchObject({ width: 1200, height: 768, scale: 1 });
   for (const [width, height] of editorSizes) {
     expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height, scale: 1 });
   }
@@ -150,12 +155,12 @@ test('the editor opens at its design size and accepts every Live scale', async (
 test('editor constraints reject sizes beyond both limits', async () => {
   const descriptor: unknown = JSON.parse(await readFile('.soundor/generated/runtimes/vst3/descriptor.json', 'utf8'));
   expect.soft(descriptor).toMatchObject({ editor: {
-    width: 1200, height: 720, minWidth: 900, minHeight: 540, maxWidth: 3600, maxHeight: 2160,
+    width: 1200, height: 768, minWidth: 900, minHeight: 576, maxWidth: 3600, maxHeight: 2304,
     scale: true, keepAspectRatio: true,
   } });
   const plugin = await launchPlugin({ scale: 1 });
-  expect.soft(await plugin.host.resizeEditor(800, 480)).toMatchObject({ width: 900, height: 540 });
-  expect.soft(await plugin.host.resizeEditor(4000, 2400)).toMatchObject({ width: 3600, height: 2160 });
+  expect.soft(await plugin.host.resizeEditor(800, 480)).toMatchObject({ width: 900, height: 576 });
+  expect.soft(await plugin.host.resizeEditor(4000, 2400)).toMatchObject({ width: 3600, height: 2304 });
 }, 120_000);
 
 test('all editor rows and both lower pages fit the design', async () => {
@@ -166,14 +171,14 @@ test('all editor rows and both lower pages fit the design', async () => {
     const tree = await plugin.driver.getTree();
     const root = tree.nodes.find(node => node.parent === null && node.children.length === 1);
     const app = tree.nodes.find(node => node.ref.id === root?.children[0]);
-    expect(app?.bounds).toEqual({ x: 0, y: 0, width: 1200, height: 720 });
+    expect(app?.bounds).toEqual({ x: 0, y: 0, width: 1200, height: 768 });
     const rows = app?.children.map(id => tree.nodes.find(node => node.ref.id === id)?.bounds);
     expect(rows).toEqual([
       { x: 0, y: 0, width: 1200, height: 88 },
       { x: 0, y: 88, width: 1200, height: 48 },
       { x: 0, y: 136, width: 1200, height: 196 },
-      { x: 0, y: 332, width: 1200, height: 312 },
-      { x: 0, y: 644, width: 1200, height: 76 },
+      { x: 0, y: 332, width: 1200, height: 360 },
+      { x: 0, y: 692, width: 1200, height: 76 },
     ]);
     for (const node of tree.nodes.filter(node => node.visible)) {
       let ancestor = node;
@@ -190,9 +195,12 @@ test('all editor rows and both lower pages fit the design', async () => {
     }
     // Slider tracks extend past their internal travel box; compare composed siblings, not those internals.
     const lower = tree.nodes.find(node => node.ref.id === app?.children[3]);
-    const pageContent = tree.nodes.find(node => node.ref.id === lower?.children.at(-1));
+    const pageView = tree.nodes.find(node => node.ref.id === lower?.children.at(-1));
+    // Input: the page holds one frame, the L | R bar above a row of Input Boost and Input EQ.
+    const frame = page === 'Input' ? tree.nodes.find(node => node.ref.id === pageView?.children[0]) : undefined;
+    const pageContent = page === 'Input' ? tree.nodes.find(node => node.ref.id === frame?.children.at(-1)) : pageView;
     const eqContent = page === 'Input' ? tree.nodes.find(node => node.ref.id === pageContent?.children.at(-1)) : undefined;
-    for (const [parent, gap] of [[pageContent, page === 'Amp' ? 64 : 32], [eqContent, 32]] as const) {
+    for (const [parent, gap] of [[pageContent, page === 'Amp' ? 32 : 24], [eqContent, 32]] as const) {
       if (!parent) continue;
       const children = parent.children.map(id => tree.nodes.find(node => node.ref.id === id)!);
       for (let index = 1; index < children.length; index++) {

@@ -14,7 +14,8 @@ export default defineConfig({
     // Chromium's fake capture device (a periodic beep) stands in for a microphone.
     launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // Room for the editor at its default 1200 × 768, so it draws at 100%.
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 768 } } }],
   webServer: {
     command: 'node tools/serve-web.mjs 4174 Centish',
     url: 'http://localhost:4174/Centish/',

@@ -1,6 +1,6 @@
 import { Knob, Plot, SegmentedControl, Toggle, formatters } from '@soundor/components';
 import { useKnob } from '@soundor/components/headless';
-import { StyleSheet, Text, View, useParameter } from '@soundor/react';
+import { StyleSheet, View, useParameter } from '@soundor/react';
 import { useEffect, useMemo, type JSX } from 'react';
 import { inputSides, type InputSide, type SelectedInput } from './input-sides';
 
@@ -99,9 +99,8 @@ function useInputResponse(input: SelectedInput): InputResponse {
   }, [enabled, inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition]);
 }
 
-export function InputEqPanel({ side, double, inactive }: {
+export function InputEqPanel({ side, inactive }: {
   readonly side: InputSide;
-  readonly double: boolean;
   readonly inactive: boolean;
 }): JSX.Element {
   const input = inputSides[side];
@@ -119,8 +118,6 @@ export function InputEqPanel({ side, double, inactive }: {
       <View style={[styles.controls, inactive && styles.inactiveControls]}>
         <View style={styles.headerRow}>
           <Toggle parameter={input.inEq} label="Input EQ" accessibilityLabel={input.inEq.info.label} color={inactive ? 'neutral' : 'lime'} style={styles.toggle} />
-        </View>
-        <View style={styles.headerRow}>
           <SegmentedControl
             parameter={input.inEqType}
             size="sm"
@@ -209,9 +206,6 @@ export function InputEqPanel({ side, double, inactive }: {
             onWheel={qWheel.handlers.onWheel}
           />
         </Plot>
-        <View style={styles.inactiveSlot}>
-          {!double && <Text style={styles.inactiveText}>Right input is inactive until Double is on.</Text>}
-        </View>
       </View>
     </View>
   );
@@ -219,8 +213,6 @@ export function InputEqPanel({ side, double, inactive }: {
 
 const styles = StyleSheet.create({
   plotColumn: { width: PLOT_WIDTH },
-  inactiveSlot: { height: 24, marginTop: 8, justifyContent: 'center' },
-  inactiveText: { fontSize: 11, color: '#485047', textAlign: 'center' },
   inactiveControls: { opacity: 0.8 },
   root: {
     flex: 1,
