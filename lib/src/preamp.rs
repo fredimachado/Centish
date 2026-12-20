@@ -145,15 +145,17 @@ impl Preamp {
         self.other = other;
         self.applied = None;
         let curve = Curve::shared();
-        for (valve, plate) in [
-            (&mut self.v1a, 150e3),
-            (&mut self.v1b, 100e3),
-            (&mut self.v3a, 82.5e3),
-            (&mut self.v3b, 274e3),
-            (&mut self.v2a, 100e3),
-            (&mut self.v2b, 100e3),
+        // The lead stages can drive V2A in and out of cutoff as a chord
+        // beats. A wider knee here eases the bursts of upper harmonics.
+        for (valve, plate, knee) in [
+            (&mut self.v1a, 150e3, 0.6),
+            (&mut self.v1b, 100e3, 0.6),
+            (&mut self.v3a, 82.5e3, 0.6),
+            (&mut self.v3b, 274e3, 0.6),
+            (&mut self.v2a, 100e3, 1.6),
+            (&mut self.v2b, 100e3, 0.6),
         ] {
-            valve.prepare(curve, SUPPLY, plate);
+            valve.prepare(curve, SUPPLY, plate, knee);
             valve.set_cathode(1500., 15e-6, 0., rate);
         }
         self.v2a.set_cathode(1500., 0., 0., rate);

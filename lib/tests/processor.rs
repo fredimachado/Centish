@@ -173,7 +173,79 @@ fn default_sound_is_centred_and_reports_levels() {
     );
 }
 
+#[test]
+fn quiet_power_chord_keeps_its_body_without_a_burst_of_high_harmonics() {
+    // Only low partials at the input. Measure the distortion products on the
+    // chord's 40 Hz grid over four whole periods, after the amp settles.
+    for rate in [44100, 48000, 96000] {
+        let n = rate / 10;
+        let mut x = vec![0.; 3 * n];
+        for (hz, level) in [
+            (80., 0.01),
+            (120., 0.006),
+            (160., 0.005),
+            (240., -0.012),
+            (400., 0.004),
+            (480., -0.005),
+        ] {
+            x = sum(&x, &sine(rate as f32, hz, level, x.len()));
+        }
+        let mut amp = TestProcessor::<PluginProcessor>::new()
+            .sample_rate(rate as f64)
+            .parameter("oversampling", 2.)
+            .parameter("gate", -90.)
+            .build();
+        let out = amp.process(&[x]);
+        let tail = &out[0][2 * n..];
+        let highs = (50..=125)
+            .map(|k| tone(tail, rate as f32, (40 * k) as f32).powi(2))
+            .sum::<f32>();
+        let level = rms(tail);
+        let ratio = 10. * (highs / (2. * level * level)).log10();
+        assert!(
+            level > 0.06 && ratio < -52.,
+            "{rate}: rms {level}, highs {ratio} dB"
+        );
+    }
+}
+
 const GATES: [f64; 3] = [-90., -40., -20.];
+
+#[test]
+fn full_lead_drive_softens_fizz_between_picks() {
+    let rate = 44100;
+    let n = rate / 10;
+    let mut x = vec![0.; n * 24];
+    for (hz, level) in [(80., 0.01), (120., 0.008), (240., -0.012), (480., -0.004)] {
+        x = sum(&x, &sine(rate as f32, hz, level, x.len()));
+    }
+    let pick = sine(rate as f32, 3000., 0.03, n);
+    for start in [0, 23 * n] {
+        for (y, p) in x[start..].iter_mut().zip(&pick) {
+            *y += p;
+        }
+    }
+    let mut amp = TestProcessor::<PluginProcessor>::new()
+        .sample_rate(rate as f64)
+        .parameter("leadDrive", 10.)
+        .parameter("treble", 8.5)
+        .parameter("oversampling", 2.)
+        .parameter("gate", -90.)
+        .build();
+    let out = amp.process(&[x]);
+    let y = &out[0];
+    let early = &y[5 * n..6 * n];
+    let late = &y[22 * n..23 * n];
+    let highs = |s: &[f32]| {
+        (50..=125)
+            .map(|k| tone(s, rate as f32, (40 * k) as f32).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    };
+    assert!(rms(late) > 0.7 * rms(early));
+    assert!(highs(early) > 0.005 && highs(late) < 0.35 * highs(early));
+    assert!(highs(&y[23 * n..]) > 0.7 * highs(&y[..n]));
+}
 
 #[test]
 fn all_layouts_handle_silence_and_double_at_variable_block_sizes() {

@@ -1,5 +1,15 @@
 # Gate: design and reference numbers
 
+## Sustain and retriggering
+
+The original design below covers individual notes. On a sustained chord, the strings can beat slowly enough that even the 20 ms peak window follows their swells. The expander then makes those swells louder.
+
+Once a note reaches the threshold, the gate uses a 30 ms release inside the knee and holds the gain against small rises. It opens normally at the threshold. A softer pick can also retrigger it when the peak exceeds both 1.5 times the input level corresponding to the held gain and 1.25 times the 12 ms average of recent peaks. This second check keeps a slowly returning chord from triggering a new attack. A very soft new note can therefore stay attenuated during a fade. Lower Gate if you want those notes to pass.
+
+A recent peak below half the bottom of the knee restores the 6 ms release for mutes. The gate remembers that the chord was fading through short gaps. Half a second below the knee or a move of the Gate knob clears that history. The 0.25 ms attack, Off setting and static gain curve are unchanged.
+
+## Original design
+
 This is the reference for adding a noise gate control to Centish. It holds the detector, the gain curve, the timing and the numbers a test can check. Researched on 2026-12-20.
 
 ## What the feature is
@@ -97,7 +107,7 @@ guitar = input * gain
 
 `rise` stays at 0.25 ms. `fall` drops from 12 ms to 6 ms. Its other job was to smooth the wobble, and the window removes the wobble.
 
-Nothing switches, so there is no chatter to cure and no need for separate opening and closing thresholds. The gain is a smooth function of the envelope.
+These are the original fixed timings. See [Sustain and retriggering](#sustain-and-retriggering) for the release and hysteresis used on a fading chord.
 
 The curve at rest, with the level given against the threshold:
 
@@ -212,8 +222,6 @@ Two of the five detect on the guitar and turn down the amp's output. Hardware do
 ## Left for later
 
 **Acting after the valves.** A gate on the guitar is heard through the amp's compression. The valves hold the level up while the guitar falls, then let go all at once. A gain after the valves fades by exactly what it says. It would need the gain delayed to match the second voice, which plays late on purpose, and it would leave the valves fed with noise, so the amp would no longer return to exact zeros on its own. Centish's amp has no noise of its own to hide, which is the usual reason for doing it.
-
-**A release that adapts.** ISP's Decimator patents describe a release that is fast after an abrupt stop and slow on a sustained note. One compares a fast envelope with a slow one and shortens the release only when the fast one drops more than 6 dB under the slow one. This is the cure for a gate that cuts sustain, and it would let the threshold sit higher. It needs tuning by ear that a fixed gate does not.
 
 **Filtering the detector.** A high-pass on what the detector hears would make it ignore mains hum. I found no published corner for guitar, and a filter there delays the opening.
 

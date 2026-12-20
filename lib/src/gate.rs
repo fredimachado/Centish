@@ -11,6 +11,11 @@ pub(crate) struct Gate {
     gain: f32,
     rise: f32,
     fall: f32,
+    tail_fall: f32,
+    sustain_left: usize,
+    baseline: f32,
+    follow: f32,
+    threshold: f32,
     decay: f32,
 }
 
@@ -19,6 +24,8 @@ impl Gate {
         self.span = ((0.0025 * rate).round() as usize).max(1);
         self.rise = approach(rate, 0.00025);
         self.fall = approach(rate, 0.006);
+        self.tail_fall = approach(rate, 0.030);
+        self.follow = approach(rate, 0.012);
         self.decay = 1. - approach(rate, 0.008);
         self.reset();
     }
@@ -29,6 +36,9 @@ impl Gate {
         self.count = 0;
         self.envelope = 0.;
         self.gain = 0.;
+        self.sustain_left = 0;
+        self.baseline = 0.;
+        self.threshold = 0.;
     }
 
     pub(crate) fn tick(&mut self, input: f32, threshold: f32) -> f32 {
@@ -44,17 +54,39 @@ impl Gate {
         if self.envelope < 1e-15 {
             self.envelope = 0.;
         }
-        let open = if threshold == 0. {
+        let floor = (3. / 11.) * threshold;
+        let width = (8. / 11.) * threshold;
+        let open = if self.envelope >= threshold {
             1.
         } else {
-            ((self.envelope - (3. / 11.) * threshold) / ((8. / 11.) * threshold)).clamp(0., 1.)
+            ((self.envelope - floor) / width).clamp(0., 1.)
         };
-        self.gain += (open - self.gain)
-            * if open > self.gain {
-                self.rise
-            } else {
-                self.fall
-            };
+
+        // A soft pick must clear the held gain by 3.5 dB and rise sharply
+        // above the 12 ms average. Slow swells can clear the first test alone.
+        let pick = recent > 1.5 * (floor + width * self.gain) && recent > 1.25 * self.baseline;
+        self.baseline += self.follow * (recent.max(floor) - self.baseline);
+        if self.baseline < 1e-15 {
+            self.baseline = 0.;
+        }
+        // Remember the tail through short gaps, even though a mute still
+        // closes fast. After half a second below the knee, start fresh.
+        if threshold == 0. || threshold != self.threshold || (recent < threshold && pick) {
+            self.sustain_left = 0;
+        } else if recent >= threshold || (self.sustain_left > 0 && recent >= floor) {
+            self.sustain_left = 200 * self.span;
+        } else {
+            self.sustain_left = self.sustain_left.saturating_sub(1);
+        }
+        self.threshold = threshold;
+        let speed = if self.sustain_left > 0 && recent >= 0.5 * floor && open < 1. {
+            if open > self.gain { 0. } else { self.tail_fall }
+        } else if open > self.gain {
+            self.rise
+        } else {
+            self.fall
+        };
+        self.gain += (open - self.gain) * speed;
         if self.gain < 1e-12 {
             self.gain = 0.;
         }
@@ -333,6 +365,62 @@ mod tests {
                     "rate {rate} hz {hz}: 0.9->0.1 took {ms:.2} ms, want 429 ± 8 ms"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_swell_in_the_tail_does_not_reopen_the_gate_but_a_pick_does() {
+        for rate in RATES {
+            let mut gate = Gate::default();
+            gate.prepare(rate);
+            let threshold = linear(-40.);
+            let mut play = |relative_db: f32, seconds: f32| {
+                let peak = threshold * linear(relative_db);
+                for i in 0..(rate * seconds).round() as usize {
+                    let t = i as f64 / f64::from(rate);
+                    gate.tick(peak * (TAU * 80. * t).sin() as f32, threshold);
+                }
+                gate.gain()
+            };
+            play(6., 0.1);
+            let low = play(-8., 0.4);
+            let swell = play(-5.5, 0.5);
+            assert!((0.14..0.21).contains(&low), "{rate}: {low}");
+            assert!(swell <= low + 0.001, "{rate}: {low} -> {swell}");
+            assert!(play(-3., 0.0125) > 0.55, "{rate}: missed soft pick");
+            for _ in 0..(0.001 * rate) as usize {
+                gate.tick(0.1, threshold);
+            }
+            assert!(gate.gain() > 0.97, "{rate}: missed loud pick");
+        }
+    }
+
+    #[test]
+    fn a_quiet_return_after_a_short_gap_needs_a_new_attack() {
+        for rate in RATES {
+            let threshold = linear(-40.);
+            let mut gate = Gate::default();
+            gate.prepare(rate);
+            for _ in 0..(rate * 0.1) as usize {
+                gate.tick(0.1, threshold);
+            }
+            for _ in 0..(rate * 0.3) as usize {
+                gate.tick(0., threshold);
+            }
+            // The same chord swells back into the knee over 250 ms.
+            for i in 0..(rate * 0.25) as usize {
+                let t = i as f64 / f64::from(rate);
+                gate.tick(
+                    threshold * (2.4 * t * (TAU * 80. * t).sin()) as f32,
+                    threshold,
+                );
+                assert_eq!(gate.gain(), 0., "{rate}: reopened at {t}");
+            }
+            // A distinct pick still gets through below the full-open threshold.
+            for _ in 0..(rate * 0.002) as usize {
+                gate.tick(0.85 * threshold, threshold);
+            }
+            assert!(gate.gain() > 0.75, "{rate}: missed pick");
         }
     }
 

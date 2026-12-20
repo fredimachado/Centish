@@ -15,8 +15,6 @@ pub const MU: f64 = 100.;
 const PER_MU: f64 = 1. / MU;
 const K: f64 = 2. / 1060.;
 const EXPONENT: f64 = 1.4;
-/// Width in volts of the bend into cutoff.
-const KNEE: f64 = 0.6;
 /// The grid draws current above this grid to cathode voltage, rising with
 /// the square of the excess: about 0.2 mA at +0.5 V and 0.6 mA at +1 V.
 const GRID_ON: f64 = -0.3;
@@ -94,6 +92,7 @@ const STILL: f64 = 1e-14;
 #[derive(Clone, Copy, Default)]
 pub struct Triode {
     curve: Curve,
+    knee_squared: f64,
     // The supply and the resistor from it to the plate.
     supply: f64,
     feed: f64,
@@ -129,9 +128,11 @@ pub struct Triode {
 
 impl Triode {
     /// `supply` volts reach the plate through `feed` ohms.
-    pub fn prepare(&mut self, curve: Curve, supply: f64, feed: f64) {
+    /// `knee` is the width in volts of the bend into cutoff.
+    pub fn prepare(&mut self, curve: Curve, supply: f64, feed: f64, knee: f64) {
         *self = Self {
             curve,
+            knee_squared: knee * knee,
             supply,
             feed,
             ..Self::default()
@@ -184,7 +185,7 @@ impl Triode {
 
     #[inline]
     fn current(&self, drive: f64) -> f64 {
-        let eased = 0.5 * (drive + (drive * drive + KNEE * KNEE).sqrt());
+        let eased = 0.5 * (drive + (drive * drive + self.knee_squared).sqrt());
         (eased - self.curve.at(self.scale * eased) * self.per_scale) * self.per_slope
     }
 
@@ -237,7 +238,7 @@ mod tests {
     /// A stage from 300 V, working into its plate resistor alone.
     fn stage(plate: f64, cathode: f64, farads: f64) -> Triode {
         let mut t = Triode::default();
-        t.prepare(Curve::shared(), 300., plate);
+        t.prepare(Curve::shared(), 300., plate, 0.6);
         t.set_cathode(cathode, farads, 0., 384_000.);
         t.set_load(plate);
         t.reset();
