@@ -210,7 +210,7 @@ Not known, and chosen here instead:
 
 ### The editor
 
-The editor opens at 1200 × 720 and scales from 900 × 540 to 3600 × 2160. The lower panel's Amp page holds the switches and Graphic EQ; Input holds one editable Input set, an L | R selector and Copy L → R / Copy R → L. Page and editing-side selection are local UI state, not parameters. Selection survives page changes and starts on Left when the editor is recreated.
+The editor opens at 1200 × 768 and scales from 900 × 576 to 3600 × 2304. The lower panel's Amp page holds the switches and Graphic EQ; Input holds one editable Input set in a frame whose header bar carries the L | R selector and Copy L → R / Copy R → L, since they apply to Input Boost and Input EQ alike. Page and editing-side selection are local UI state, not parameters. Selection survives page changes and starts on Left when the editor is recreated.
 
 Input has six EQ knobs, Frequency, Q, Gain, Low Cut, High Cut and Definition, plus the type selector and Input EQ switch. Copying either direction changes exactly the destination's eleven boost and EQ values as one undoable edit. With Double off, only Left is heard; Right stays stored, visibly inactive and editable, including from the keyboard.
 

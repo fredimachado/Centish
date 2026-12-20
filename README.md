@@ -62,7 +62,7 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 
 ## Dial in the sound
 
-The editor opens at 1200 × 720 and scales from 900 × 540 to 3600 × 2160. The lower panel has **Amp** and **Input** pages. Amp has a five-band Graphic EQ icon with handles approximately at the default slider positions; Input has a diagonal mono guitar plug and looped cable.
+The editor opens at 1200 × 768 and scales from 900 × 576 to 3600 × 2304. The lower panel has **Amp** and **Input** pages. Amp has a five-band Graphic EQ icon with handles approximately at the default slider positions; Input has a diagonal mono guitar plug and looped cable.
 
 | Control | Default | What to listen for |
 | --- | --- | --- |
@@ -101,7 +101,7 @@ The default bus takes a mono guitar and sends the first voice to both outputs wh
 
 ### Left and Right Input
 
-On the **Input** page, **L | R** selects which complete Input set you edit: Input Boost, Boost Type, Boost Level, Input EQ, EQ Type, EQ Frequency, EQ Q, EQ Gain, Low Cut, High Cut and Definition. The Input rows above give the defaults and ranges for either side. Each side has its own boost and EQ switches; there is no shared master switch. With **Double** off, only Left is heard. Right stays stored and editable, with an inactive appearance and an explanation below the graph.
+On the **Input** page, the editing bar across the top of both sections holds **L | R** and the two copy buttons. **L | R** selects which complete Input set you edit: Input Boost, Boost Type, Boost Level, Input EQ, EQ Type, EQ Frequency, EQ Q, EQ Gain, Low Cut, High Cut and Definition. The Input rows above give the defaults and ranges for either side. Each side has its own boost and EQ switches; there is no shared master switch. With **Double** off, only Left is heard. Right stays stored and editable, with an inactive appearance and an explanation in the editing bar.
 
 **Copy L → R** and **Copy R → L** copy exactly those eleven values to the destination as one undoable edit. The editing selection is local to the editor, survives Amp/Input page changes and starts on Left when the editor is recreated. It is neither saved nor automated. The existing unsuffixed host parameter names control Left; the eleven new Right parameter names carry the ` R` suffix, such as **Input Boost R** and **EQ Q R**. Centish declares 47 parameters.
 

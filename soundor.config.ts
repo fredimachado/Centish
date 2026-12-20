@@ -134,12 +134,12 @@ export default defineSoundorConfig({
   // and Centish Live's Size list scales it, from three quarters to three times.
   editor: {
     width: 1200,
-    height: 720,
+    height: 768,
     resizable: true,
     minWidth: 900,
-    minHeight: 540,
+    minHeight: 576,
     maxWidth: 3600,
-    maxHeight: 2160,
+    maxHeight: 2304,
   },
   // The same amp in the browser: its Rust crate runs as WebAssembly in an
   // AudioWorklet, and web/inputs.ts lists what can feed it.
