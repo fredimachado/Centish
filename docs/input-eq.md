@@ -11,7 +11,7 @@ Seven controls in four sections:
 | Parameter | Kind | Range | Default |
 | --- | --- | --- | --- |
 | Type | choice | Peaking, Low Shelf, High Shelf | Peaking |
-| Frequency | Hz, log | 20 to 20000 | 800 |
+| Frequency | Hz, log | 20 to 20000 | 1000 |
 | Q | log | 0.1 to 10 | 0.707 |
 | Gain | dB | −12 to 12, step 0.1 | 0 |
 | Low Cut | Hz, log | 20 to 1000, with 20 shown as Off | Off |
@@ -22,7 +22,7 @@ Type, Frequency, Q and Gain set one band. Low Cut and High Cut are gentle filter
 
 A classic use is a boost of about 6 dB between 800 Hz and 1 kHz with Q between 1 and 1.4. Played softly it fills the middle that the graphic equaliser scoops. Played hard the valves flatten it and the sound turns scooped again.
 
-The layout and the filter shapes follow an existing amp modeller's input EQ, from its documentation and from a screenshot of its response graph. See [what is known of the reference](#what-is-known-of-the-reference). Every range and default in the table is a design choice, and so is Definition's depth.
+The layout and the filter shapes follow an existing amp modeller's input EQ, from its documentation and from screenshots of its response graph. See [what is known of the reference](#what-is-known-of-the-reference). The defaults are the reference's own, except Low Cut. The reference starts with a Low Cut at 144 Hz. Here it starts at Off, so the default cuts nothing and the amp sounds as it did. Every range is a design choice, and so is Definition's depth.
 
 ## Where it goes
 
@@ -183,7 +183,7 @@ Its documentation says three things that matter here:
 - The band is one filter with several modes, described as going from a bump to a spike and from gentle to extreme shelving. So it has peaking and shelving shapes.
 - Definition is a basic tilt EQ with its tilt point at 1 kHz.
 
-The rest comes from a screenshot of its response graph. It shows Peaking at 800.03 Hz, Q 0.463 and +6.00 dB, Low Cut at 303.8 Hz, High Cut at 20000 Hz and Definition at 0. Its graph runs from 20 Hz to 20 kHz, with grid lines at 200 Hz and 2 kHz.
+The rest comes from two screenshots of its response graph. The first shows Peaking at 800.03 Hz, Q 0.463 and +6.00 dB, Low Cut at 303.8 Hz, High Cut at 20000 Hz and Definition at 0. Its graph runs from 20 Hz to 20 kHz, with grid lines at 200 Hz and 2 kHz.
 
 I read the curve's height in each of 273 pixel columns and fitted models to it.
 
@@ -196,6 +196,8 @@ I read the curve's height in each of 273 pixel columns and fitted models to it.
 With the scale fixed at ±20 dB the first model is never more than 0.22 dB from the curve, which is about two pixels. The steeper high-pass is up to 18 dB out.
 
 So three things are measured: the Low Cut is first order, the peaking filter and its Q follow the cookbook's definition, and the graph spans ±20 dB.
+
+The second screenshot shows the EQ as it starts: Peaking at 1000.0 Hz, Q 0.707 and 0.00 dB, Low Cut at 144.0 Hz, High Cut at 20000 Hz and Definition at 0.00. Frequency, Q and Gain start the same way here. Its curve is the Low Cut alone, and a first-order high-pass at 144 Hz fits it with an RMS error of 0.04 dB. A second-order one misses by 2.7 dB. That Low Cut would take 6.1 dB off the low E at 82 Hz, which is why it is not the default here.
 
 Not known, and chosen here instead:
 
