@@ -592,6 +592,14 @@ function pageSvg(name: 'Amp' | 'Input') {
   return icons[0]!;
 }
 
+// Soundor retains SVG geometry as float32 in both renderers.
+function retainedSvg(value: unknown): unknown {
+  if (typeof value === 'number') return Math.fround(value);
+  if (Array.isArray(value)) return value.map(retainedSvg);
+  if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, retainedSvg(child)]));
+  return value;
+}
+
 // Transcribed from the owner's approved SVG literals, independently of production artwork.
 const approvedAmpShapes = [
   { type: 'path', d: 'M3 2V22', presentation: { strokeWidth: 1.4 } },
@@ -616,7 +624,7 @@ const approvedCable = 'M7.4 13.6L5.2 15.8a3.2 3.2 0 0 0 4.52 4.52L16.8 13.2a2.4 
 
 test('Amp shows the approved five-band EQ above its caption', async () => {
   await render(<App />);
-  expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+  expect(pageSvg('Amp').svgScene?.children).toEqual(retainedSvg(approvedAmpShapes));
   expect(pageRadio('Amp').children.map(node => node.type)).toEqual(['svg', 'text']);
   expect(pageRadio('Amp').style).toMatchObject({ height: 56, alignItems: 'center', justifyContent: 'center', gap: 4 });
 });
@@ -628,10 +636,10 @@ test('Input shows the approved diagonal mono guitar plug and looped cable', asyn
   const group = shapes![0]!;
   expect(group.type).toBe('g');
   if (group.type !== 'g') throw new Error('Missing plug group');
-  expect(group.children).toEqual(approvedPlugShapes);
+  expect(group.children).toEqual(retainedSvg(approvedPlugShapes));
   const matrix = group.presentation?.transform;
   expect(matrix).toHaveLength(6);
-  [Math.SQRT1_2, Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT1_2, 11.5, 9.5].forEach((value, index) => expect(matrix![index]).toBeCloseTo(value, 10));
+  [Math.SQRT1_2, Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT1_2, 11.5, 9.5].forEach((value, index) => expect(matrix![index]).toBeCloseTo(value, 6));
   expect(shapes![1]).toEqual({ type: 'path', d: approvedCable });
 });
 
@@ -648,16 +656,16 @@ test('page icons keep their approved presentation and follow selection', async (
       expect(pageRadio(page).children.find(node => node.type === 'text')?.style).toMatchObject({ color, fontSize: 12, fontWeight: 'bold' });
       expect(icon.accessibility.accessible).toBe(false);
     }
-    expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+    expect(pageSvg('Amp').svgScene?.children).toEqual(retainedSvg(approvedAmpShapes));
   }
 });
 
 test('the Amp icon remains the approved default EQ drawing', async () => {
   await render(<App />); const user = userEvent.setup();
   for (const id of ['eq80', 'eq240', 'eq750', 'eq2200', 'eq6600']) testParameters.set(id, -10);
-  expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+  expect(pageSvg('Amp').svgScene?.children).toEqual(retainedSvg(approvedAmpShapes));
   await user.click(button('Next preset'));
-  expect(pageSvg('Amp').svgScene?.children).toEqual(approvedAmpShapes);
+  expect(pageSvg('Amp').svgScene?.children).toEqual(retainedSvg(approvedAmpShapes));
 });
 
 test('Lower panel has exactly two radios and one Tab stop', async () => {
@@ -666,6 +674,7 @@ test('Lower panel has exactly two radios and one Tab stop', async () => {
   expect(within(lowerPanel()).queryAllByRole('image')).toHaveLength(0);
   expect(within(lowerPanel()).queryAllByRole('button')).toHaveLength(0);
   for (const page of ['Amp', 'Input'] as const) {
+    expect(pageSvg(page).accessibility.accessible).toBe(false);
     await user.click(pageRadio(page));
     expect([pageRadio('Amp'), pageRadio('Input')].filter(node => node.tabStop)).toEqual([pageRadio(page)]);
     screen.getByRole('adjustable', { name: 'Output' }).focus(); await user.tab();

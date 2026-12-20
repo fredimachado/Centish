@@ -10,6 +10,8 @@ const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'L
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
+const retainedSvgAttributes = (rows: string[][]) => rows.map(row => row.map(value => Number.isFinite(Number(value)) ? String(Math.fround(Number(value))) : value));
+
 test('the built web selector renders the approved artwork above both labels', async ({ page }) => {
   await page.goto('./?embed');
   const group = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
@@ -25,7 +27,7 @@ test('the built web selector renders the approved artwork above both labels', as
       await expect(art).toHaveAttribute('fill', 'none'); await expect(art).toHaveAttribute('stroke', 'currentColor');
       await expect(art).toHaveAttribute('stroke-width', '1.5');
       await expect(art).toHaveAttribute('stroke-linecap', 'round'); await expect(art).toHaveAttribute('stroke-linejoin', 'round');
-      const drawing = await viewport.boundingBox(), caption = await radio.getByText(name, { exact: true }).boundingBox();
+      const drawing = await radio.locator('svg').first().boundingBox(), caption = await radio.getByText(name, { exact: true }).boundingBox();
       if (!drawing || !caption) throw new Error('Missing selector layout');
       expect(drawing.y + drawing.height).toBeLessThan(caption.y);
       expect(drawing.width).toBeCloseTo(20, 1); expect(drawing.height).toBeCloseTo(20, 1);
@@ -33,14 +35,14 @@ test('the built web selector renders the approved artwork above both labels', as
       const tags = await art.evaluate(element => Array.from(element.children, child => child.tagName));
       if (name === 'Amp') {
         expect(tags).toEqual(['path', 'rect', 'path', 'rect', 'path', 'rect', 'path', 'rect', 'path', 'rect']);
-        expect(await art.locator(':scope > path').evaluateAll(elements => elements.map(element => [element.getAttribute('d'), element.getAttribute('stroke-width')]))).toEqual([
+        expect(await art.locator(':scope > path').evaluateAll(elements => elements.map(element => [element.getAttribute('d'), element.getAttribute('stroke-width')]))).toEqual(retainedSvgAttributes([
           ['M3 2V22', '1.4'], ['M7.5 2V22', '1.4'], ['M12 2V22', '1.4'], ['M16.5 2V22', '1.4'], ['M21 2V22', '1.4'],
-        ]);
-        expect(await art.locator('rect').evaluateAll(elements => elements.map(element => ['x', 'y', 'width', 'height', 'rx', 'fill', 'stroke'].map(attribute => element.getAttribute(attribute))))).toEqual([
+        ]));
+        expect(await art.locator('rect').evaluateAll(elements => elements.map(element => ['x', 'y', 'width', 'height', 'rx', 'fill', 'stroke'].map(attribute => element.getAttribute(attribute))))).toEqual(retainedSvgAttributes([
           ['1.3', '3.3', '3.4', '2.6', '0.8', 'currentColor', 'none'], ['5.8', '11.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
           ['10.3', '17.1', '3.4', '2.6', '0.8', 'currentColor', 'none'], ['14.8', '15.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
           ['19.3', '5.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
-        ]);
+        ]));
       } else {
         expect(tags).toEqual(['g', 'path']);
         const plug = art.locator(':scope > g');

@@ -7,6 +7,38 @@ const editorSizes = [
   [2100, 1260], [2400, 1440], [3000, 1800], [3600, 2160],
 ] as const;
 
+test('page icons and radio focus remain usable at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  let editingSide = 'L';
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    await plugin.getByRole('adjustable', { name: 'Output', exact: true }).press('Tab');
+    await expect(plugin.getByRole('radio', { name: 'Amp', exact: true })).toHaveFocus();
+    for (const name of ['Input', 'Amp']) {
+      const radio = plugin.getByRole('radio', { name, exact: true });
+      await radio.click({ position: { x: 44, y: 18 } });
+      await expect(radio).toBeChecked(); await expect(radio).toHaveFocus();
+      const node = await radio.getNode(), tree = await plugin.driver.getTree();
+      const children = node.children.map(id => tree.nodes.find(child => child.ref.id === id)!);
+      expect(children.map(child => child.type)).toEqual(['Svg', 'Text']);
+      const icon = children[0]!, caption = children[1]!;
+      expect(Math.abs(icon.bounds.width - 20)).toBeLessThanOrEqual(1);
+      expect(Math.abs(icon.bounds.height - 20)).toBeLessThanOrEqual(1);
+      expect(icon.bounds.y + icon.bounds.height).toBeLessThan(caption.bounds.y);
+      expect(Math.abs(icon.bounds.x + icon.bounds.width / 2 - caption.bounds.x - caption.bounds.width / 2)).toBeLessThan(1);
+      expect(Math.abs(node.bounds.height - 56)).toBeLessThanOrEqual(1);
+    }
+    const amp = plugin.getByRole('radio', { name: 'Amp', exact: true });
+    await amp.press('ArrowLeft'); await expect(plugin.getByRole('radio', { name: 'Input', exact: true })).toHaveFocus();
+    await plugin.getByRole('radio', { name: 'Input', exact: true }).press('Tab');
+    await expect(plugin.getByRole('radio', { name: editingSide, exact: true })).toHaveFocus();
+    await plugin.getByRole('radio', { name: editingSide, exact: true }).press('ArrowRight');
+    editingSide = editingSide === 'L' ? 'R' : 'L';
+    await expect(plugin.getByRole('radio', { name: editingSide, exact: true })).toHaveFocus();
+    await amp.click();
+  }
+}, 120_000);
+
 test('marker wheel remains usable at supported sizes', async () => {
   const plugin = await launchPlugin({ scale: 1 });
   await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
