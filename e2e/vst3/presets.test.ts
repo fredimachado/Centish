@@ -687,10 +687,10 @@ test('saved independent Input settings restore without an editor', async () => {
   await plugin.host.recreate();
   await plugin.host.setState(historicalSession(sessionSchema3B));
   await plugin.openEditor();
-  const bLeft = [...schema3B]; bLeft[0] = 0;
+  const bLeft = [...schema3B]; bLeft[0] = 0; bLeft[2] = 6.5;
   const aLeft = [...schema3A]; aLeft[3] = 0;
   const aRight = [...schema3B]; aRight[0] = 0;
-  const bRight = [...schema3A]; bRight[3] = 0;
+  const bRight = [...schema3A]; bRight[3] = 0; bRight[2] = 21;
   for (const [i, [, , label]] of inputMembers.entries()) {
     await plugin.parameter(label).set({ plain: bLeft[i]! });
     await plugin.parameter(`${label} R`).set({ plain: bRight[i]! });
