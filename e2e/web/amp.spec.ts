@@ -10,6 +10,42 @@ const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'L
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
+test('marker wheel remains usable at supported sizes', async ({ page }) => {
+  test.setTimeout(120_000);
+  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+    await page.setViewportSize({ width, height }); await page.goto('./?embed');
+    await page.getByRole('radio', { name: 'Input', exact: true }).click();
+    for (const side of ['L', 'R']) for (const double of [false, true]) {
+      await page.getByRole('radio', { name: side, exact: true }).click();
+      const toggle = page.getByRole('button', { name: 'Double', exact: true });
+      if ((await toggle.getAttribute('aria-pressed')) !== String(double)) await toggle.click();
+      const suffix = side === 'L' ? '' : ' R';
+      const q = page.getByRole('slider', { name: `EQ Q${suffix}`, exact: true });
+      const marker = page.getByRole('slider', { name: `Input EQ band${suffix}`, exact: true });
+      const before = await q.getAttribute('aria-valuenow');
+      const frequency = await page.getByRole('slider', { name: `EQ Frequency${suffix}`, exact: true }).getAttribute('aria-valuenow');
+      const gain = await page.getByRole('slider', { name: `EQ Gain${suffix}`, exact: true }).getAttribute('aria-valuenow');
+      await marker.hover(); await page.mouse.wheel(0, -10);
+      await expect(q).not.toHaveAttribute('aria-valuenow', before!);
+      const coarse = await q.getAttribute('aria-valuenow');
+      await page.keyboard.down('Shift'); await page.mouse.wheel(0, 1000); await page.keyboard.up('Shift');
+      await expect(q).not.toHaveAttribute('aria-valuenow', coarse!);
+      const final = await q.getAttribute('aria-valuenow');
+      await expect(page.getByRole('slider', { name: `EQ Frequency${suffix}`, exact: true })).toHaveAttribute('aria-valuenow', frequency!);
+      await expect(page.getByRole('slider', { name: `EQ Gain${suffix}`, exact: true })).toHaveAttribute('aria-valuenow', gain!);
+      await expect(page.getByRole('button', { name: `Input EQ${suffix}`, exact: true })).toHaveAttribute('aria-pressed', 'false');
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      await expect(q).toHaveAttribute('aria-valuenow', before!);
+      await page.getByRole('button', { name: 'Redo', exact: true }).click();
+      await expect(q).toHaveAttribute('aria-valuenow', final!);
+      await page.getByRole('button', { name: 'Undo', exact: true }).click();
+      const plot = page.getByRole('img', { name: `Input EQ response${suffix}`, exact: true });
+      await plot.hover({ position: { x: 20, y: 20 } }); await page.mouse.wheel(0, -10);
+      await expect(q).toHaveAttribute('aria-valuenow', before!);
+    }
+  }
+});
+
 test('the response layers remain legible at supported sizes', async ({ page }) => {
   test.setTimeout(120_000);
   for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {

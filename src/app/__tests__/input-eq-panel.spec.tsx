@@ -12,6 +12,160 @@ import * as inputEq from '../input-eq';
 import { createBandController, type BandParameter } from '../input-eq-panel';
 import { inputSides, type SelectedInput } from '../input-sides';
 
+function nextQ(input: SelectedInput, fraction: number) {
+  return input.inEqQ.fromNormalized(Math.max(0, Math.min(1, input.inEqQ.toNormalized(input.inEqQ.get()) + fraction)));
+}
+
+function unrelatedToQ(input: SelectedInput) {
+  return Object.fromEntries(Object.entries(p).filter(([id]) => id !== input.inEqQ.info.id).map(([id, parameter]) => [id, parameter.get()]));
+}
+
+test('marker wheel adjusts only the selected Q like its knob', async () => {
+  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  for (const side of ['left', 'right'] as const) {
+    await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
+    const input = inputSides[side], suffix = side === 'left' ? '' : ' R';
+    for (const deltaY of [-10, 10]) {
+      testParameters.set(input.inEqQ.info.id, 1.5);
+      const unrelated = unrelatedToQ(input), expected = nextQ(input, deltaY < 0 ? 0.01 : -0.01);
+      await user.wheel(screen.getByRole('adjustable', { name: `Input EQ band${suffix}`, exact: true }), { deltaY });
+      expect(input.inEqQ.get()).toBeCloseTo(expected, 5);
+      const markerQ = input.inEqQ.get();
+      expect(unrelatedToQ(input)).toEqual(unrelated);
+      await advanceTime(250);
+      testParameters.set(input.inEqQ.info.id, 1.5);
+      await user.wheel(screen.getByRole('adjustable', { name: `EQ Q${suffix}`, exact: true }), { deltaY });
+      expect(input.inEqQ.get()).toBeCloseTo(markerQ, 5);
+      await advanceTime(250);
+    }
+  }
+});
+
+test('marker wheel uses normalized fine steps and clamps at the endpoints', async () => {
+  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  for (const side of ['left', 'right'] as const) {
+    await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
+    const input = inputSides[side], suffix = side === 'left' ? '' : ' R';
+    const marker = screen.getByRole('adjustable', { name: `Input EQ band${suffix}`, exact: true });
+    const knob = screen.getByRole('adjustable', { name: `EQ Q${suffix}`, exact: true });
+    for (const shiftKey of [false, true]) for (const deltaY of [-1, -1000, 1, 1000]) {
+      testParameters.set(input.inEqQ.info.id, 1.5);
+      const expected = nextQ(input, -Math.sign(deltaY) * (shiftKey ? 0.001 : 0.01));
+      fireEvent(marker, 'wheel', { deltaY, shiftKey });
+      expect(input.inEqQ.get()).toBeCloseTo(expected, 5);
+      await advanceTime(250);
+      testParameters.set(input.inEqQ.info.id, 1.5);
+      fireEvent(knob, 'wheel', { deltaY, shiftKey });
+      expect(input.inEqQ.get()).toBeCloseTo(expected, 5);
+      await advanceTime(250);
+    }
+    for (const normalized of [0, 0.9995, 1, 0.0005]) {
+      testParameters.set(input.inEqQ.info.id, input.inEqQ.fromNormalized(normalized));
+      const deltaY = normalized > 0.5 ? -1000 : 1000;
+      fireEvent(marker, 'wheel', { deltaY });
+      expect(input.inEqQ.get()).toBe(input.inEqQ.fromNormalized(normalized > 0.5 ? 1 : 0));
+      await advanceTime(250);
+    }
+  }
+});
+
+test('marker wheel prefers vertical motion and ignores zero', async () => {
+  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  const marker = bandMarker(), input = inputSides.left;
+  testParameters.set('inEqQ', 1.5); history.clear();
+  const snapshot = history.snapshot();
+  const zero = fireEvent(marker, 'wheel', { deltaX: 0, deltaY: 0 });
+  expect(zero.defaultPrevented).toBe(false);
+  await advanceTime(300);
+  expect(input.inEqQ.get()).toBe(1.5); expect(history.snapshot()).toEqual(snapshot);
+  for (const [deltaX, deltaY, direction] of [[10, -1, 1], [-10, 1, -1], [-10, 0, 1], [10, 0, -1]] as const) {
+    const expected = nextQ(input, direction * 0.01);
+    const event = fireEvent(marker, 'wheel', { deltaX, deltaY });
+    expect(event.defaultPrevented).toBe(true);
+    expect(input.inEqQ.get()).toBeCloseTo(expected, 5);
+    await advanceTime(250);
+  }
+});
+
+test('marker wheel produces one undo step per gesture', async () => {
+  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  for (const side of ['left', 'right'] as const) {
+    await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
+    const input = inputSides[side], suffix = side === 'left' ? '' : ' R';
+    const begin = vi.spyOn(input.inEqQ, 'beginGesture'), end = vi.spyOn(input.inEqQ, 'endGesture');
+    onTestFinished(() => { begin.mockRestore(); end.mockRestore(); });
+    for (const name of [`Input EQ band${suffix}`, `EQ Q${suffix}`]) {
+      testParameters.set(input.inEqQ.info.id, 1.5); history.clear(); begin.mockClear(); end.mockClear();
+      const target = screen.getByRole('adjustable', { name, exact: true });
+      for (let index = 0; index < 3; index++) {
+        await user.wheel(target, { deltaY: -10 });
+        await advanceTime(index === 2 ? 249 : 200);
+        expect(begin).toHaveBeenCalledTimes(1); expect(end).not.toHaveBeenCalled();
+        expect(history.canUndo()).toBe(false);
+      }
+      const final = input.inEqQ.get();
+      expect(final).toBeGreaterThan(1.5);
+      await advanceTime(1); expect(end).toHaveBeenCalledTimes(1);
+      expect(begin).toHaveBeenCalledWith({ history: true });
+      history.undo(); expect(input.inEqQ.get()).toBe(1.5); expect(history.canUndo()).toBe(false);
+      history.redo(); expect(input.inEqQ.get()).toBe(final);
+      await user.wheel(target, { deltaY: 10 }); await advanceTime(250);
+      history.undo(); expect(input.inEqQ.get()).toBe(final); expect(history.canUndo()).toBe(true);
+      history.undo(); expect(input.inEqQ.get()).toBe(1.5); expect(history.canUndo()).toBe(false);
+    }
+  }
+});
+
+test('marker wheel edits stored Q while EQ is off', async () => {
+  const lines = observeMountedLines(); await render(<App />);
+  const user = userEvent.setup(); await openInput(user); seedResponses();
+  for (const side of ['left', 'right'] as const) for (const double of [false, true]) {
+    await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
+    testParameters.set('double', double);
+    const input = inputSides[side]; testParameters.set(input.inEq.info.id, false);
+    const unrelated = unrelatedToQ(input), other = lines.otherLine().points, expected = nextQ(input, 0.01);
+    await user.wheel(screen.getByRole('adjustable', { name: side === 'left' ? 'Input EQ band' : 'Input EQ band R', exact: true }), { deltaY: -1 });
+    expect(input.inEqQ.get()).toBeCloseTo(expected, 5); expect(unrelatedToQ(input)).toEqual(unrelated);
+    expect(lines.selectedLine().points).toEqual(FLAT_LINE); expect(lines.otherLine().points).toBe(other);
+    await advanceTime(250); testParameters.set(input.inEq.info.id, true);
+    expectResponse(lines.selectedLine(), input);
+  }
+});
+
+test('changing Input side closes the old Q wheel gesture', async () => {
+  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  for (const pageChange of [false, true]) {
+    fireEvent.click(screen.getByRole('radio', { name: 'L', exact: true }));
+    testParameters.set('inEqQ', 1.5); testParameters.set('rightInEqQ', 2); history.clear();
+    fireEvent(bandMarker(), 'wheel', { deltaY: -10 }); const left = p.inEqQ.get();
+    expect(left).toBeGreaterThan(1.5);
+    fireEvent.click(pageChange ? pageRadio('Amp') : screen.getByRole('radio', { name: 'R', exact: true }));
+    expect(() => history.transaction('Closure probe', () => p.inEqQ.set(left))).not.toThrow();
+    expect(history.canUndo()).toBe(true);
+    if (pageChange) { fireEvent.click(pageRadio('Input')); fireEvent.click(screen.getByRole('radio', { name: 'R', exact: true })); }
+    fireEvent(screen.getByRole('adjustable', { name: 'Input EQ band R', exact: true }), 'wheel', { deltaY: 10 });
+    const right = p.rightInEqQ.get(); expect(right).toBeLessThan(2);
+    fireEvent.click(pageChange ? pageRadio('Amp') : screen.getByRole('radio', { name: 'L', exact: true }));
+    await advanceTime(1000); expect(p.inEqQ.get()).toBe(left); expect(p.rightInEqQ.get()).toBe(right);
+    history.undo(); expect(p.rightInEqQ.get()).toBe(2); expect(p.inEqQ.get()).toBe(left);
+    history.undo(); expect(p.inEqQ.get()).toBe(1.5); expect(history.canUndo()).toBe(false);
+    if (pageChange) fireEvent.click(pageRadio('Input'));
+  }
+});
+
+test('wheel outside the selected marker leaves Q alone', async () => {
+  await render(<App />); const user = userEvent.setup(); await openInput(user); seedResponses(); history.clear();
+  const values = unrelatedToQ(inputSides.left), q = p.inEqQ.get(), snapshot = history.snapshot();
+  const plot = screen.getByRole('image', { name: 'Input EQ response', exact: true });
+  for (const point of [{ clientX: 10, clientY: 10 }, { clientX: 100, clientY: 100 }]) {
+    const event = fireEvent(plot, 'wheel', { ...point, deltaY: -10 });
+    expect(event.defaultPrevented).toBe(false);
+  }
+  await advanceTime(300);
+  expect(p.inEqQ.get()).toBe(q); expect(unrelatedToQ(inputSides.left)).toEqual(values);
+  expect(history.snapshot()).toEqual(snapshot);
+});
+
 function seedResponses() {
   for (const [id, value] of Object.entries({
     inEq: true, inEqType: 'lowShelf', inEqFreq: 800, inEqQ: 1.4, inEqGain: 6,
@@ -665,8 +819,11 @@ test('the band handle moves Frequency and Gain together', async () => {
   expect(p.inEqFreq.get()).toBeCloseTo(afterKeyFreq, 2);
   expect(history.undoLabel()).toBe('Change EQ Gain');
 
-  // Wheel on the marker does not alter Q (no wheel-Q on the graph).
+  // Wheel changes Q alone; undo before checking the original unrelated settings.
+  const expectedWheelQ = nextQ(inputSides.left, 0.01);
   await user.wheel(marker, { deltaY: -10 });
+  expect(p.inEqQ.get()).toBeCloseTo(expectedWheelQ, 5);
+  await advanceTime(250); history.undo();
   expect(p.inEqQ.get()).toBeCloseTo(1.5, 3);
 
   // Unrelated parameters were never touched by marker interaction.

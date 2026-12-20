@@ -7,6 +7,41 @@ const editorSizes = [
   [2100, 1260], [2400, 1440], [3000, 1800], [3600, 2160],
 ] as const;
 
+test('marker wheel remains usable at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    for (const side of ['L', 'R']) for (const double of [false, true]) {
+      await plugin.getByRole('radio', { name: side, exact: true }).click();
+      await plugin.parameter('Double').set(double ? 1 : 0);
+      const suffix = side === 'L' ? '' : ' R', other = side === 'L' ? ' R' : '';
+      await plugin.parameter(`Input EQ${suffix}`).set(0);
+      await plugin.parameter(`EQ Q${suffix}`).set({ plain: 1.5 });
+      const before = await plugin.parameter(`EQ Q${suffix}`).get();
+      const original = await Promise.all([`EQ Frequency${suffix}`, `EQ Gain${suffix}`, `EQ Q${other}`].map(async name => (await plugin.parameter(name).get()).plain));
+      const marker = plugin.getByRole('adjustable', { name: `Input EQ band${suffix}`, exact: true });
+      await marker.scroll({ deltaY: -10 });
+      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).normalized).toBeCloseTo(before.normalized + 0.01, 5);
+      await marker.scroll({ deltaY: -1000 });
+      await marker.scroll({ deltaY: 10, modifiers: ['Shift'] });
+      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).normalized).toBeCloseTo(before.normalized + 0.019, 5);
+      await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+      await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).plain).toBe(before.plain);
+      await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
+      await plugin.getByRole('button', { name: 'Redo', exact: true }).click();
+      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).normalized).toBeCloseTo(before.normalized + 0.019, 5);
+      await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+      expect(await Promise.all([`EQ Frequency${suffix}`, `EQ Gain${suffix}`, `EQ Q${other}`].map(async name => (await plugin.parameter(name).get()).plain))).toEqual(original);
+      expect((await plugin.parameter(`Input EQ${suffix}`).get()).normalized).toBe(0);
+      const plot = plugin.getByRole('image', { name: `Input EQ response${suffix}`, exact: true });
+      await plot.scroll({ deltaY: -10, position: { x: 50, y: 190 } });
+      expect((await plugin.parameter(`EQ Q${suffix}`).get()).plain).toBe(before.plain);
+    }
+  }
+}, 120_000);
+
 test('layered Input responses keep one selected marker at supported sizes', async () => {
   const plugin = await launchPlugin({ scale: 1 });
   await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
