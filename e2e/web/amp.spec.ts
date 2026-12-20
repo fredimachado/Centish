@@ -89,15 +89,16 @@ test('marker wheel remains usable at supported sizes', async ({ page }) => {
       const q = page.getByRole('slider', { name: `EQ Q${suffix}`, exact: true });
       const marker = page.getByRole('slider', { name: `Input EQ band${suffix}`, exact: true });
       const before = await q.getAttribute('aria-valuenow');
+      const minimum = Number(await q.getAttribute('aria-valuemin')), maximum = Number(await q.getAttribute('aria-valuemax'));
+      const expected = Number(before) * (maximum / minimum) ** 0.009;
       const frequency = await page.getByRole('slider', { name: `EQ Frequency${suffix}`, exact: true }).getAttribute('aria-valuenow');
       const gain = await page.getByRole('slider', { name: `EQ Gain${suffix}`, exact: true }).getAttribute('aria-valuenow');
+      // Keep queries outside the burst; exact gesture timing belongs to the fake-timer tests.
       await marker.hover(); await page.mouse.wheel(0, -10);
-      await expect(q).not.toHaveAttribute('aria-valuenow', before!);
-      const coarse = await q.getAttribute('aria-valuenow');
       await page.keyboard.down('Shift'); await page.mouse.wheel(0, 1000); await page.keyboard.up('Shift');
-      await expect(q).not.toHaveAttribute('aria-valuenow', coarse!);
+      await expect.poll(async () => Number(await q.getAttribute('aria-valuenow'))).toBeCloseTo(expected, 5);
       const final = await q.getAttribute('aria-valuenow');
-      console.log('browser marker wheel', { width, height, side, double, eq: 'off', before, coarse, final });
+      console.log('browser marker wheel', { width, height, side, double, eq: 'off', before, final });
       await expect(page.getByRole('slider', { name: `EQ Frequency${suffix}`, exact: true })).toHaveAttribute('aria-valuenow', frequency!);
       await expect(page.getByRole('slider', { name: `EQ Gain${suffix}`, exact: true })).toHaveAttribute('aria-valuenow', gain!);
       await expect(page.getByRole('button', { name: `Input EQ${suffix}`, exact: true })).toHaveAttribute('aria-pressed', 'false');
