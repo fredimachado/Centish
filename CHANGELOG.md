@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.5](https://github.com/fredimachado/Centish/compare/v0.9.0...v0.9.5) (2026-12-20)
+
+
+### Features
+
+* give each Double voice its own Input Boost and Input EQ ([#19](https://github.com/fredimachado/Centish/issues/19)) ([1693e9f](https://github.com/fredimachado/Centish/commit/1693e9f5b25f566825fb2b74c21e5d44512ef27d)), closes [#17](https://github.com/fredimachado/Centish/issues/17)
+
 ## [0.9.0](https://github.com/fredimachado/Centish/compare/v0.8.0...v0.9.0) (2026-12-20)
 
 
