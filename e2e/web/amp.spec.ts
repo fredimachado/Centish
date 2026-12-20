@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readSnapshot, record } from '@soundor/core/state';
 
 // Exact names throughout: Lead, Lead Drive, Lead Master and Master share words.
@@ -606,6 +606,102 @@ test('A/B keeps two setups, each with its preset', async ({ page }) => {
   await compare.getByRole('radio', { name: 'B', exact: true }).click();
   await expect(presetMenu(page, 'Clean Rhythm')).toBeVisible();
   expect(await panel(page)).toEqual(b);
+});
+
+// A wheeled knob holds its edit open for 250 ms after the last step. Turn
+// one, then press a one-step action at once: one Undo takes back only the
+// action, and the next the knob.
+async function wheelThenClick(page: Page, knob: Locator, target: Locator) {
+  const box = await target.boundingBox(); if (!box) throw new Error('Missing target');
+  await knob.hover();
+  await expect(knob).not.toBeFocused();
+  const started = Date.now();
+  await page.mouse.wheel(0, -100);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // Inside the 250 ms, or this test would prove nothing.
+  expect(Date.now() - started).toBeLessThan(250);
+}
+
+// The preset showing, the knob's turn marking it modified.
+const presetEdited = (page: Page, name: string) =>
+  page.getByRole('button', { name: `Preset menu: ${name}, modified`, exact: true });
+
+async function expectUndoTip(page: Page, label: string) {
+  await page.mouse.move(0, 0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).hover();
+  await expect(page.getByText(`Undo: ${label}`, { exact: true })).toBeVisible();
+}
+
+test('Reset and A/B pressed right after a wheel edit are each undone first', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('./');
+  const compare = page.getByRole('radiogroup', { name: 'Compare A/B', exact: true });
+  const drive = page.getByRole('slider', { name: 'Lead Drive', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+
+  // Reset, from a preset other than the defaults.
+  await page.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await expect(presetMenu(page, 'Clean Rhythm')).toBeVisible();
+  const rhythm = await panel(page);
+  await wheelThenClick(page, drive, page.getByRole('button', { name: 'Reset', exact: true }));
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  await expectUndoTip(page, 'Reset amp');
+  await undo.click();
+  await expect(presetEdited(page, 'Clean Rhythm')).toBeVisible();
+  const wheeled = await drive.getAttribute('aria-valuetext');
+  expect(wheeled).not.toBe(rhythm['Lead Drive']);
+  expect(await panel(page)).toEqual({ ...rhythm, 'Lead Drive': wheeled });
+  await expectUndoTip(page, 'Change Lead Drive');
+  await undo.click();
+  expect(await panel(page)).toEqual(rhythm);
+
+  // A/B, where B differs from A and so writes the knob.
+  await compare.getByRole('radio', { name: 'B', exact: true }).click();
+  await page.getByRole('button', { name: 'Previous preset', exact: true }).click();
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  await compare.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(presetMenu(page, 'Clean Rhythm')).toBeVisible();
+  const a = await panel(page);
+  await wheelThenClick(page, drive, compare.getByRole('radio', { name: 'B', exact: true }));
+  await expect(presetMenu(page, 'Default')).toBeVisible();
+  await expectUndoTip(page, 'Switch to B');
+  await undo.click();
+  await expect(presetEdited(page, 'Clean Rhythm')).toBeVisible();
+  await expect(compare.getByRole('radio', { name: 'A', exact: true })).toHaveAttribute('aria-checked', 'true');
+  const turned = await drive.getAttribute('aria-valuetext');
+  expect(turned).not.toBe(a['Lead Drive']);
+  expect(await panel(page)).toEqual({ ...a, 'Lead Drive': turned });
+  await expectUndoTip(page, 'Change Lead Drive');
+  await undo.click();
+  expect(await panel(page)).toEqual(a);
+  expect(errors).toEqual([]);
+});
+
+test('Copy L to R pressed right after a wheel edit is undone first', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('./');
+  await page.getByRole('radio', { name: 'Input', exact: true }).click();
+  const gain = page.getByRole('slider', { name: 'EQ Gain', exact: true });
+  const flat = await gain.getAttribute('aria-valuetext');
+  await page.getByRole('radio', { name: 'R', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'EQ Gain R', exact: true })).toHaveAttribute('aria-valuetext', flat!);
+  await page.getByRole('radio', { name: 'L', exact: true }).click();
+
+  await wheelThenClick(page, gain, page.getByRole('button', { name: 'Copy L to R', exact: true }));
+  const wheeled = await gain.getAttribute('aria-valuetext');
+  expect(wheeled).not.toBe(flat);
+  await expectUndoTip(page, 'Copy L to R');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(gain).toHaveAttribute('aria-valuetext', wheeled!);
+  await page.getByRole('radio', { name: 'R', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'EQ Gain R', exact: true })).toHaveAttribute('aria-valuetext', flat!);
+  await page.getByRole('radio', { name: 'L', exact: true }).click();
+  await expectUndoTip(page, 'Change EQ Gain');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(gain).toHaveAttribute('aria-valuetext', flat!);
+  expect(errors).toEqual([]);
 });
 
 test('Save keeps the panel as a user preset, which the menu lists after a reload', async ({ page }) => {

@@ -12,6 +12,7 @@ import { state, type CompareSide } from 'soundor:state';
 import type { UiNode } from 'soundor:ui';
 
 import { copyCompare, otherSide, switchCompare } from './compare';
+import { closeGestures } from './gestures';
 import { SaveDialog } from './save-preset';
 
 export const TOOLBAR_HEIGHT = 48;
@@ -32,11 +33,11 @@ const everything: readonly Resettable[] = Object.values(p);
  * header names what is on the panel.
  */
 export function reset() {
-  history.transaction('Reset amp', () => {
+  closeGestures(() => history.transaction('Reset amp', () => {
     const defaults = presets.list()[0];
     if (defaults) presets.load(defaults.ref);
     for (const parameter of everything) parameter.set(parameter.info.default);
-  });
+  }));
 }
 
 /** Loads a preset into the setup showing: one undo step. */

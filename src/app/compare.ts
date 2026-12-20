@@ -2,6 +2,7 @@ import { history } from 'soundor:history';
 import { parameters as p } from 'soundor:parameters';
 import { presets } from 'soundor:presets';
 import { state, type CompareSide, type CompareSnapshot, type SlotPreset } from 'soundor:state';
+import { closeGestures } from './gestures';
 
 // A/B: the parameters are the setup showing; state.compareOther holds the
 // other one, null until B is first used. Both hold the amp's front panel,
@@ -52,13 +53,13 @@ function apply(setup: CompareSnapshot) {
 /** Shows `side`. The first time, B starts as a copy of A. One undo step. */
 export function switchCompare(side: CompareSide) {
   if (side === state.compareSide.get()) return;
-  history.transaction(`Switch to ${side.toUpperCase()}`, () => {
+  closeGestures(() => history.transaction(`Switch to ${side.toUpperCase()}`, () => {
     const showing = capture();
     const other = state.compareOther.get();
     if (other) apply(other);
     state.compareOther.set(showing);
     state.compareSide.set(side);
-  });
+  }));
 }
 
 /** Copies the setup showing over the other one. One undo step. */
