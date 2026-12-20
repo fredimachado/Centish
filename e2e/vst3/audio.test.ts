@@ -425,13 +425,13 @@ test('host automation routes both boost sets independently', async () => {
 
   // Set Double On and Left = T808 12 dB (0.5), Right = Treble Boost 18 dB (0.75) via real host IDs.
   const asymChanges = [
-    { id: ids.double, value: 1, frameOffset: 0 },
-    { id: ids.lOn, value: 1, frameOffset: 0 },
-    { id: ids.lType, value: 0.25, frameOffset: 0 }, // T808
-    { id: ids.lLevel, value: 0.5, frameOffset: 0 }, // 12 dB
-    { id: ids.rOn, value: 1, frameOffset: 0 },
-    { id: ids.rType, value: 1, frameOffset: 0 }, // Treble Boost
-    { id: ids.rLevel, value: 0.75, frameOffset: 0 }, // 18 dB
+    { id: ids.double, value: 1, time: 0 },
+    { id: ids.lOn, value: 1, time: 0 },
+    { id: ids.lType, value: 0.25, time: 0 }, // T808
+    { id: ids.lLevel, value: 0.5, time: 0 }, // 12 dB
+    { id: ids.rOn, value: 1, time: 0 },
+    { id: ids.rType, value: 1, time: 0 }, // Treble Boost
+    { id: ids.rLevel, value: 0.75, time: 0 }, // 18 dB
   ];
   await host.reset();
   const asym = (await host.process({ inputs: [[input]], parameterChanges: asymChanges })).outputs[0]!;
@@ -442,13 +442,13 @@ test('host automation routes both boost sets independently', async () => {
     const refParams = await refHost.getParameters();
     const refId = (title: string) => refParams.find((entry) => entry.title === title)!.id;
     const changes = [
-      { id: refId('Double'), value: 1, frameOffset: 0 },
-      { id: refId('Input Boost'), value: on, frameOffset: 0 },
-      { id: refId('Boost Type'), value: type, frameOffset: 0 },
-      { id: refId('Boost Level'), value: level, frameOffset: 0 },
-      { id: refId('Input Boost R'), value: on, frameOffset: 0 },
-      { id: refId('Boost Type R'), value: type, frameOffset: 0 },
-      { id: refId('Boost Level R'), value: level, frameOffset: 0 },
+      { id: refId('Double'), value: 1, time: 0 },
+      { id: refId('Input Boost'), value: on, time: 0 },
+      { id: refId('Boost Type'), value: type, time: 0 },
+      { id: refId('Boost Level'), value: level, time: 0 },
+      { id: refId('Input Boost R'), value: on, time: 0 },
+      { id: refId('Boost Type R'), value: type, time: 0 },
+      { id: refId('Boost Level R'), value: level, time: 0 },
     ];
     await refHost.reset();
     return (await refHost.process({ inputs: [[input]], parameterChanges: changes })).outputs[0]!;
@@ -462,9 +462,9 @@ test('host automation routes both boost sets independently', async () => {
 
   // Automate ONLY Right off while keeping Left at T808 12 dB: Left stays identical, Right matches Off.
   const rightOffChanges = [
-    { id: ids.rOn, value: 0, frameOffset: 0 },
-    { id: ids.rType, value: 0, frameOffset: 0 },
-    { id: ids.rLevel, value: 0, frameOffset: 0 },
+    { id: ids.rOn, value: 0, time: 0 },
+    { id: ids.rType, value: 0, time: 0 },
+    { id: ids.rLevel, value: 0, time: 0 },
   ];
   await host.reset();
   const afterRightOff = (
@@ -557,23 +557,23 @@ test('host automation routes both EQ sets independently', async () => {
     const refParams = await refHost.getParameters();
     const refId = (title: string) => refParams.find((entry) => entry.title === title)!.id;
     const changes = [
-      { id: refId('Double'), value: 1, frameOffset: 0 },
-      { id: refId('Input EQ'), value: cfg.on, frameOffset: 0 },
-      { id: refId('EQ Type'), value: cfg.type, frameOffset: 0 },
-      { id: refId('EQ Frequency'), value: cfg.freq, frameOffset: 0 },
-      { id: refId('EQ Q'), value: cfg.q, frameOffset: 0 },
-      { id: refId('EQ Gain'), value: cfg.gain, frameOffset: 0 },
-      { id: refId('Low Cut'), value: cfg.low, frameOffset: 0 },
-      { id: refId('High Cut'), value: cfg.high, frameOffset: 0 },
-      { id: refId('Definition'), value: cfg.def, frameOffset: 0 },
-      { id: refId('Input EQ R'), value: cfg.on, frameOffset: 0 },
-      { id: refId('EQ Type R'), value: cfg.type, frameOffset: 0 },
-      { id: refId('EQ Frequency R'), value: cfg.freq, frameOffset: 0 },
-      { id: refId('EQ Q R'), value: cfg.q, frameOffset: 0 },
-      { id: refId('EQ Gain R'), value: cfg.gain, frameOffset: 0 },
-      { id: refId('Low Cut R'), value: cfg.low, frameOffset: 0 },
-      { id: refId('High Cut R'), value: cfg.high, frameOffset: 0 },
-      { id: refId('Definition R'), value: cfg.def, frameOffset: 0 },
+      { id: refId('Double'), value: 1, time: 0 },
+      { id: refId('Input EQ'), value: cfg.on, time: 0 },
+      { id: refId('EQ Type'), value: cfg.type, time: 0 },
+      { id: refId('EQ Frequency'), value: cfg.freq, time: 0 },
+      { id: refId('EQ Q'), value: cfg.q, time: 0 },
+      { id: refId('EQ Gain'), value: cfg.gain, time: 0 },
+      { id: refId('Low Cut'), value: cfg.low, time: 0 },
+      { id: refId('High Cut'), value: cfg.high, time: 0 },
+      { id: refId('Definition'), value: cfg.def, time: 0 },
+      { id: refId('Input EQ R'), value: cfg.on, time: 0 },
+      { id: refId('EQ Type R'), value: cfg.type, time: 0 },
+      { id: refId('EQ Frequency R'), value: cfg.freq, time: 0 },
+      { id: refId('EQ Q R'), value: cfg.q, time: 0 },
+      { id: refId('EQ Gain R'), value: cfg.gain, time: 0 },
+      { id: refId('Low Cut R'), value: cfg.low, time: 0 },
+      { id: refId('High Cut R'), value: cfg.high, time: 0 },
+      { id: refId('Definition R'), value: cfg.def, time: 0 },
     ];
     await refHost.reset();
     return (await refHost.process({ inputs: [[input]], parameterChanges: changes })).outputs[0]!;
@@ -584,23 +584,23 @@ test('host automation routes both EQ sets independently', async () => {
     await host.process({
       inputs: [[input]],
       parameterChanges: [
-        { id: ids.double, value: 1, frameOffset: 0 },
-        { id: ids.lOn, value: leftCfg.on, frameOffset: 0 },
-        { id: ids.lType, value: leftCfg.type, frameOffset: 0 },
-        { id: ids.lFreq, value: leftCfg.freq, frameOffset: 0 },
-        { id: ids.lQ, value: leftCfg.q, frameOffset: 0 },
-        { id: ids.lGain, value: leftCfg.gain, frameOffset: 0 },
-        { id: ids.lLow, value: leftCfg.low, frameOffset: 0 },
-        { id: ids.lHigh, value: leftCfg.high, frameOffset: 0 },
-        { id: ids.lDef, value: leftCfg.def, frameOffset: 0 },
-        { id: ids.rOn, value: rightCfg.on, frameOffset: 0 },
-        { id: ids.rType, value: rightCfg.type, frameOffset: 0 },
-        { id: ids.rFreq, value: rightCfg.freq, frameOffset: 0 },
-        { id: ids.rQ, value: rightCfg.q, frameOffset: 0 },
-        { id: ids.rGain, value: rightCfg.gain, frameOffset: 0 },
-        { id: ids.rLow, value: rightCfg.low, frameOffset: 0 },
-        { id: ids.rHigh, value: rightCfg.high, frameOffset: 0 },
-        { id: ids.rDef, value: rightCfg.def, frameOffset: 0 },
+        { id: ids.double, value: 1, time: 0 },
+        { id: ids.lOn, value: leftCfg.on, time: 0 },
+        { id: ids.lType, value: leftCfg.type, time: 0 },
+        { id: ids.lFreq, value: leftCfg.freq, time: 0 },
+        { id: ids.lQ, value: leftCfg.q, time: 0 },
+        { id: ids.lGain, value: leftCfg.gain, time: 0 },
+        { id: ids.lLow, value: leftCfg.low, time: 0 },
+        { id: ids.lHigh, value: leftCfg.high, time: 0 },
+        { id: ids.lDef, value: leftCfg.def, time: 0 },
+        { id: ids.rOn, value: rightCfg.on, time: 0 },
+        { id: ids.rType, value: rightCfg.type, time: 0 },
+        { id: ids.rFreq, value: rightCfg.freq, time: 0 },
+        { id: ids.rQ, value: rightCfg.q, time: 0 },
+        { id: ids.rGain, value: rightCfg.gain, time: 0 },
+        { id: ids.rLow, value: rightCfg.low, time: 0 },
+        { id: ids.rHigh, value: rightCfg.high, time: 0 },
+        { id: ids.rDef, value: rightCfg.def, time: 0 },
       ],
     })
   ).outputs[0]!;
@@ -618,14 +618,14 @@ test('host automation routes both EQ sets independently', async () => {
     await host.process({
       inputs: [[input]],
       parameterChanges: [
-        { id: ids.rOn, value: rightAlt.on, frameOffset: 0 },
-        { id: ids.rType, value: rightAlt.type, frameOffset: 0 },
-        { id: ids.rFreq, value: rightAlt.freq, frameOffset: 0 },
-        { id: ids.rQ, value: rightAlt.q, frameOffset: 0 },
-        { id: ids.rGain, value: rightAlt.gain, frameOffset: 0 },
-        { id: ids.rLow, value: rightAlt.low, frameOffset: 0 },
-        { id: ids.rHigh, value: rightAlt.high, frameOffset: 0 },
-        { id: ids.rDef, value: rightAlt.def, frameOffset: 0 },
+        { id: ids.rOn, value: rightAlt.on, time: 0 },
+        { id: ids.rType, value: rightAlt.type, time: 0 },
+        { id: ids.rFreq, value: rightAlt.freq, time: 0 },
+        { id: ids.rQ, value: rightAlt.q, time: 0 },
+        { id: ids.rGain, value: rightAlt.gain, time: 0 },
+        { id: ids.rLow, value: rightAlt.low, time: 0 },
+        { id: ids.rHigh, value: rightAlt.high, time: 0 },
+        { id: ids.rDef, value: rightAlt.def, time: 0 },
       ],
     })
   ).outputs[0]!;
