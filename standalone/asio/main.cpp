@@ -387,7 +387,13 @@ static String checkRecall (Player& first)
         { "Input Boost", 1.0f }, { "Boost Type", 0.5f }, { "Boost Level", 0.75f },
         { "Input EQ", 1.0f }, { "EQ Type", 0.5f }, { "EQ Frequency", 0.5f },
         { "EQ Q", 0.75f }, { "EQ Gain", 0.75f }, { "Low Cut", 0.5f },
-        { "High Cut", 0.5f }, { "Definition", 0.25f }
+        { "High Cut", 0.5f }, { "Definition", 0.25f },
+        { "Input Boost R", 1.0f }, { "Boost Type R", 1.0f },
+        { "Boost Level R", 0.25f }, { "Input EQ R", 1.0f },
+        { "EQ Type R", 1.0f }, { "EQ Frequency R", 0.75f },
+        { "EQ Q R", 0.25f }, { "EQ Gain R", 0.25f },
+        { "Low Cut R", 0.25f }, { "High Cut R", 0.75f },
+        { "Definition R", 0.75f }
     };
     if (! file.replaceWithText ("<incomplete"))
         return "FAIL: cannot create test settings";
