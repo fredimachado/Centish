@@ -1,4 +1,5 @@
 import { Knob, Plot, SegmentedControl, Toggle, formatters } from '@soundor/components';
+import { useKnob } from '@soundor/components/headless';
 import { StyleSheet, Text, View, useParameter } from '@soundor/react';
 import { useEffect, useMemo, type JSX } from 'react';
 import { inputSides, type InputSide, type SelectedInput } from './input-sides';
@@ -107,6 +108,7 @@ export function InputEqPanel({ side, double, inactive }: {
   const selectedResponse = useInputResponse(input);
   const otherResponse = useInputResponse(inputSides[side === 'left' ? 'right' : 'left']);
   const { enabled, settings, points } = selectedResponse;
+  const qWheel = useKnob({ parameter: input.inEqQ });
 
   const controller = useMemo(() => createBandController(input.inEqFreq, input.inEqGain), [input.inEqFreq, input.inEqGain]);
   useEffect(() => () => controller.end(), [controller]);
@@ -204,6 +206,7 @@ export function InputEqPanel({ side, double, inactive }: {
             onMoveStart={controller.begin}
             onMove={controller.move}
             onMoveEnd={controller.end}
+            onWheel={qWheel.handlers.onWheel}
           />
         </Plot>
         <View style={styles.inactiveSlot}>
