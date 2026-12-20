@@ -7,6 +7,39 @@ const editorSizes = [
   [2100, 1260], [2400, 1440], [3000, 1800], [3600, 2160],
 ] as const;
 
+test('Input selection and copy controls fit and respond at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    for (const side of ['L', 'R']) {
+      await plugin.getByRole('radio', { name: side, exact: true }).click();
+      const suffix = side === 'L' ? '' : ' R';
+      const plot = plugin.getByRole('image', { name: `Input EQ response${suffix}`, exact: true });
+      const bounds = await plot.getBounds();
+      for (const double of [false, true]) {
+        await plugin.parameter('Double').set(double ? 1 : 0);
+        await expect(plugin.getByRole('radio', { name: side, exact: true })).toBeChecked();
+        expect(await plot.getBounds()).toEqual(bounds);
+        if (!double) await expect(plugin.getByText('Right input is inactive until Double is on.', { exact: true })).toBeVisible();
+        const knob = plugin.getByRole('adjustable', { name: `Boost Level${suffix}`, exact: true });
+        await plugin.parameter(`Boost Level${suffix}`).set({ plain: 12 });
+        await expect(knob).toHaveValueText('12.0 dB');
+        await knob.press('ArrowUp');
+        await expect.poll(async () => (await plugin.parameter(`Boost Level${suffix}`).get()).plain).toBeGreaterThan(12);
+        for (const label of ['Copy L to R', 'Copy R to L']) {
+          const button = plugin.getByRole('button', { name: label, exact: true });
+          const box = await button.getBounds();
+          expect(box.width).toBe(110);
+          expect(box.y).toBeGreaterThan(332);
+          expect(box.y + box.height).toBeLessThan(644);
+          await button.click();
+        }
+      }
+    }
+  }
+}, 120_000);
+
 test('the editor opens at its design size and accepts every Live scale', async () => {
   const plugin = await launchPlugin({ scale: 1 });
   expect(await plugin.openEditor({ scale: 1 })).toMatchObject({ width: 1200, height: 720, scale: 1 });

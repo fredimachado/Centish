@@ -10,6 +10,32 @@ const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'L
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
+test('a browser preset reload retains both Input sets', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto('./');
+  await page.getByRole('radio', { name: 'Input', exact: true }).click();
+  await page.getByRole('slider', { name: 'Boost Level', exact: true }).focus();
+  await page.keyboard.press('ArrowUp');
+  const left = await page.getByRole('slider', { name: 'Boost Level', exact: true }).getAttribute('aria-valuetext');
+  await page.getByRole('radio', { name: 'R', exact: true }).click();
+  await page.getByRole('slider', { name: 'Boost Level R', exact: true }).focus();
+  await page.keyboard.press('ArrowDown');
+  const right = await page.getByRole('slider', { name: 'Boost Level R', exact: true }).getAttribute('aria-valuetext');
+  const saved = await saveWebPreset(page, 'Two Input sets');
+  expect(saved.document.parameters.boostLevel).not.toBe(saved.document.parameters.rightBoostLevel);
+  await page.reload();
+  await page.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'L', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await page.getByRole('radio', { name: 'R', exact: true }).click();
+  await page.getByRole('button', { name: /^Preset menu: / }).click();
+  await page.getByRole('menuitem', { name: 'Two Input sets', exact: true }).click();
+  await expect(page.getByRole('radio', { name: 'R', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('slider', { name: 'Boost Level R', exact: true })).toHaveAttribute('aria-valuetext', right!);
+  await page.getByRole('radio', { name: 'L', exact: true }).click();
+  await expect(page.getByRole('slider', { name: 'Boost Level', exact: true })).toHaveAttribute('aria-valuetext', left!);
+});
+
 test('the scaled editor fits both pages and keeps pointer and keyboard editing aligned', async ({ page }) => {
   test.setTimeout(120_000);
   let previousFrequency: number | undefined;

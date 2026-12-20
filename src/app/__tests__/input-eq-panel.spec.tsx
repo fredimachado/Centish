@@ -11,6 +11,50 @@ import { App } from '../app';
 import * as inputEq from '../input-eq';
 import { createBandController, type BandParameter } from '../input-eq-panel';
 
+test('the selected response and band handle follow the selected Input', async () => {
+  const lines = observeMountedLines();
+  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  testParameters.set('inEq', true); testParameters.set('inEqGain', -4);
+  testParameters.set('rightInEq', true); testParameters.set('rightInEqType', 'highShelf');
+  testParameters.set('rightInEqFreq', 4000); testParameters.set('rightInEqGain', 6);
+  expectActiveLineMatches(lines.onlyPoints(), currentEqSettings());
+  await user.click(screen.getByRole('radio', { name: 'R', exact: true }));
+  const marker = screen.getByRole('adjustable', { name: 'Input EQ band R', exact: true });
+  expect(marker.accessibility.value?.text).toBe('4000 Hz, 6.0 dB');
+  expectActiveLineMatches(lines.onlyPoints(), { inEqType: 'highShelf', inEqFreq: 4000, inEqQ: p.rightInEqQ.get(), inEqGain: 6,
+    inLowCut: 20, inHighCut: 20000, definition: 0 });
+  const before = currentEqSettings();
+  await dragMarker(user, marker, 30, -20);
+  expect(p.rightInEqFreq.get()).toBeGreaterThan(4000);
+  expect(p.rightInEqGain.get()).toBeGreaterThan(6);
+  marker.focus(); await user.keyboard('{ArrowDown}'); await advanceTime(300);
+  expect(currentEqSettings()).toEqual(before);
+  testParameters.set('rightInEq', false);
+  expect(lines.onlyPoints()).toEqual(FLAT_LINE);
+});
+
+test('changing Input side closes the old band and control gestures', async () => {
+  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  await dragMarker(user, bandMarker(), 30, -20, { end: 'none' });
+  fireEvent.click(screen.getByRole('radio', { name: 'R', exact: true }));
+  expect(p.inEqFreq.get()).toBe(1000); expect(p.inEqGain.get()).toBe(0);
+  expect(() => history.transaction('Closed Left gesture', () => p.inEqFreq.set(900))).not.toThrow();
+  const marker = screen.getByRole('adjustable', { name: 'Input EQ band R', exact: true });
+  marker.focus(); await user.keyboard('{ArrowRight}');
+  const moved = p.rightInEqFreq.get();
+  fireEvent.click(screen.getByRole('radio', { name: 'L', exact: true }));
+  await advanceTime(300);
+  expect(p.rightInEqFreq.get()).toBe(moved); expect(p.inEqFreq.get()).toBe(900);
+  expect(() => history.transaction('Closed Right gesture', () => p.rightInEqFreq.set(1200))).not.toThrow();
+  const level = screen.getByRole('adjustable', { name: 'Boost Level', exact: true });
+  await user.wheel(level, { deltaY: -1 });
+  const boosted = p.boostLevel.get();
+  fireEvent.click(screen.getByRole('radio', { name: 'R', exact: true }));
+  await advanceTime(300);
+  expect(p.boostLevel.get()).toBe(boosted); expect(p.rightBoostLevel.get()).toBe(12);
+  expect(() => history.transaction('Closed Boost gesture', () => p.boostLevel.set(0))).not.toThrow();
+});
+
 type LinePoints = readonly (readonly [number, number])[];
 
 const FLAT_LINE: LinePoints = [[20, 0], [20000, 0]];

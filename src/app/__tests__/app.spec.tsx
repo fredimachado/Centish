@@ -7,6 +7,150 @@ import type { KeyboardEvent } from 'soundor:ui';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { App } from '../app';
 import { onHistoryKey } from '../shortcuts';
+import { inputSides, type InputSide } from '../input-sides';
+
+const inputSideRadio = (side: InputSide) => within(screen.getByRole('radiogroup', { name: 'Input side' })).getByRole('radio', { name: side === 'left' ? 'L' : 'R' });
+const inputValues = (side: InputSide) => Object.values(inputSides[side]).map(parameter => parameter.get());
+const inactiveExplanation = 'Right input is inactive until Double is on.';
+
+test('Input starts on Left and switching sides is local', async () => {
+  const editor = await render(<App />);
+  const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+  const snapshot = () => ({ parameters: all.map(parameter => parameter.get()), preset: presets.getSnapshot(),
+    other: state.compareOther.get(), compare: state.compareSide.get(), history: history.snapshot() });
+  const before = snapshot();
+  expect(inputSideRadio('left')).toBeChecked();
+  await user.click(inputSideRadio('right'));
+  expect(inputSideRadio('right')).toBeChecked();
+  expect(screen.queryByRole('adjustable', { name: 'Boost Level', exact: true })).toBeNull();
+  expect(screen.getByRole('adjustable', { name: 'Boost Level R', exact: true })).toBeDefined();
+  await user.click(pageRadio('Amp')); await user.click(pageRadio('Input'));
+  expect(inputSideRadio('right')).toBeChecked();
+  expect(snapshot()).toEqual(before);
+  await editor.unmount(); await render(<App />);
+  await user.click(pageRadio('Input'));
+  expect(inputSideRadio('left')).toBeChecked();
+});
+
+test('Right remains editable while Double is off', async () => {
+  await render(<App />); const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+  fireEvent.accessibilityAction(inputSideRadio('right'), { actionName: 'activate' });
+  expect(inputSideRadio('right')).toBeChecked();
+  expect(inputSideRadio('right').accessibility.hint).toContain('Heard when Double is on');
+  expect(inputSideRadio('right').accessibility.state?.disabled).not.toBe(true);
+  expect(screen.getByText(inactiveExplanation)).toBeDefined();
+  const dial = screen.getByRole('adjustable', { name: 'Boost Level R' });
+  dial.focus(); await user.keyboard('{ArrowUp}'); await advanceTime(300);
+  expect(parameters.rightBoostLevel.get()).toBeGreaterThan(12);
+  const edited = parameters.rightBoostLevel.get();
+  await user.click(screen.getByRole('togglebutton', { name: 'Double' }));
+  expect(inputSideRadio('right')).toBeChecked();
+  expect(parameters.rightBoostLevel.get()).toBe(edited);
+});
+
+test('the inactive explanation follows Double independently of selection', async () => {
+  await render(<App />); const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+  for (const side of ['left', 'right'] as const) {
+    await user.click(inputSideRadio(side));
+    const plot = screen.getByRole('image', { name: side === 'left' ? 'Input EQ response' : 'Input EQ response R', exact: true });
+    const slot = plot.parent?.children.at(-1);
+    expect(slot).toBeDefined();
+    const slotHeight = slot?.style.height;
+    expect(Number(slotHeight)).toBeGreaterThan(0);
+    for (const double of [false, true, false]) {
+      testParameters.set('double', double);
+      expect(Boolean(screen.queryByText(inactiveExplanation))).toBe(!double);
+      expect(plot.parent?.children.at(-1)).toBe(slot);
+      expect(slot?.style.height).toBe(slotHeight);
+      const boost = screen.getByRole('togglebutton', { name: side === 'left' ? 'Input Boost' : 'Input Boost R', exact: true });
+      expect((boost.parent?.style.opacity ?? 1) < 1).toBe(side === 'right' && !double);
+    }
+  }
+});
+
+test('Input keyboard order includes selector and both copy actions', async () => {
+  await render(<App />); const user = userEvent.setup();
+  await user.click(pageRadio('Input')); pageRadio('Input').focus();
+  await user.tab(); expect(inputSideRadio('left')).toHaveFocus();
+  await user.keyboard('{End}'); expect(inputSideRadio('right')).toHaveFocus();
+  await user.keyboard('{Home}'); expect(inputSideRadio('left')).toHaveFocus();
+  await user.keyboard('{ArrowRight}'); expect(inputSideRadio('right')).toHaveFocus();
+  const order = [['button', 'Copy L to R'], ['button', 'Copy R to L'], ['togglebutton', 'Input Boost R'],
+    ['combobox', 'Boost Type R'], ['adjustable', 'Boost Level R'], ['togglebutton', 'Input EQ R'],
+    ['radio', 'Peaking'], ['adjustable', 'EQ Frequency R'], ['adjustable', 'EQ Q R'], ['adjustable', 'EQ Gain R'],
+    ['adjustable', 'Low Cut R'], ['adjustable', 'High Cut R'], ['adjustable', 'Definition R']] as const;
+  for (const [role, name] of order) { await user.tab(); expect(screen.getByRole(role, { name, exact: true })).toHaveFocus(); }
+  for (const [role, name] of order.slice(0, -1).reverse()) { await user.tab({ shift: true }); expect(screen.getByRole(role, { name, exact: true })).toHaveFocus(); }
+  await user.tab({ shift: true }); expect(inputSideRadio('right')).toHaveFocus();
+});
+
+test('each Input control edits only the selected side', async () => {
+  await render(<App />); const user = userEvent.setup(); await user.click(pageRadio('Input'));
+  for (const side of ['left', 'right'] as const) {
+    await user.click(inputSideRadio(side));
+    const input = inputSides[side];
+    const opposite: InputSide = side === 'left' ? 'right' : 'left';
+    const before = inputValues(opposite);
+    for (const parameter of [input.inputBoost, input.inEq]) {
+      await user.click(screen.getByRole('togglebutton', { name: parameter.info.label, exact: true }));
+      expect(parameter.get()).toBe(true);
+    }
+    await user.click(screen.getByRole('combobox', { name: input.boostType.info.label, exact: true }));
+    await user.click(screen.getByRole('menuitem', { name: 'T808', exact: true }));
+    expect(input.boostType.get()).toBe('t808');
+    await user.click(within(screen.getByRole('radiogroup', { name: input.inEqType.info.label, exact: true })).getByRole('radio', { name: 'Low Shelf' }));
+    expect(input.inEqType.get()).toBe('lowShelf');
+    for (const parameter of [input.boostLevel, input.inEqFreq, input.inEqQ, input.inEqGain, input.inLowCut, input.inHighCut, input.definition]) {
+      const dial = screen.getByRole('adjustable', { name: parameter.info.label, exact: true });
+      const value = parameter.get(); dial.focus();
+      await user.keyboard(parameter === input.inHighCut ? '{ArrowDown}' : '{ArrowUp}');
+      await advanceTime(300); expect(parameter.get()).not.toBe(value);
+      fireEvent.accessibilityAction(dial, { actionName: parameter === input.inHighCut ? 'increment' : 'decrement' });
+      await advanceTime(300); expect(parameter.get()).toBeCloseTo(value, 2);
+    }
+    expect(inputValues(opposite)).toEqual(before);
+    for (const from of ['left', 'right'] as const) {
+      const source = inputValues(from);
+      await user.click(screen.getByRole('button', { name: from === 'left' ? 'Copy L to R' : 'Copy R to L' }));
+      expect(inputValues(from === 'left' ? 'right' : 'left')).toEqual(source);
+      history.undo();
+    }
+  }
+});
+
+test('selected and hidden sides follow host automation', async () => {
+  await render(<App />); const user = userEvent.setup(); await user.click(pageRadio('Input'));
+  for (const side of ['left', 'right'] as const) {
+    await user.click(inputSideRadio(side === 'left' ? 'right' : 'left'));
+    await user.click(pageRadio('Amp'));
+    const input = inputSides[side];
+    for (const parameter of Object.values(input)) testParameters.set(parameter.info.id, elsewhere(parameter.info));
+    await user.click(pageRadio('Input')); await user.click(inputSideRadio(side));
+    for (const parameter of [input.boostLevel, input.inEqFreq, input.inEqQ, input.inEqGain, input.inLowCut, input.inHighCut, input.definition]) {
+      expect(screen.getByRole('adjustable', { name: parameter.info.label, exact: true }).accessibility.value?.text).toBe(parameter.format(parameter.get()));
+    }
+    expect(screen.getByRole('togglebutton', { name: input.inputBoost.info.label, exact: true })).toBeChecked();
+    expect(screen.getByRole('togglebutton', { name: input.inEq.info.label, exact: true })).toBeChecked();
+    expect(history.canUndo()).toBe(false);
+  }
+});
+
+test('presets A/B Reset and undo refresh the selected Input', async () => {
+  await render(<App />); const user = userEvent.setup(); await user.click(pageRadio('Input')); await user.click(inputSideRadio('right'));
+  testParameters.set('rightBoostLevel', 19); testParameters.set('boostLevel', 4);
+  await user.click(screen.getByRole('button', { name: 'Reset' }));
+  expect(inputSideRadio('right')).toBeChecked();
+  expect(parameters.rightBoostLevel.get()).toBe(12);
+  history.undo(); expect(parameters.rightBoostLevel.get()).toBe(19); expect(parameters.boostLevel.get()).toBe(4);
+  await user.click(within(screen.getByRole('radiogroup', { name: 'Compare A/B' })).getByRole('radio', { name: 'B' }));
+  expect(inputSideRadio('right')).toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Next preset' }));
+  expect(inputSideRadio('right')).toBeChecked();
+  expect(screen.getByRole('adjustable', { name: 'Boost Level R' }).accessibility.value?.text).toBe(parameters.rightBoostLevel.format(parameters.rightBoostLevel.get()));
+});
 
 const knobs = ['Input', 'Gate', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output'];
 const faders = ['EQ 80', 'EQ 240', 'EQ 750', 'EQ 2200', 'EQ 6600'];
