@@ -2,7 +2,7 @@
 
 A mono guitar amp with a built-in cabinet and an optional second performance. Its valve stages, tone controls and graphic equaliser follow the circuit of the MESA/Boogie Studio Preamp, with that preamp's front panel. The matched sound is the default. **Reset** restores it and turns **Double** off.
 
-![Centish editor](docs/editor.png)
+![Centish at defaults on the Amp page, with Amp and Input icons](docs/editor.png)
 
 ## Hear the difference
 
@@ -36,7 +36,7 @@ The standalone app is **Centish Live** on every platform: it opens your interfac
 - **macOS**: unzip and open **`Centish Live.app`**; the plug-in is inside it. It plays through CoreAudio and asks once for the microphone, which is how an interface's input reaches the amp. It is signed and notarized, so it opens normally; if macOS ever refuses, Control-click it and choose Open.
 - **Linux**: unzip and run **`./"Centish Live"`**, keeping the `Centish.vst3` folder beside it. It plays through ALSA, so close anything else holding the interface. Needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39) and an X11 or XWayland display.
 
-On all three, choose your interface in the **Audio interface** list, play into Input 1 or 2, and choose the **Buffer**: a smaller number is a smaller delay. The line beside the list shows the level in and out, or why there is no audio. **Size** scales the window and the amp. Each platform's `Quick start.txt` has the details; the rest of this section covers Windows and ASIO, and the session recall works the same everywhere.
+On all three, choose your interface in the **Audio interface** list, play into Input 1 or 2, and choose the **Buffer**: a smaller number is a smaller delay. The line beside the list shows the level in and out, or why there is no audio. **Size** scales the window and the amp. Each platform's `Quick start.txt` has the details; the rest of this section covers Windows and ASIO.
 
 ### Windows: live guitar through any ASIO interface
 
@@ -48,7 +48,7 @@ Unzip the Windows standalone zip and open **`Centish Live.exe`** with your audio
 
 If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
 
-**Session recall** is automatic. Closing Live normally saves every amp control, Input, Gate, Output, Cab, Double, Spread, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). Live restores them before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
+**Session recall** is automatic. Closing Live normally saves every amp control, Input, Gate, Output, Cab, Double, Spread, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). The saved amp state includes both complete Input sets. Live restores it before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
 
 **Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. DAW plug-in instances have independent settings.
 
@@ -62,17 +62,19 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 
 ## Dial in the sound
 
+The editor opens at 1200 × 720 and scales from 900 × 540 to 3600 × 2160. The lower panel has **Amp** and **Input** pages. Amp has a five-band Graphic EQ icon with handles approximately at the default slider positions; Input has a diagonal mono guitar plug and looped cable.
+
 | Control | Default | What to listen for |
 | --- | --- | --- |
 | Input | 0 dB | Match pickup level before adjusting drive: full scale is 1.5 V at the amp's input jack. The supplied DI peaks near −2 dBFS. A guitar on just one side of a stereo device loses 6 dB when averaged. |
 | Gate | −40 dB | Noise gate on the guitar after Input, before both voices. Sets the level in dBFS above which the gate is fully open, from −90 to −20 dB, with −90 shown as Off. Below the threshold it attenuates softly across an 11.3 dB knee rather than switching hard; the light beside the knob glows while the gate is open and stays dark at Off. Raise it to quiet noisy pickups, or lower it (or set Off) so soft passages and sustained notes ring out. |
-| Input Boost | Off | Switches the linear input boost in between the gate and both amp voices (open the **Input** page with the selector on the left of the lower panel). Leaves the gate detector and input meter untouched. |
+| Input Boost | Off | Switches the selected side's linear input boost in after the shared gate and before that side's amp voice (open the **Input** page with the selector on the left of the lower panel). Leaves the gate detector and input meter untouched. |
 | Boost Type | Neutral | Voicing of the input boost: **Neutral** (flat gain), **T808** (Tube Screamer hump near 790 Hz, tight bass), **Super OD** (SD-1, higher hump near 930 Hz and tighter low end), **AC Boost** (wider mid push near 650 Hz) or **Treble Boost** (Rangemaster 2.65 kHz high-pass). Each curve is linear, derived at minimum pedal drive, and peaks at 0 dB before Boost Level; the valves supply the distortion. |
 | Boost Level | 12 dB | Clean gain added on top of the selected boost voicing, from 0 to 24 dB in 0.1 dB steps. Editable while the boost is off. |
-| Input EQ | Off | Switches the linear pre-valve equaliser in before the first valve of each voice (on the **Input** page beside Input Boost, with a response graph). Leaves the gate detector and input meter untouched, rests with zero filter work while off, and keeps all seven stored settings when turned off. |
+| Input EQ | Off | Switches the selected side's linear pre-valve equaliser in before its first valve (on the **Input** page beside Input Boost, with a response graph). Leaves the gate detector and input meter untouched, rests with zero filter work once its off fade finishes, and keeps all seven stored settings when turned off. |
 | EQ Type | Peaking | Shape of the input EQ band: **Peaking** (bell boost or cut), **Low Shelf** or **High Shelf**. Shelves pass through half their gain at EQ Frequency; Q 0.707 has no overshoot and higher Q adds resonance. |
 | EQ Frequency | 1000 Hz | Centre or corner frequency of the input EQ band, from 20 to 20000 Hz (logarithmic). Also draggable horizontally on the response graph's band handle. |
-| EQ Q | 0.707 | Width of the peaking band or resonance of the shelves, from 0.1 to 4 (logarithmic). Adjusted on the knob only. |
+| EQ Q | 0.707 | Width of the peaking band or resonance of the shelves, from 0.1 to 4 (logarithmic). Adjust it on the knob or with the mouse wheel over the selected band marker; hold Shift for fine steps. |
 | EQ Gain | 0.0 dB | Boost or cut of the input EQ band, from −12 to +12 dB in 0.1 dB steps (0 dB bypasses the band). Also draggable vertically on the response graph's band handle. |
 | Low Cut | Off | First-order (6 dB/octave) high-pass filter from 20 to 1000 Hz (logarithmic), with 20 Hz shown as Off. |
 | High Cut | Off | First-order (6 dB/octave) low-pass filter from 1000 to 20000 Hz (logarithmic), with 20000 Hz shown as Off. |
@@ -95,18 +97,30 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 | Spread | 6 ms | How far behind the first voice Double's plays, from 3 to 20 ms. Its timing drifts around this by about 30 percent either way. Short settings sound tight; long ones wider and looser. |
 | Bypass | Off | Crossfades to the dry input. The dry DI can peak higher than the amp. |
 
-The default bus takes a mono guitar and sends the same sample to both outputs. Stereo input is averaged before the amp. With Double on, the original amp stays left and the second plays right. A one-output host receives a level-compensated sum. For two recorded performances, run one instance per track with Double off and pan them apart.
+The default bus takes a mono guitar and sends the first voice to both outputs while Double is off. Stereo input is averaged before the amp. With Double on, the first voice uses Left Input settings and stays left; the delayed second voice uses Right Input settings and plays right. A one-output host receives a level-compensated sum. For two recorded performances, run one instance per track with Double off and pan them apart.
+
+### Left and Right Input
+
+On the **Input** page, **L | R** selects which complete Input set you edit: Input Boost, Boost Type, Boost Level, Input EQ, EQ Type, EQ Frequency, EQ Q, EQ Gain, Low Cut, High Cut and Definition. The Input rows above give the defaults and ranges for either side. Each side has its own boost and EQ switches; there is no shared master switch. With **Double** off, only Left is heard. Right stays stored and editable, with an inactive appearance and an explanation below the graph.
+
+**Copy L → R** and **Copy R → L** copy exactly those eleven values to the destination as one undoable edit. The editing selection is local to the editor, survives Amp/Input page changes and starts on Left when the editor is recreated. It is neither saved nor automated. The existing unsuffixed host parameter names control Left; the eleven new Right parameter names carry the ` R` suffix, such as **Input Boost R** and **EQ Q R**. Centish declares 47 parameters.
+
+The graph shows the selected side's response and one draggable band marker. The faint other-side curve has no marker or interaction. Both curves follow their own stored settings and EQ switches, even with Double off; an EQ switched off shows a flat response. Drag the selected marker for Frequency and Gain. The mouse wheel adjusts Q only over that marker, with Shift for fine steps, and remains usable while EQ or Double is off.
+
+For example, turn Double on, select L and enable T808 at 12 dB with a Peaking EQ at 1000 Hz, Q 1.4 and +6 dB. Select R and enable Super OD at 9 dB with a High Shelf at 3000 Hz, Q 0.707 and −3 dB. The first voice gets the Left boost and bell; the second gets the Right boost and shelf.
+
+Old sessions and presets give their saved Input values to both sides when loaded, separately for each saved A/B setup. Existing Right values, including Off and zero, are kept. Existing host automation lanes control Left afterwards; automation is not automatically duplicated to Right.
 
 ### Presets, A/B and undo
 
 The row under the header holds the presets, A/B and undo.
 
-- **Preset** lists seven factory presets: Default (the sound matched to the reference recording), Clean Rhythm, Edge of Breakup, Open Crunch, Singing Lead, Deep Scoop and No Equaliser. The arrows step through them. A preset sets the amp's front panel — Volume through the equaliser sliders, plus Input Boost (Input Boost, Boost Type, Boost Level) and Input EQ (Input EQ, EQ Type, EQ Frequency, EQ Q, EQ Gain, Low Cut, High Cut, Definition); all seven factory presets keep Input Boost off at Neutral and 12 dB, and Input EQ off and neutral — and leaves Input, Gate, Output, Cab, Double, Spread, Bypass and Oversampling alone. A dot beside the name means the panel has changed since the preset was loaded. Each preset's Master is set so that the supplied DI comes out as loud as Default. The presets are in the plug-in's own menu, and a DAW's preset list does not show them.
+- **Preset** lists seven factory presets: Default (the sound matched to the reference recording), Clean Rhythm, Edge of Breakup, Open Crunch, Singing Lead, Deep Scoop and No Equaliser. The arrows step through them. A preset sets the amp's front panel — Volume through the equaliser sliders, plus both complete Left and Right Input sets; all seven factory presets keep both boosts off at Neutral and 12 dB, and both Input EQs off and neutral — and leaves Input, Gate, Output, Cab, Double, Spread, Bypass and Oversampling alone. A dot beside the name means the panel has changed since the preset was loaded. Each preset's Master is set so that the supplied DI comes out as loud as Default. The presets are in the plug-in's own menu, and a DAW's preset list does not show them.
 - **Save** is the disk button beside the arrows. It saves the front panel as a preset of your own and asks for a name, starting from the current preset's. A new name makes a new preset, listed under **User** in the menu. The name of one of your own presets replaces that preset with the current settings. Factory presets never change: saving under a factory name makes a preset of your own with that name. Your presets are files in `Centish/Centish/Presets` in your Documents folder, shared by the plug-in and Live. To remove one, delete its file. In the browser they are kept in the page's storage in that browser.
-- **Compare** keeps two setups of the front panel, A and B. B starts as a copy of A. Each side keeps its own settings and its own preset, and the copy button puts the side showing over the other one. Both are saved with the session.
-- **Undo** and **Redo** cover every edit. A knob or slider move, a switch, a preset, an A/B switch or copy, and Reset are one step each. Dragging the Input EQ graph's band handle adjusts Frequency and Gain together and records one undo step per changed axis (two steps for a diagonal drag, one for a horizontal or vertical drag); pressing Escape cancels the drag without recording an edit. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd on macOS). The history is not saved with the session.
+- **Compare** keeps two setups of the front panel, A and B. B starts as a copy of A. Each A/B setup keeps both complete Input sets and its own preset, and the copy button puts the setup showing over the other one. Both are saved with the session.
+- **Undo** and **Redo** cover every edit. A knob or slider move, a switch, a preset, an A/B switch or copy, either Input-side copy, and Reset are one step each. A Q wheel gesture over the selected marker is one step. Dragging the Input EQ graph's band handle adjusts Frequency and Gain together and records one undo step per changed axis (two steps for a diagonal drag, one for a horizontal or vertical drag); pressing Escape cancels the drag without recording an edit. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd on macOS). The history is not saved with the session.
 
-**Reset** puts every control back to its default on the side showing, including the ones presets leave alone, and selects Default.
+**Reset** puts every control back to its default in the A/B setup showing, including both complete Input sets and the controls presets leave alone, and selects Default. The L/R editing selection does not limit Reset.
 
 ### Use an external cabinet impulse response
 
