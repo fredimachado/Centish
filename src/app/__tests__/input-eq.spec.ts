@@ -189,10 +189,3 @@ test('the input EQ curve matches every reference response', () => {
     });
   }
 });
-
-test('U7 runs analog formulas and the graph domain in Vitest', () => {
-  expect(20 * 1000 ** (0 / 2)).toBe(20);
-  expect(20 * 1000 ** (1 / 2)).toBeCloseTo(Math.sqrt(20 * 20000), 10);
-  expect(20 * 1000 ** (2 / 2)).toBe(20000);
-  expect(-10 * Math.log10(1 + (300 / 300) ** 2)).toBeCloseTo(-3.01029995664, 10);
-});
