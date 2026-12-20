@@ -221,6 +221,21 @@ test('the Input EQ controls and band handle edit the host and follow automation'
   await expect(gain).toHaveValueText((await plugin.parameter('Gain').get()).display!);
   await expect(freq).toHaveValueText((await plugin.parameter('Frequency').get()).display!);
 
+  // Equal horizontal drags from different starting frequencies produce equal frequency ratios (log axis).
+  await plugin.parameter('Frequency').set({ plain: 100 });
+  await plugin.parameter('Gain').set({ plain: 0 });
+  await expect(freq).toHaveValueText('100 Hz');
+  await marker.drag({ deltaX: 45, deltaY: 0 });
+  const lowRatio = (await plugin.parameter('Frequency').get()).plain / 100;
+  expect(lowRatio).toBeGreaterThan(2);
+  expect(lowRatio).toBeLessThan(8);
+
+  await plugin.parameter('Frequency').set({ plain: 1000 });
+  await expect(freq).toHaveValueText('1000 Hz');
+  await marker.drag({ deltaX: 45, deltaY: 0 });
+  const highRatio = (await plugin.parameter('Frequency').get()).plain / 1000;
+  expect(Math.abs(highRatio - lowRatio) / lowRatio).toBeLessThan(0.05);
+
   // Host automation updates Input EQ controls, including while hidden on Amp.
   await ampTab.click();
   await plugin.parameter('Type').set(1); // High Shelf

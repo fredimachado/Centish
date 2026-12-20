@@ -1,3 +1,4 @@
+import { Plot } from '@soundor/components';
 import { advanceTime, fireEvent, render, screen, testParameters, testState, userEvent, within } from '@soundor/testing-library/react';
 import { history } from 'soundor:history';
 import { parameters as p } from 'soundor:parameters';
@@ -7,7 +8,45 @@ import { expect, onTestFinished, test, vi } from 'vitest';
 
 import { App } from '../app';
 import * as inputEq from '../input-eq';
-import { createBandController, displayedResponsePoints, type BandParameter } from '../input-eq-panel';
+import { createBandController, type BandParameter } from '../input-eq-panel';
+
+const FLAT_LINE: readonly (readonly [number, number])[] = [[20, 0], [20000, 0]];
+
+function spyRenderedLine() {
+  const spy = vi.spyOn(Plot, 'Line');
+  onTestFinished(() => spy.mockRestore());
+  return () => {
+    const call = spy.mock.calls.at(-1);
+    if (!call) throw new Error('Expected Plot.Line to have rendered');
+    return call[0].points;
+  };
+}
+
+function currentEqSettings(): inputEq.InputEqValues {
+  return {
+    inEqType: p.inEqType.get(),
+    inEqFreq: p.inEqFreq.get(),
+    inEqQ: p.inEqQ.get(),
+    inEqGain: p.inEqGain.get(),
+    inLowCut: p.inLowCut.get(),
+    inHighCut: p.inHighCut.get(),
+    definition: p.definition.get(),
+  };
+}
+
+function expectActiveLineMatches(
+  points: readonly (readonly [number, number])[] | undefined,
+  settings: inputEq.InputEqValues,
+) {
+  expect(points).toBeDefined();
+  expect(points!.length).toBeGreaterThan(2);
+  expect(points![0]?.[0]).toBe(20);
+  expect(points!.at(-1)?.[0]).toBe(20000);
+  expect(points!.some(([hz]) => hz === settings.inEqFreq)).toBe(true);
+  for (const [hz, db] of points!) {
+    expect(db).toBeCloseTo(inputEq.responseDb(settings, hz), 10);
+  }
+}
 
 const lowerPanel = () => screen.getByRole('radiogroup', { name: 'Lower panel' });
 const pageRadio = (name: 'Amp' | 'Input') => within(lowerPanel()).getByRole('radio', { name });
@@ -106,6 +145,7 @@ test('Input exposes the boost and all eight EQ controls', async () => {
 });
 
 test('input EQ switches without losing its settings', async () => {
+  const latestLinePoints = spyRenderedLine();
   const curveSpy = vi.spyOn(inputEq, 'responsePoints');
   onTestFinished(() => curveSpy.mockRestore());
 
@@ -113,16 +153,18 @@ test('input EQ switches without losing its settings', async () => {
   const user = userEvent.setup();
   await openInput(user);
 
-  // Disabled at start: active curve calculation is skipped.
+  // Disabled at start: rendered line is flat and active curve calculation is skipped.
   expect(curveSpy).not.toHaveBeenCalled();
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
 
   const toggle = screen.getByRole('togglebutton', { name: 'Input EQ' });
   await user.click(toggle);
   expect(p.inEq.get()).toBe(true);
   expect(toggle.accessibility.state?.checked).toBe(true);
   expect(curveSpy).toHaveBeenCalled();
+  expectActiveLineMatches(latestLinePoints(), currentEqSettings());
 
-  // Set all seven non-neutral.
+  // Set all seven non-neutral and verify the rendered line carries the active response.
   testParameters.set('inEqType', 'lowShelf');
   testParameters.set('inEqFreq', 800);
   testParameters.set('inEqQ', 1.8);
@@ -131,18 +173,10 @@ test('input EQ switches without losing its settings', async () => {
   testParameters.set('inHighCut', 7000);
   testParameters.set('definition', 4.5);
 
-  const activeSettings: inputEq.InputEqValues = {
-    inEqType: p.inEqType.get(),
-    inEqFreq: p.inEqFreq.get(),
-    inEqQ: p.inEqQ.get(),
-    inEqGain: p.inEqGain.get(),
-    inLowCut: p.inLowCut.get(),
-    inHighCut: p.inHighCut.get(),
-    definition: p.definition.get(),
-  };
-  expect(displayedResponsePoints(true, activeSettings, 128)).toEqual(inputEq.responsePoints(activeSettings, 128));
+  const activeSettings = currentEqSettings();
+  expectActiveLineMatches(latestLinePoints(), activeSettings);
 
-  // Switch Off: stored settings must be retained and displayed response becomes flat.
+  // Switch Off: stored settings must be retained and the rendered line becomes flat.
   curveSpy.mockClear();
   await user.click(toggle);
   expect(p.inEq.get()).toBe(false);
@@ -155,13 +189,13 @@ test('input EQ switches without losing its settings', async () => {
   expect(p.inHighCut.get()).toBeCloseTo(7000, 1);
   expect(p.definition.get()).toBeCloseTo(4.5, 1);
   expect(curveSpy).not.toHaveBeenCalled();
-  expect(displayedResponsePoints(false, activeSettings, 128)).toEqual([[20, 0], [20000, 0]]);
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
   // Handle remains at stored Frequency and Gain while Off.
   expect(bandMarker().accessibility.value?.text).toBe(
     `${p.inEqFreq.format(p.inEqFreq.get())}, ${p.inEqGain.format(p.inEqGain.get())}`,
   );
 
-  // Settings remain editable while Off without turning EQ back on.
+  // Settings remain editable while Off without turning EQ back on or un-flattening the line.
   await user.click(within(typeGroup()).getByRole('radio', { name: 'High Shelf' }));
   const gainKnob = screen.getByRole('adjustable', { name: 'Gain' });
   gainKnob.focus();
@@ -170,15 +204,17 @@ test('input EQ switches without losing its settings', async () => {
   expect(p.inEqType.get()).toBe('highShelf');
   expect(p.inEqGain.get()).toBeLessThan(6.2);
   expect(curveSpy).not.toHaveBeenCalled();
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
 
   const editedGain = p.inEqGain.get();
 
-  // Enable again: edited settings are still intact and active curve recomputes.
+  // Enable again: edited settings are still intact and the rendered line updates to the active response.
   await user.click(toggle);
   expect(p.inEq.get()).toBe(true);
   expect(p.inEqType.get()).toBe('highShelf');
   expect(p.inEqGain.get()).toBeCloseTo(editedGain, 3);
   expect(curveSpy).toHaveBeenCalled();
+  expectActiveLineMatches(latestLinePoints(), currentEqSettings());
 
   // Host automation in both directions, including while on Amp.
   await user.click(pageRadio('Amp'));
@@ -191,9 +227,11 @@ test('input EQ switches without losing its settings', async () => {
   expect(within(typeGroup()).getByRole('radio', { name: 'Peaking' }).accessibility.state?.checked).toBe(true);
   expect(screen.getByRole('adjustable', { name: 'Frequency' }).accessibility.value?.text).toBe(p.inEqFreq.format(2400));
   expect(screen.getByRole('adjustable', { name: 'Gain' }).accessibility.value?.text).toBe('-3.5 dB');
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
 
   testParameters.set('inEq', true);
   expect(screen.getByRole('togglebutton', { name: 'Input EQ' }).accessibility.state?.checked).toBe(true);
+  expectActiveLineMatches(latestLinePoints(), currentEqSettings());
 });
 
 test('input EQ follows keyboard wheel reset and automation', async () => {
@@ -314,13 +352,26 @@ test('the band handle moves Frequency and Gain together', async () => {
   expect(p.inEqFreq.get()).toBeLessThan(upRightFreq);
   expect(p.inEqGain.get()).toBeLessThan(upRightGain);
 
-  // Horizontal-only drag: changes Frequency only, records one undo entry (no spurious Gain edit).
+  // Horizontal-only drag: changes Frequency only, records one undo entry (no spurious Gain edit),
+  // and follows logarithmic mapping (equal horizontal displacement produces equal frequency ratios).
+  testParameters.set('inEqFreq', 100);
+  testParameters.set('inEqGain', 0);
   history.clear();
-  const beforeHorizGain = p.inEqGain.get();
-  const beforeHorizFreq = p.inEqFreq.get();
-  await dragMarker(user, marker, 45, 0);
-  expect(p.inEqFreq.get()).toBeGreaterThan(beforeHorizFreq);
-  expect(p.inEqGain.get()).toBeCloseTo(beforeHorizGain, 4);
+  await dragMarker(user, marker, 45, 0, { pointerId: 21 });
+  const lowRatio = p.inEqFreq.get() / 100;
+  expect(lowRatio).toBeGreaterThan(2);
+  expect(lowRatio).toBeLessThan(8);
+  expect(p.inEqGain.get()).toBe(0);
+  expect(history.undoLabel()).toBe('Change Frequency');
+  history.undo();
+  expect(history.canUndo()).toBe(false);
+
+  testParameters.set('inEqFreq', 1000);
+  history.clear();
+  await dragMarker(user, marker, 45, 0, { pointerId: 22 });
+  const highRatio = p.inEqFreq.get() / 1000;
+  expect(highRatio).toBeCloseTo(lowRatio, 2);
+  expect(p.inEqGain.get()).toBe(0);
   expect(history.undoLabel()).toBe('Change Frequency');
   history.undo();
   expect(history.canUndo()).toBe(false);
@@ -344,14 +395,24 @@ test('the band handle moves Frequency and Gain together', async () => {
   expect(p.inEqFreq.get()).toBe(20000);
   expect(p.inEqGain.get()).toBe(12);
 
-  // Keyboard adjustments on the marker move Frequency (Left/Right) and Gain (Up/Down).
-  testParameters.set('inEqFreq', 1000);
+  // Keyboard adjustments on the marker move Frequency logarithmically (1% of 3 decades = 1000^0.01)
+  // and Gain linearly.
+  const expectedKeyRatio = 1000 ** 0.01;
+  testParameters.set('inEqFreq', 100);
   testParameters.set('inEqGain', 0);
   history.clear();
   marker.focus();
   await user.keyboard('{ArrowRight}');
   await advanceTime(300);
-  expect(p.inEqFreq.get()).toBeGreaterThan(1000);
+  expect(p.inEqFreq.get() / 100).toBeCloseTo(expectedKeyRatio, 3);
+  expect(p.inEqGain.get()).toBe(0);
+  expect(history.undoLabel()).toBe('Change Frequency');
+
+  testParameters.set('inEqFreq', 1000);
+  history.clear();
+  await user.keyboard('{ArrowRight}');
+  await advanceTime(300);
+  expect(p.inEqFreq.get() / 1000).toBeCloseTo(expectedKeyRatio, 3);
   expect(p.inEqGain.get()).toBe(0);
   expect(history.undoLabel()).toBe('Change Frequency');
 
@@ -513,9 +574,11 @@ test('cancelling or leaving the graph closes its gestures', async () => {
 });
 
 test('the response follows a preset compare switch and restored session', async () => {
+  const latestLinePoints = spyRenderedLine();
   await render(<App />);
   const user = userEvent.setup();
   await openInput(user);
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
 
   // Combined measured example: Low Cut 303.8 Hz with Peaking 800.03 Hz, Q 0.463, +6 dB.
   testParameters.set('inEq', true);
@@ -527,22 +590,18 @@ test('the response follows a preset compare switch and restored session', async 
   testParameters.set('inHighCut', 20000);
   testParameters.set('definition', 0);
 
-  const combined: inputEq.InputEqValues = {
-    inEqType: p.inEqType.get(),
-    inEqFreq: p.inEqFreq.get(),
-    inEqQ: p.inEqQ.get(),
-    inEqGain: p.inEqGain.get(),
-    inLowCut: p.inLowCut.get(),
-    inHighCut: p.inHighCut.get(),
-    definition: p.definition.get(),
-  };
-  const curve = displayedResponsePoints(true, combined, 256);
-  expect(curve.find(([hz]) => hz === combined.inEqFreq)?.[1]).toBeCloseTo(inputEq.responseDb(combined, combined.inEqFreq), 10);
+  const combined = currentEqSettings();
+  const combinedLine = latestLinePoints();
+  expectActiveLineMatches(combinedLine, combined);
+  expect(combinedLine!.find(([hz]) => hz === combined.inEqFreq)?.[1]).toBeCloseTo(
+    inputEq.responseDb(combined, combined.inEqFreq),
+    10,
+  );
   expect(bandMarker().accessibility.value?.text).toBe(
     `${p.inEqFreq.format(combined.inEqFreq)}, ${p.inEqGain.format(combined.inEqGain)}`,
   );
 
-  // Compare A/B: B gets disabled EQ with distinct stored settings.
+  // Compare A/B: B gets disabled EQ with distinct stored settings -> rendered line goes flat.
   const compare = screen.getByRole('radiogroup', { name: 'Compare A/B' });
   await user.click(within(compare).getByRole('radio', { name: 'B' }));
   await user.click(screen.getByRole('togglebutton', { name: 'Input EQ' }));
@@ -550,37 +609,44 @@ test('the response follows a preset compare switch and restored session', async 
   testParameters.set('inEqFreq', 3500);
   testParameters.set('inEqGain', -5);
   expect(screen.getByRole('togglebutton', { name: 'Input EQ' }).accessibility.state?.checked).toBe(false);
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
   expect(bandMarker().accessibility.value?.text).toBe(`${p.inEqFreq.format(3500)}, ${p.inEqGain.format(-5)}`);
 
-  // Switch back to A: enabled combined example returns.
+  // Switch back to A: enabled combined curve returns on Plot.Line.
   await user.click(within(compare).getByRole('radio', { name: 'A' }));
   expect(screen.getByRole('togglebutton', { name: 'Input EQ' }).accessibility.state?.checked).toBe(true);
   expect(within(typeGroup()).getByRole('radio', { name: 'Peaking' }).accessibility.state?.checked).toBe(true);
+  expectActiveLineMatches(latestLinePoints(), combined);
   expect(bandMarker().accessibility.value?.text).toBe(
     `${p.inEqFreq.format(combined.inEqFreq)}, ${p.inEqGain.format(combined.inEqGain)}`,
   );
 
-  // Loading a factory preset restores neutral disabled EQ; undo restores A's settings.
+  // Loading a factory preset restores neutral disabled EQ (flat line); undo restores A's curve.
   await user.click(screen.getByRole('button', { name: 'Next preset' }));
   expect(p.inEq.get()).toBe(false);
   expect(p.inEqGain.get()).toBe(0);
   expect(p.inLowCut.get()).toBe(20);
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
   expect(bandMarker().accessibility.value?.text).toBe(`${p.inEqFreq.format(1000)}, ${p.inEqGain.format(0)}`);
 
   await user.click(screen.getByRole('button', { name: 'Undo' }));
   expect(p.inEq.get()).toBe(true);
   expect(p.inEqGain.get()).toBeCloseTo(6, 1);
+  expectActiveLineMatches(latestLinePoints(), combined);
   await user.click(screen.getByRole('button', { name: 'Redo' }));
   expect(p.inEq.get()).toBe(false);
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
 
-  // Reset restores neutral defaults.
+  // Reset restores neutral defaults and flat line.
   await user.click(screen.getByRole('togglebutton', { name: 'Input EQ' }));
   testParameters.set('inEqGain', 9);
+  expectActiveLineMatches(latestLinePoints(), currentEqSettings());
   await user.click(screen.getByRole('button', { name: 'Reset' }));
   expect(p.inEq.get()).toBe(false);
   expect(p.inEqGain.get()).toBe(0);
+  expect(latestLinePoints()).toEqual(FLAT_LINE);
 
-  // Restoring a schema-3 session updates the displayed EQ values and marker.
+  // Restoring a schema-3 session updates the displayed EQ values, marker and rendered curve.
   testState.restore({
     version: 1,
     schema: 3,
@@ -602,6 +668,7 @@ test('the response follows a preset compare switch and restored session', async 
   expect(screen.getByRole('adjustable', { name: 'High Cut' }).accessibility.value?.text).toBe('12000.0 Hz');
   expect(screen.getByRole('adjustable', { name: 'Definition' }).accessibility.value?.text).toBe('-3.0');
   expect(bandMarker().accessibility.value?.text).toBe(`${p.inEqFreq.format(250)}, ${p.inEqGain.format(4.5)}`);
+  expectActiveLineMatches(latestLinePoints(), currentEqSettings());
 
   // Page selection alone never changes parameters, presets, state or history.
   const beforePage = {
@@ -620,4 +687,5 @@ test('the response follows a preset compare switch and restored session', async 
     canUndo: history.canUndo(),
     canRedo: history.canRedo(),
   }).toEqual(beforePage);
+  expectActiveLineMatches(latestLinePoints(), currentEqSettings());
 });
