@@ -499,7 +499,8 @@ const RATES: [f64; 5] = [32000., 44100., 48000., 96000., 192000.];
 fn silence_bad_samples_and_minimum_settings_at_every_rate() {
     for rate in RATES {
         for cab in [0., 1.] {
-            for gate in GATES {
+            // Test the ungated path (Off) and the enabled gate's detector/floors (-40).
+            for gate in [-90., -40.] {
                 let mut p = amp()
                     .sample_rate(rate)
                     .parameters(hot)
@@ -566,7 +567,8 @@ fn tail_dies_away_after_loud_input_at_maximum_settings() {
     let mut loud = Vec::new();
     for rate in RATES {
         for cab in [0., 1.] {
-            for gate in GATES {
+            // -40 stays open longer than -20 after a stop, and Off tests the ungated path.
+            for gate in [-90., -40.] {
                 let mut p = amp()
                     .sample_rate(rate)
                     .parameters(hot)
@@ -596,7 +598,8 @@ fn loud_burst_at_maximum_settles_to_exact_zeros() {
     let mut residue = Vec::new();
     for rate in RATES {
         for cab in [0., 1.] {
-            for gate in GATES {
+            // -40 stays open longer than -20 after a stop, and Off tests the ungated path.
+            for gate in [-90., -40.] {
                 let mut p = amp()
                     .sample_rate(rate)
                     .parameters(hot)

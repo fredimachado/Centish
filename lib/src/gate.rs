@@ -421,28 +421,33 @@ mod tests {
                 assert!((gate.gain() - 1.).abs() < 2e-6);
             }
 
-            // Enabled -> Off -> enabled with signal present keeps detector current.
+            // Enabled -> Off -> enabled: detector must keep tracking while Off,
+            // so re-enabling directly into sub-knee input holds unity gain for
+            // the retained peak window (~17.5–20 ms) before closing to zero.
             let mut g = Gate::default();
             g.prepare(rate);
             for _ in 0..(0.3 * rate).round() as usize {
                 g.tick(0.001, threshold);
             }
             assert_eq!(g.gain(), 0.);
-            for _ in 0..settle {
+            for _ in 0..(0.025 * rate).round() as usize {
                 let y = g.tick(0.05, 0.);
                 assert!(y.is_finite());
             }
             assert!((g.gain() - 1.).abs() < 2e-6);
-            // Re-enable with loud signal still present: must stay open, not dip.
-            for _ in 0..(0.05 * rate).round() as usize {
-                g.tick(0.05, threshold);
+            // Re-enable immediately with sub-knee input: retained peaks hold
+            // unity gain through the window (check 15 ms, inside 17.5 ms min).
+            let hold = (0.015 * rate).round() as usize;
+            for n in 1..=hold {
+                g.tick(0.001, threshold);
                 assert!(
                     (g.gain() - 1.).abs() < 2e-6,
-                    "rate {rate}: re-enable dipped to {}",
-                    g.gain()
+                    "rate {rate}: re-enable dropped to {} after {:.2} ms",
+                    g.gain(),
+                    n as f32 / rate * 1000.
                 );
             }
-            // Drop signal below knee while enabled: closes to zero.
+            // Continuing with sub-knee input lets the window expire and closes the gate.
             for _ in 0..(0.4 * rate).round() as usize {
                 g.tick(0.001, threshold);
             }

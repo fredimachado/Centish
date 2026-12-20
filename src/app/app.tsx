@@ -160,11 +160,11 @@ const styles = StyleSheet.create({
   name: { fontSize: 26, fontWeight: 'bold', color: '#222926', letterSpacing: 1.7 },
   subtitle: { fontSize: 11, fontWeight: 'bold', letterSpacing: 2, color: '#545b51', marginTop: 4 },
   knobs: { height: 170, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
-  trim: { width: 92, alignItems: 'center', position: 'relative' },
+  trim: { width: 78, alignItems: 'center', position: 'relative' },
   gateLight: {
     position: 'absolute',
     top: 2,
-    right: 10,
+    right: 3,
     width: 9,
     height: 9,
     borderRadius: 5,
