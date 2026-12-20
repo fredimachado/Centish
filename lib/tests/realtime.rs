@@ -135,6 +135,20 @@ fn changing_oversampling_does_not_allocate() {
 }
 
 #[test]
+fn gate_release_and_retrigger_do_not_allocate() {
+    let mut processor = TestProcessor::<PluginProcessor>::new()
+        .sample_rate(48000.)
+        .block_size(127)
+        .parameter("gate", -40.)
+        .build();
+    // Four 100 ms steps through full attack, release, a small swell and a new pick.
+    for peak in [0.1, 0.004, 0.005, 0.008] {
+        processor.process(&[&[peak; 4800]]);
+        assert_eq!(processor.allocations(), 0);
+    }
+}
+
+#[test]
 fn reset_after_a_note_does_not_allocate() {
     let note = input();
     for gate in [-90., -40., -20.] {

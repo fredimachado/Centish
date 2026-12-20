@@ -11,6 +11,9 @@ pub(crate) struct Gate {
     gain: f32,
     rise: f32,
     fall: f32,
+    tail_fall: f32,
+    sustaining: bool,
+    threshold: f32,
     decay: f32,
 }
 
@@ -19,6 +22,7 @@ impl Gate {
         self.span = ((0.0025 * rate).round() as usize).max(1);
         self.rise = approach(rate, 0.00025);
         self.fall = approach(rate, 0.006);
+        self.tail_fall = approach(rate, 0.030);
         self.decay = 1. - approach(rate, 0.008);
         self.reset();
     }
@@ -29,6 +33,8 @@ impl Gate {
         self.count = 0;
         self.envelope = 0.;
         self.gain = 0.;
+        self.sustaining = false;
+        self.threshold = 0.;
     }
 
     pub(crate) fn tick(&mut self, input: f32, threshold: f32) -> f32 {
@@ -44,17 +50,36 @@ impl Gate {
         if self.envelope < 1e-15 {
             self.envelope = 0.;
         }
-        let open = if threshold == 0. {
+        let floor = (3. / 11.) * threshold;
+        let width = (8. / 11.) * threshold;
+        let open = if self.envelope >= threshold {
             1.
         } else {
-            ((self.envelope - (3. / 11.) * threshold) / ((8. / 11.) * threshold)).clamp(0., 1.)
+            ((self.envelope - floor) / width).clamp(0., 1.)
         };
-        self.gain += (open - self.gain)
-            * if open > self.gain {
-                self.rise
-            } else {
-                self.fall
-            };
+
+        // A note that opened the gate gets a gentler release. A mute empties
+        // the peak window before the envelope decays, so it still closes fast.
+        // Never hold the gain against a moving Gate control.
+        if threshold == 0. || threshold != self.threshold || recent < 0.5 * floor {
+            self.sustaining = false;
+        } else if recent >= threshold {
+            self.sustaining = true;
+        } else if recent > 1.5 * (floor + width * self.gain) {
+            // A fresh pick can be below threshold. Require a 3.5 dB rise
+            // from the level represented by the held gain to distinguish it
+            // from the small swells of two strings beating together.
+            self.sustaining = false;
+        }
+        self.threshold = threshold;
+        let speed = if self.sustaining && open < 1. {
+            if open > self.gain { 0. } else { self.tail_fall }
+        } else if open > self.gain {
+            self.rise
+        } else {
+            self.fall
+        };
+        self.gain += (open - self.gain) * speed;
         if self.gain < 1e-12 {
             self.gain = 0.;
         }
@@ -333,6 +358,33 @@ mod tests {
                     "rate {rate} hz {hz}: 0.9->0.1 took {ms:.2} ms, want 429 ± 8 ms"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_swell_in_the_tail_does_not_reopen_the_gate_but_a_pick_does() {
+        for rate in RATES {
+            let mut gate = Gate::default();
+            gate.prepare(rate);
+            let threshold = linear(-40.);
+            let mut play = |relative_db: f32, seconds: f32| {
+                let peak = threshold * linear(relative_db);
+                for i in 0..(rate * seconds).round() as usize {
+                    let t = i as f64 / f64::from(rate);
+                    gate.tick(peak * (TAU * 80. * t).sin() as f32, threshold);
+                }
+                gate.gain()
+            };
+            play(6., 0.1);
+            let low = play(-8., 0.4);
+            let swell = play(-5.5, 0.5);
+            assert!((0.14..0.21).contains(&low), "{rate}: {low}");
+            assert!(swell <= low + 0.001, "{rate}: {low} -> {swell}");
+            assert!(play(-3., 0.0125) > 0.55, "{rate}: missed soft pick");
+            for _ in 0..(0.001 * rate) as usize {
+                gate.tick(0.1, threshold);
+            }
+            assert!(gate.gain() > 0.97, "{rate}: missed loud pick");
         }
     }
 
