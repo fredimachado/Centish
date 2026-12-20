@@ -1,24 +1,86 @@
 import { testState } from '@soundor/testing-library';
-import { parameters } from 'soundor:parameters';
+import { parameters, type Parameter, type ParameterInfo } from 'soundor:parameters';
 import { presets } from 'soundor:presets';
 import { state } from 'soundor:state';
 import { expect, test } from 'vitest';
 
 import { switchCompare } from '../compare';
 
-const INPUT_PAIRS = [
-  ['inputBoost', 'rightInputBoost', 'Input Boost R'],
-  ['boostType', 'rightBoostType', 'Boost Type R'],
-  ['boostLevel', 'rightBoostLevel', 'Boost Level R'],
-  ['inEq', 'rightInEq', 'Input EQ R'],
-  ['inEqType', 'rightInEqType', 'EQ Type R'],
-  ['inEqFreq', 'rightInEqFreq', 'EQ Frequency R'],
-  ['inEqQ', 'rightInEqQ', 'EQ Q R'],
-  ['inEqGain', 'rightInEqGain', 'EQ Gain R'],
-  ['inLowCut', 'rightInLowCut', 'Low Cut R'],
-  ['inHighCut', 'rightInHighCut', 'High Cut R'],
-  ['definition', 'rightDefinition', 'Definition R'],
-] as const;
+type ChoiceInfo<T extends string> = Extract<ParameterInfo, { type: 'choice' }> & {
+  readonly options: readonly { readonly value: T; readonly label: string }[];
+};
+
+function expectParameterParity<T>(
+  left: Parameter<T>,
+  right: Parameter<T>,
+  rightId: string,
+  rightLabel: string,
+  defaultExport: Record<string, unknown>,
+) {
+  expect(right, rightId).toBeDefined();
+
+  // Every metadata field matches Left except id and label.
+  expect(right.id).toBe(rightId);
+  expect(right.info).toEqual({
+    ...left.info,
+    id: rightId,
+    label: rightLabel,
+  });
+  expect(right.info.access).toBe('automatable');
+
+  // Preset inclusion matches Left.
+  expect(rightId in defaultExport, `${rightId} in preset`).toBe(true);
+  expect(defaultExport[rightId]).toEqual(defaultExport[left.id]);
+
+  // Normalized round trips, endpoints and format/parse parity across all three parameter types.
+  for (const norm of [0, 0.25, 0.5, 0.75, 1]) {
+    const leftVal = left.fromNormalized(norm);
+    const rightVal = right.fromNormalized(norm);
+    expect(rightVal, `${rightId} fromNormalized(${norm})`).toBe(leftVal);
+    expect(right.toNormalized(rightVal), `${rightId} toNormalized(${String(rightVal)})`)
+      .toBe(left.toNormalized(leftVal));
+
+    const leftText = left.format(leftVal);
+    const rightText = right.format(rightVal);
+    expect(rightText, `${rightId} format(${String(rightVal)})`).toBe(leftText);
+
+    const leftParsed = left.parse(leftText);
+    const rightParsed = right.parse(rightText);
+    expect(rightParsed, `${rightId} parse(${JSON.stringify(rightText)})`).toBe(leftParsed);
+    expect(rightParsed, `${rightId} parse(${JSON.stringify(rightText)}) non-null`).not.toBeNull();
+    if (rightParsed === null) continue;
+
+    // Parsed text round-trips cleanly: exact for discrete/stepped/endpoint values,
+    // and idempotent after display rounding for continuous unstepped floats.
+    if (
+      left.info.type !== 'float32'
+      || left.info.step !== undefined
+      || norm === 0
+      || norm === 1
+    ) {
+      expect(rightParsed, `${rightId} parse(format(${String(rightVal)}))`).toBe(rightVal);
+    } else {
+      expect(
+        right.parse(right.format(rightParsed)),
+        `${rightId} round-trip(${JSON.stringify(rightText)})`,
+      ).toBe(rightParsed);
+    }
+  }
+}
+
+function expectChoiceParity<T extends string>(
+  left: Parameter<T, ChoiceInfo<T>>,
+  right: Parameter<T, ChoiceInfo<T>>,
+) {
+  expect(right.info.options).toEqual(left.info.options);
+  for (const option of left.info.options) {
+    const leftText = left.format(option.value);
+    const rightText = right.format(option.value);
+    expect(rightText, `${right.id} format(${option.value})`).toBe(leftText);
+    expect(right.parse(option.label), `${right.id} parse(${option.label})`).toBe(left.parse(option.label));
+    expect(right.parse(rightText), `${right.id} parse(${rightText})`).toBe(option.value);
+  }
+}
 
 function nextFloat32Up(x: number): number {
   const buf = new ArrayBuffer(4);
@@ -464,43 +526,20 @@ test('right Input parameters match the released Left contract', () => {
     presets.export(presets.list().find(entry => entry.ref.id === 'default')!.ref).text,
   ).parameters as Record<string, unknown>;
 
-  for (const [leftId, rightId, rightLabel] of INPUT_PAIRS) {
-    const left = parameters[leftId];
-    const right = parameters[rightId];
-    expect(right, rightId).toBeDefined();
+  expectParameterParity(parameters.inputBoost, parameters.rightInputBoost, 'rightInputBoost', 'Input Boost R', defaultExport);
+  expectParameterParity(parameters.boostType, parameters.rightBoostType, 'rightBoostType', 'Boost Type R', defaultExport);
+  expectParameterParity(parameters.boostLevel, parameters.rightBoostLevel, 'rightBoostLevel', 'Boost Level R', defaultExport);
+  expectParameterParity(parameters.inEq, parameters.rightInEq, 'rightInEq', 'Input EQ R', defaultExport);
+  expectParameterParity(parameters.inEqType, parameters.rightInEqType, 'rightInEqType', 'EQ Type R', defaultExport);
+  expectParameterParity(parameters.inEqFreq, parameters.rightInEqFreq, 'rightInEqFreq', 'EQ Frequency R', defaultExport);
+  expectParameterParity(parameters.inEqQ, parameters.rightInEqQ, 'rightInEqQ', 'EQ Q R', defaultExport);
+  expectParameterParity(parameters.inEqGain, parameters.rightInEqGain, 'rightInEqGain', 'EQ Gain R', defaultExport);
+  expectParameterParity(parameters.inLowCut, parameters.rightInLowCut, 'rightInLowCut', 'Low Cut R', defaultExport);
+  expectParameterParity(parameters.inHighCut, parameters.rightInHighCut, 'rightInHighCut', 'High Cut R', defaultExport);
+  expectParameterParity(parameters.definition, parameters.rightDefinition, 'rightDefinition', 'Definition R', defaultExport);
 
-    // Every metadata field matches Left except id and label.
-    expect(right.id).toBe(rightId);
-    expect(right.info).toEqual({
-      ...left.info,
-      id: rightId,
-      label: rightLabel,
-    });
-    expect(right.info.access).toBe('automatable');
-
-    // Preset inclusion matches Left.
-    expect(rightId in defaultExport, `${rightId} in preset`).toBe(true);
-    expect(defaultExport[rightId]).toEqual(defaultExport[leftId]);
-
-    // Normalized round trips, endpoints and format/parse parity across all three parameter types.
-    for (const norm of [0, 0.25, 0.5, 0.75, 1]) {
-      const leftVal = left.fromNormalized(norm);
-      const rightVal = right.fromNormalized(norm);
-      expect(rightVal, `${rightId} fromNormalized(${norm})`).toBe(leftVal);
-      expect(right.toNormalized(rightVal as never), `${rightId} toNormalized(${String(rightVal)})`)
-        .toBe(left.toNormalized(leftVal as never));
-      expect(right.format(rightVal as never), `${rightId} format(${String(rightVal)})`)
-        .toBe(left.format(leftVal as never));
-    }
-
-    if (left.info.type === 'choice' && right.info.type === 'choice') {
-      expect(right.info.options).toEqual(left.info.options);
-      for (const option of left.info.options) {
-        expect(right.format(option.value as never)).toBe(left.format(option.value as never));
-        expect(right.parse(option.label)).toBe(left.parse(option.label));
-      }
-    }
-  }
+  expectChoiceParity(parameters.boostType, parameters.rightBoostType);
+  expectChoiceParity(parameters.inEqType, parameters.rightInEqType);
 
   // Right cut endpoints and adjacent representable float32 values match Left exactly.
   expect(parameters.rightInLowCut.format(20)).toBe('Off');
@@ -694,10 +733,10 @@ test('right parameter and snapshot repair follow Soundor', () => {
   parameters.rightInEqFreq.set(2400);
   for (const bad of [
     '{not json',
-    { version: 99, schema: 4, parameters: { rightInputBoost: false }, state: {} },
-    { version: 1, kind: 'preset', schema: 4, name: 'X', parameters: { rightInputBoost: false } },
+    JSON.stringify({ version: 99, schema: 4, parameters: { rightInputBoost: false }, state: {} }),
+    JSON.stringify({ version: 1, kind: 'preset', schema: 4, name: 'X', parameters: { rightInputBoost: false } }),
   ]) {
-    expect(() => testState.restore(bad as never)).toThrow();
+    expect(() => testState.restore(bad)).toThrow();
     expect(parameters.rightInputBoost.get()).toBe(true);
     expect(parameters.rightBoostType.get()).toBe('acBoost');
     expect(parameters.rightBoostLevel.get()).toBe(Math.fround(16.5));
