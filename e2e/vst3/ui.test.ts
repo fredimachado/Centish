@@ -108,3 +108,52 @@ test('Gate in the editor and host agree on Off, opening and reset', async () => 
   await expect(dial).toHaveValueText('Off');
   await expect(plugin.parameter('Gate')).toHaveNormalizedValue(0);
 });
+
+test('the Input page edits the host and follows automation', async () => {
+  const plugin = await launchPlugin();
+  const inputTab = plugin.getByRole('radio', { name: 'Input', exact: true });
+  const ampTab = plugin.getByRole('radio', { name: 'Amp', exact: true });
+  await expect(ampTab).toBeChecked();
+
+  await inputTab.click();
+  await expect(inputTab).toBeChecked();
+  const toggle = plugin.getByRole('togglebutton', { name: 'Input Boost', exact: true });
+  const type = plugin.getByRole('combobox', { name: 'Boost Type', exact: true });
+  const level = plugin.getByRole('adjustable', { name: 'Boost Level', exact: true });
+  await expect(toggle).toBeVisible();
+  await expect(type).toHaveValueText('Neutral');
+  await expect(level).toHaveValueText('12.0 dB');
+
+  await toggle.click();
+  await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
+
+  await type.click();
+  await plugin.getByRole('menuitem', { name: 'T808', exact: true }).click();
+  await expect(type).toHaveValueText('T808');
+  await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
+
+  await level.drag({ deltaY: -120 });
+  await expect.poll(async () => (await plugin.parameter('Boost Level').get()).plain).toBeGreaterThan(15);
+
+  // Host automation updates the formatted display on Input, and while hidden on Amp.
+  await plugin.parameter('Boost Level').set({ plain: 17.3 });
+  await expect(level).toHaveValueText('17.3 dB');
+
+  await level.press('Home');
+  await expect(level).toHaveValueText('12.0 dB');
+  await expect.poll(async () => (await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(12);
+
+  await ampTab.click();
+  await plugin.parameter('Boost Type').set(0.75); // AC Boost
+  await plugin.parameter('Boost Level').set({ plain: 8.5 });
+  await inputTab.click();
+  await expect(type).toHaveValueText('AC Boost');
+  await expect(level).toHaveValueText('8.5 dB');
+
+  // Loading Default restores Off / Neutral / 12.0 dB.
+  await plugin.getByRole('button', { name: 'Preset menu: Default, modified', exact: true }).click();
+  await plugin.getByRole('menuitem', { name: 'Default', exact: true }).click();
+  await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
+  await expect(type).toHaveValueText('Neutral');
+  await expect(level).toHaveValueText('12.0 dB');
+});
