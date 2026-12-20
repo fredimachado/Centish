@@ -3688,6 +3688,47 @@ fn input_eq_sides_match_independent_renders() {
             "types ({l_kind},{r_kind}) ch 1"
         );
     }
+
+    // Verify both EQs execute inside the oversampled loop: a 1000 Hz tone through a clean
+    // +12 dB 1000 Hz peaking EQ must gain ~+12 dB over Off and stay consistent between 4x and 16x.
+    let tone1k = sine(48000., 1000., 0.04, 8000);
+    let run_clean_eq = |os: f64, on: f64| {
+        amp()
+            .sample_rate(48000.)
+            .parameter("lead", 0.)
+            .parameter("volume", 1.)
+            .parameter("cab", 0.)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("oversampling", os)
+            .parameter("inEq", on)
+            .parameter("inEqType", 0.)
+            .parameter("inEqFreq", 1000.)
+            .parameter("inEqQ", 2.)
+            .parameter("inEqGain", 12.)
+            .parameter("rightInEq", on)
+            .parameter("rightInEqType", 0.)
+            .parameter("rightInEqFreq", 1000.)
+            .parameter("rightInEqQ", 2.)
+            .parameter("rightInEqGain", 12.)
+            .build()
+            .process(&[&tone1k])
+    };
+    let off_4x = run_clean_eq(0., 0.);
+    let on_4x = run_clean_eq(0., 1.);
+    let on_16x = run_clean_eq(2., 1.);
+    for ch in 0..2 {
+        let boost_db = 20. * (rms(&on_4x[ch][4000..]) / rms(&off_4x[ch][4000..])).log10();
+        let shift_db = 20. * (rms(&on_16x[ch][4000..]) / rms(&on_4x[ch][4000..])).log10();
+        assert!(
+            boost_db > 8.,
+            "ch {ch}: 1000 Hz peaking EQ gained only {boost_db:.2} dB (EQ not running at oversampled rate)"
+        );
+        assert!(
+            shift_db.abs() < 0.5,
+            "ch {ch}: 1000 Hz EQ shifted by {shift_db:.2} dB between 4x and 16x"
+        );
+    }
 }
 
 #[test]

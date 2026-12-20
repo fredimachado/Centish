@@ -3315,7 +3315,20 @@ mod tests {
         };
 
         // Warm up.
+        let alpha = 1. - (-1. / (0.006 * rate)).exp();
+        let advance_mix = |mix: &mut f64, to: f64, frames: usize| {
+            for _ in 0..frames {
+                let d = to - *mix;
+                *mix = if d.abs() < 1e-5 * to.abs().max(1.) {
+                    to
+                } else {
+                    *mix + alpha * d
+                };
+            }
+        };
+        let mut expected_rmix = 1.0_f64;
         step_all(&mut asym, &mut ref_l, &mut ref_r, &mut pos, 1024, "warm");
+        assert_eq!(asym.processor().controls.input_eq[1].mix, 1.);
         let clears0 = asym.processor().amps[1].input_eq.work().history_clears;
 
         // Partial fade-out on Right (120 frames ~2.5 ms), then reverse back to On: 0 clears.
@@ -3329,6 +3342,16 @@ mod tests {
             &mut pos,
             120,
             "fade_out_partial",
+        );
+        advance_mix(&mut expected_rmix, 0., 120);
+        assert!(
+            (asym.processor().controls.input_eq[1].mix - expected_rmix).abs() < 1e-5,
+            "partial fade-out mix {} vs 6 ms trajectory {expected_rmix}",
+            asym.processor().controls.input_eq[1].mix
+        );
+        assert!(
+            asym.processor().controls.input_eq[1].mix > 0.2
+                && asym.processor().controls.input_eq[1].mix < 0.8
         );
         assert_eq!(
             asym.processor().amps[1].input_eq.work().history_clears,
@@ -3347,6 +3370,8 @@ mod tests {
             4500,
             "reverse_to_on",
         );
+        advance_mix(&mut expected_rmix, 1., 4500);
+        assert_eq!(asym.processor().controls.input_eq[1].mix, 1.);
         assert_eq!(
             asym.processor().amps[1].input_eq.work().history_clears,
             clears0,
@@ -3365,6 +3390,8 @@ mod tests {
             5000,
             "full_fade_out",
         );
+        advance_mix(&mut expected_rmix, 0., 5000);
+        assert_eq!(asym.processor().controls.input_eq[1].mix, 0.);
         assert_eq!(
             asym.processor().amps[1].input_eq.work().history_clears,
             clears0 + 1
@@ -3405,7 +3432,8 @@ mod tests {
         );
         assert_ne!(asym.processor().wait, 0, "must wake between refreshes");
 
-        // Wake Right between refreshes: first wet sample immediately applies wake_target!
+        // Wake Right between refreshes: first wet sample immediately applies wake_target
+        // and follows the 6 ms fade-in rather than jumping to 1.0!
         asym.set_parameter("rightInEq", 1.);
         ref_r.set_parameter("inEq", 1.);
         ref_r.set_parameter("rightInEq", 1.);
@@ -3417,6 +3445,13 @@ mod tests {
             1,
             "wake_first_sample",
         );
+        advance_mix(&mut expected_rmix, 1., 1);
+        assert!(
+            (asym.processor().controls.input_eq[1].mix - expected_rmix).abs() < 1e-5,
+            "wake first sample mix {} vs 6 ms trajectory {expected_rmix}",
+            asym.processor().controls.input_eq[1].mix
+        );
+        assert!(asym.processor().controls.input_eq[1].mix < 0.05);
         assert_eq!(
             asym.processor().amps[1].input_eq.applied(),
             Some(wake_target),
@@ -3430,6 +3465,7 @@ mod tests {
             4500,
             "wake_settle",
         );
+        assert_eq!(asym.processor().controls.input_eq[1].mix, 1.);
     }
 
     #[test]
