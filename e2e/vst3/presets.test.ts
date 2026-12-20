@@ -349,6 +349,50 @@ test('schema 2 restores both edited boost setups', async () => {
 });
 
 test('schema 3 fixture restores its edited A and B', async () => {
+  // Normalized host readbacks from the schema-3 capture at DSP baseline 54c350c.
+  // capture-readback.json supplies the original subset; full-capture-readback.json
+  // supplements it by restoring those exact bytes in the unchanged baseline build.
+  // Both evidence files are in scratchpad/t1 (the full readback in review-round-1).
+  // Shared settings are repeated on both sides so A/B cannot change the setup.
+  const expectedParameters = [
+    { name: 'Input', a: 0.5520833333333334, b: 0.5520833333333334 },
+    { name: 'Volume', a: 0.4, b: 0.65 },
+    { name: 'Treble', a: 0.35, b: 0.65 },
+    { name: 'Bass', a: 0.45, b: 0.3 },
+    { name: 'Middle', a: 0.55, b: 0.65 },
+    { name: 'Lead Drive', a: 0.45, b: 0.8 },
+    { name: 'Lead Master', a: 0.35, b: 0.35 },
+    { name: 'Master', a: 0.25, b: 0.3099999904632568 },
+    { name: 'Lead', a: 0, b: 1 },
+    { name: 'Rhythm Bright', a: 1, b: 0 },
+    { name: 'Lead Bright', a: 0, b: 0 },
+    { name: 'Lead Fat', a: 1, b: 1 },
+    { name: 'EQ', a: 0, b: 0 },
+    { name: 'EQ 80', a: 0.6, b: 0.55 },
+    { name: 'EQ 240', a: 0.5, b: 0.55 },
+    { name: 'EQ 750', a: 0.4, b: 0.625 },
+    { name: 'EQ 2200', a: 0.55, b: 0.575 },
+    { name: 'EQ 6600', a: 0.65, b: 0.45 },
+    { name: 'Output', a: 0.75, b: 0.75 },
+    { name: 'Double', a: 0, b: 0 },
+    { name: 'Spread', a: 0.3235294117647059, b: 0.3235294117647059 },
+    { name: 'Bypass', a: 0, b: 0 },
+    { name: 'Cab', a: 0, b: 0 },
+    { name: 'Oversampling', a: 0.5, b: 0.5 },
+    { name: 'Gate', a: 0.9285714285714286, b: 0.9285714285714286 },
+    { name: 'Input Boost', a: 1, b: 1 },
+    { name: 'Boost Type', a: 0.25, b: 1 },
+    { name: 'Boost Level', a: 0.7208333015441895, b: 0.1875 },
+    { name: 'Input EQ', a: 1, b: 1 },
+    { name: 'EQ Type', a: 0.5, b: 1 },
+    { name: 'EQ Frequency', a: 0.5340199971093208, b: 0.7347066608853082 },
+    { name: 'EQ Q', a: 0.7835365094898376, b: 0.9033107572623829 },
+    { name: 'EQ Gain', a: 0.7583333253860474, b: 0.32500000794728595 },
+    { name: 'Low Cut', a: 0.6922378005816024, b: 0.38447560116320495 },
+    { name: 'High Cut', a: 0.6495607655709434, b: 0.829482217661603 },
+    { name: 'Definition', a: 0.725, b: 0.22999999523162842 },
+  ];
+
   const plugin = await launchPlugin();
   await plugin.host.recreate();
   await plugin.host.setState(sessionSchema3B());
@@ -357,23 +401,12 @@ test('schema 3 fixture restores its edited A and B', async () => {
   // B is showing; A's edited Clean Rhythm is hidden in the saved session.
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(presetMenu(plugin, 'Singing Lead, modified')).toBeVisible();
-  expect((await plugin.parameter('Lead Drive').get()).plain).toBeCloseTo(8);
-  expect((await plugin.parameter('Volume').get()).plain).toBeCloseTo(6.5);
-  expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(2.5);
-  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
-  expect((await plugin.parameter('Spread').get()).plain).toBeCloseTo(8.5);
-  await expect(plugin.parameter('Cab')).toHaveNormalizedValue(0);
-  await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
-  await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(1);
-  expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(4.5);
-  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(1);
-  await expect(plugin.parameter('EQ Type')).toHaveNormalizedValue(1);
-  expect((await plugin.parameter('EQ Frequency').get()).plain).toBeCloseTo(3200, 0);
-  expect((await plugin.parameter('EQ Q').get()).plain).toBeCloseTo(2.8, 2);
-  expect((await plugin.parameter('EQ Gain').get()).plain).toBeCloseTo(-4.2, 1);
-  expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(90, 0);
-  expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(12000, 0);
-  expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(-5.4, 1);
+  expect((await plugin.host.getParameters()).map(({ title }) => title).sort()).toEqual(
+    expectedParameters.map(({ name }) => name).sort(),
+  );
+  for (const { name, b } of expectedParameters) {
+    expect((await plugin.parameter(name).get()).normalized, `B: ${name}`).toBeCloseTo(b, 6);
+  }
   await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('4.5 dB');
@@ -390,24 +423,9 @@ test('schema 3 fixture restores its edited A and B', async () => {
   await plugin.getByRole('radio', { name: 'A', exact: true }).click();
   await expect(plugin.getByRole('radio', { name: 'A', exact: true })).toBeChecked();
   await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
-  expect((await plugin.parameter('Treble').get()).plain).toBeCloseTo(3.5);
-  expect((await plugin.parameter('Volume').get()).plain).toBeCloseTo(4);
-  await expect(plugin.parameter('Lead Fat')).toHaveNormalizedValue(1);
-  expect((await plugin.parameter('Input').get()).plain).toBeCloseTo(2.5);
-  expect((await plugin.parameter('Gate').get()).plain).toBeCloseTo(-25);
-  expect((await plugin.parameter('Spread').get()).plain).toBeCloseTo(8.5);
-  await expect(plugin.parameter('Cab')).toHaveNormalizedValue(0);
-  await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
-  await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
-  expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(17.3);
-  await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(1);
-  await expect(plugin.parameter('EQ Type')).toHaveNormalizedValue(0.5);
-  expect((await plugin.parameter('EQ Frequency').get()).plain).toBeCloseTo(800, 0);
-  expect((await plugin.parameter('EQ Q').get()).plain).toBeCloseTo(1.8, 2);
-  expect((await plugin.parameter('EQ Gain').get()).plain).toBeCloseTo(6.2, 1);
-  expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(300, 0);
-  expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(7000, 0);
-  expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(4.5, 1);
+  for (const { name, a } of expectedParameters) {
+    expect((await plugin.parameter(name).get()).normalized, `A: ${name}`).toBeCloseTo(a, 6);
+  }
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('T808');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('17.3 dB');
   await expect(plugin.getByRole('togglebutton', { name: 'Input Boost', exact: true })).toBeChecked();
@@ -424,15 +442,19 @@ test('schema 3 fixture restores its edited A and B', async () => {
 test('schema 3 fixture returns fresh state buffers', () => {
   const first = sessionSchema3B();
   const second = sessionSchema3B();
+  const expectedComponent = Buffer.from(first.component);
+  const expectedController = Buffer.from(first.controller);
   expect(first.component).not.toBe(second.component);
   expect(first.controller).not.toBe(second.controller);
   expect(first.component).toEqual(second.component);
   expect(first.controller).toEqual(second.controller);
   first.component[0] = first.component[0]! ^ 0xff;
   const third = sessionSchema3B();
-  expect(third.component).toEqual(second.component);
+  expect(second.component).toEqual(expectedComponent);
+  expect(third.component).toEqual(expectedComponent);
   expect(third.controller).not.toBe(second.controller);
-  expect(third.controller).toEqual(second.controller);
+  expect(second.controller).toEqual(expectedController);
+  expect(third.controller).toEqual(expectedController);
 });
 
 test('native sessions can be restored repeatedly without mixing setups', async () => {
