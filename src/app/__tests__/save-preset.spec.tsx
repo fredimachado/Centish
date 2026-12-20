@@ -311,3 +311,101 @@ test('a saved boost preset reloads all three values', async () => {
   expect(parameters.boostType.get()).toBe('acBoost');
   expect(parameters.boostLevel.get()).toBe(Math.fround(18.4));
 });
+
+test('a saved input EQ preset reloads all eight values', async () => {
+  const user = await openDialog();
+  await user.keyboard('{Escape}');
+
+  // Enabled EQ preset with all eight values non-default.
+  parameters.inEq.set(true);
+  parameters.inEqType.set('lowShelf');
+  parameters.inEqFreq.set(750);
+  parameters.inEqQ.set(1.6);
+  parameters.inEqGain.set(5.2);
+  parameters.inLowCut.set(240);
+  parameters.inHighCut.set(6200);
+  parameters.definition.set(3.4);
+
+  await user.click(button('Save preset'));
+  await saveAs(user, 'EQ Active');
+  expect(file('EQ Active').parameters).toMatchObject({
+    inEq: true,
+    inEqType: 'lowShelf',
+    inEqFreq: 750,
+    inEqQ: Math.fround(1.6),
+    inEqGain: Math.fround(5.2),
+    inLowCut: 240,
+    inHighCut: 6200,
+    definition: Math.fround(3.4),
+  });
+
+  // Disabled EQ preset with deliberately non-neutral stored settings.
+  parameters.inEq.set(false);
+  parameters.inEqType.set('highShelf');
+  parameters.inEqFreq.set(3400);
+  parameters.inEqQ.set(2.8);
+  parameters.inEqGain.set(-4.5);
+  parameters.inLowCut.set(110);
+  parameters.inHighCut.set(8500);
+  parameters.definition.set(-5.1);
+
+  await user.click(button('Save preset'));
+  await saveAs(user, 'EQ Stashed');
+  expect(file('EQ Stashed').parameters).toMatchObject({
+    inEq: false,
+    inEqType: 'highShelf',
+    inEqFreq: 3400,
+    inEqQ: Math.fround(2.8),
+    inEqGain: Math.fround(-4.5),
+    inLowCut: 110,
+    inHighCut: 8500,
+    definition: Math.fround(-5.1),
+  });
+
+  // Reload active preset, then stashed disabled preset.
+  const active = userPresets().find(entry => entry.name === 'EQ Active')!;
+  const stashed = userPresets().find(entry => entry.name === 'EQ Stashed')!;
+  expect(active).toBeDefined();
+  expect(stashed).toBeDefined();
+
+  loadPreset(active);
+  expect(parameters.inEq.get()).toBe(true);
+  expect(parameters.inEqType.get()).toBe('lowShelf');
+  expect(parameters.inEqFreq.get()).toBe(750);
+  expect(parameters.inEqQ.get()).toBe(Math.fround(1.6));
+  expect(parameters.inEqGain.get()).toBe(Math.fround(5.2));
+  expect(parameters.inLowCut.get()).toBe(240);
+  expect(parameters.inHighCut.get()).toBe(6200);
+  expect(parameters.definition.get()).toBe(Math.fround(3.4));
+
+  loadPreset(stashed);
+  expect(parameters.inEq.get()).toBe(false);
+  expect(parameters.inEqType.get()).toBe('highShelf');
+  expect(parameters.inEqFreq.get()).toBe(3400);
+  expect(parameters.inEqQ.get()).toBe(Math.fround(2.8));
+  expect(parameters.inEqGain.get()).toBe(Math.fround(-4.5));
+  expect(parameters.inLowCut.get()).toBe(110);
+  expect(parameters.inHighCut.get()).toBe(8500);
+  expect(parameters.definition.get()).toBe(Math.fround(-5.1));
+
+  // Loading an earlier user preset file that omits the eight EQ keys restores neutral defaults.
+  const base = JSON.parse(presets.export(factory('clean').ref).text) as {
+    version: number; kind: string; schema: number; name: string; parameters: Record<string, unknown>;
+  };
+  for (const key of ['inEq', 'inEqType', 'inEqFreq', 'inEqQ', 'inEqGain', 'inLowCut', 'inHighCut', 'definition']) {
+    delete base.parameters[key];
+  }
+  await testPresets.write('Old Preset', JSON.stringify({ ...base, schema: 2, name: 'Old Preset' }));
+  const older = userPresets().find(entry => entry.name === 'Old Preset')!;
+  expect(older).toBeDefined();
+  loadPreset(active);
+  loadPreset(older);
+  expect(parameters.inEq.get()).toBe(false);
+  expect(parameters.inEqType.get()).toBe('peaking');
+  expect(parameters.inEqFreq.get()).toBe(1000);
+  expect(parameters.inEqQ.get()).toBe(Math.fround(0.707));
+  expect(parameters.inEqGain.get()).toBe(0);
+  expect(parameters.inLowCut.get()).toBe(20);
+  expect(parameters.inHighCut.get()).toBe(20000);
+  expect(parameters.definition.get()).toBe(0);
+});

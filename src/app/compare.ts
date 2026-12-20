@@ -13,6 +13,8 @@ export const frontPanel = {
   lead: p.lead, rhythmBright: p.rhythmBright, leadBright: p.leadBright, leadFat: p.leadFat,
   eq: p.eq, eq80: p.eq80, eq240: p.eq240, eq750: p.eq750, eq2200: p.eq2200, eq6600: p.eq6600,
   inputBoost: p.inputBoost, boostType: p.boostType, boostLevel: p.boostLevel,
+  inEq: p.inEq, inEqType: p.inEqType, inEqFreq: p.inEqFreq, inEqQ: p.inEqQ,
+  inEqGain: p.inEqGain, inLowCut: p.inLowCut, inHighCut: p.inHighCut, definition: p.definition,
 } as const;
 
 type Key = keyof typeof frontPanel;
