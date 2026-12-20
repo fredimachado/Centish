@@ -29,19 +29,24 @@ test('the response layers remain legible at supported sizes', async ({ page }) =
       if ((await toggle.getAttribute('aria-pressed')) !== String(double)) await toggle.click();
       const suffix = side === 'L' ? '' : ' R';
       const plot = page.getByRole('img', { name: `Input EQ response${suffix}`, exact: true });
-      const faintPixels = await plot.evaluate(element => {
+      const painted = await plot.evaluate(element => {
         const canvas = element instanceof HTMLCanvasElement ? element : element.querySelector('canvas');
         if (!canvas) throw new Error('Missing plot canvas');
         const context = canvas.getContext('2d'); if (!context) throw new Error('Missing plot context');
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-        let count = 0;
+        let faint = 0, foreground = 0;
         for (let index = 0; index < pixels.length; index += 4) {
           if (Math.abs(pixels[index]! - 72) < 5 && Math.abs(pixels[index + 1]! - 80) < 5
-            && Math.abs(pixels[index + 2]! - 71) < 5 && pixels[index + 3]! > 20 && pixels[index + 3]! <= 70) count++;
+            && Math.abs(pixels[index + 2]! - 71) < 5 && pixels[index + 3]! > 20 && pixels[index + 3]! <= 70) faint++;
+          if (pixels[index + 3]! > 100 && (
+            (pixels[index + 1]! > pixels[index]! + 10 && pixels[index + 1]! > pixels[index + 2]! + 20)
+            || (Math.abs(pixels[index]! - 127) < 5 && Math.abs(pixels[index + 1]! - 128) < 5
+              && Math.abs(pixels[index + 2]! - 144) < 5))) foreground++;
         }
-        return count;
+        return { faint, foreground };
       });
-      expect(faintPixels).toBeGreaterThan(20);
+      expect(painted.faint).toBeGreaterThan(20);
+      expect(painted.foreground).toBeGreaterThan(20);
       await expect(page.getByRole('slider', { name: /Input EQ band/ })).toHaveCount(1);
       const marker = page.getByRole('slider', { name: `Input EQ band${suffix}`, exact: true });
       await marker.focus(); await expect(marker).toBeFocused(); await marker.press('ArrowRight');

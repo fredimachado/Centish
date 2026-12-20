@@ -7,6 +7,37 @@ const editorSizes = [
   [2100, 1260], [2400, 1440], [3000, 1800], [3600, 2160],
 ] as const;
 
+test('layered Input responses keep one selected marker at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await plugin.parameter('Input EQ').set(1);
+  await plugin.parameter('Input EQ R').set(1);
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    for (const side of ['L', 'R']) for (const double of [false, true]) {
+      await plugin.getByRole('radio', { name: side, exact: true }).click();
+      await plugin.parameter('Double').set(double ? 1 : 0);
+      const suffix = side === 'L' ? '' : ' R', other = side === 'L' ? ' R' : '';
+      await plugin.parameter(`EQ Frequency${suffix}`).set({ plain: 1000 });
+      await plugin.parameter(`EQ Gain${suffix}`).set({ plain: 6 });
+      await plugin.parameter(`EQ Frequency${other}`).set({ plain: 4000 });
+      await plugin.parameter(`EQ Gain${other}`).set({ plain: -6 });
+      const tree = await plugin.driver.getTree();
+      expect(tree.nodes.filter(node => node.accessibility?.['role'] === 'adjustable' && String(node.accessibility?.['name']).startsWith('Input EQ band'))).toHaveLength(1);
+      const marker = plugin.getByRole('adjustable', { name: `Input EQ band${suffix}`, exact: true });
+      await marker.drag({ deltaX: 20, deltaY: -10 });
+      expect((await plugin.parameter(`EQ Frequency${suffix}`).get()).plain).toBeGreaterThan(1000);
+      expect((await plugin.parameter(`EQ Gain${suffix}`).get()).plain).toBeGreaterThan(6);
+      expect((await plugin.parameter(`EQ Gain${other}`).get()).plain).toBe(-6);
+      await marker.press('ArrowDown');
+      await plugin.getByRole('button', { name: side === 'L' ? 'Copy R to L' : 'Copy L to R', exact: true }).click();
+      await expect(marker).toHaveValueText('4000 Hz, -6.0 dB');
+      await marker.press('ArrowUp');
+      expect((await plugin.parameter(`EQ Gain${suffix}`).get()).plain).toBeGreaterThan(-6);
+    }
+  }
+}, 120_000);
+
 test('Input selection and copy controls fit and respond at supported sizes', async () => {
   const plugin = await launchPlugin({ scale: 1 });
   await plugin.getByRole('radio', { name: 'Input', exact: true }).click();

@@ -1,7 +1,7 @@
 import { Knob, Plot, SegmentedControl, Toggle, formatters } from '@soundor/components';
 import { StyleSheet, Text, View, useParameter } from '@soundor/react';
 import { useEffect, useMemo, type JSX } from 'react';
-import { inputSides, type InputSide } from './input-sides';
+import { inputSides, type InputSide, type SelectedInput } from './input-sides';
 
 import { responsePoints, type InputEqValues } from './input-eq';
 
@@ -77,12 +77,13 @@ const knobStyles = {
   value: { fontSize: 11 },
 } as const;
 
-export function InputEqPanel({ side, double, inactive }: {
-  readonly side: InputSide;
-  readonly double: boolean;
-  readonly inactive: boolean;
-}): JSX.Element {
-  const input = inputSides[side];
+type InputResponse = {
+  readonly enabled: boolean;
+  readonly settings: InputEqValues;
+  readonly points: ReturnType<typeof displayedResponsePoints>;
+};
+
+function useInputResponse(input: SelectedInput): InputResponse {
   const enabled = useParameter(input.inEq);
   const inEqType = useParameter(input.inEqType);
   const inEqFreq = useParameter(input.inEqFreq);
@@ -91,15 +92,21 @@ export function InputEqPanel({ side, double, inactive }: {
   const inLowCut = useParameter(input.inLowCut);
   const inHighCut = useParameter(input.inHighCut);
   const definition = useParameter(input.definition);
+  return useMemo(() => {
+    const settings = { inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition };
+    return { enabled, settings, points: displayedResponsePoints(enabled, settings, PLOT_POINTS) };
+  }, [enabled, inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition]);
+}
 
-  const points = useMemo(
-    () => displayedResponsePoints(
-      enabled,
-      { inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition },
-      PLOT_POINTS,
-    ),
-    [enabled, inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition],
-  );
+export function InputEqPanel({ side, double, inactive }: {
+  readonly side: InputSide;
+  readonly double: boolean;
+  readonly inactive: boolean;
+}): JSX.Element {
+  const input = inputSides[side];
+  const selectedResponse = useInputResponse(input);
+  const otherResponse = useInputResponse(inputSides[side === 'left' ? 'right' : 'left']);
+  const { enabled, settings, points } = selectedResponse;
 
   const controller = useMemo(() => createBandController(input.inEqFreq, input.inEqGain), [input.inEqFreq, input.inEqGain]);
   useEffect(() => () => controller.end(), [controller]);
@@ -177,6 +184,7 @@ export function InputEqPanel({ side, double, inactive }: {
             format={formatters.decibels}
           />
           <Plot.Grid />
+          <Plot.Line points={otherResponse.points} extend color="#485047" opacity={0.25} hideInReadout />
           <Plot.Line
             points={points}
             extend
@@ -184,8 +192,8 @@ export function InputEqPanel({ side, double, inactive }: {
             opacity={enabled && !inactive ? 1 : 0.65}
           />
           <Plot.Marker
-            x={inEqFreq}
-            y={inEqGain}
+            x={settings.inEqFreq}
+            y={settings.inEqGain}
             color={enabled && !inactive ? 'lime' : '#9ca399'}
             accessibilityLabel={side === 'left' ? 'Input EQ band' : 'Input EQ band R'}
             describeValue={(hz, db) => `${input.inEqFreq.format(hz)}, ${input.inEqGain.format(db)}`}

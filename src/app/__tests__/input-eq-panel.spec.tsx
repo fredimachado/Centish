@@ -103,8 +103,20 @@ test('the faint response stays visible when Double is off', async () => {
 });
 
 test('the other response has no interaction or accessible control', async () => {
+  const markers = new Set<symbol>();
+  const OriginalMarker = Plot.Marker;
+  const markerSpy = vi.spyOn(Plot, 'Marker').mockImplementation(function ObservedMarker(props) {
+    const key = useRef(Symbol('marker')).current;
+    useLayoutEffect(() => {
+      markers.add(key);
+      return () => { markers.delete(key); };
+    }, [key]);
+    return <OriginalMarker {...props} />;
+  });
+  onTestFinished(() => markerSpy.mockRestore());
   const lines = observeMountedLines(); await render(<App />);
   const user = userEvent.setup(); await openInput(user); seedResponses();
+  expect(markers.size).toBe(1);
   expect(screen.getAllByRole('image', { name: /Input EQ response/ })).toHaveLength(1);
   expect(screen.getAllByRole('adjustable', { name: /Input EQ band/ })).toHaveLength(1);
   expect(lines.otherLine().hideInReadout).toBe(true);
@@ -114,10 +126,8 @@ test('the other response has no interaction or accessible control', async () => 
   const values = () => Object.values(p).map(parameter => parameter.get());
   const before = values(); const undo = history.snapshot();
   const canvas = screen.getByRole('image', { name: 'Input EQ response', exact: true });
-  await user.pointer([
-    { target: canvas, keys: '[MouseLeft>]', clientX: 10, clientY: 10 },
-    { clientX: 30, clientY: 30 }, { keys: '[/MouseLeft]' },
-  ]);
+  fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, button: 0 });
+  fireEvent.pointerUp(canvas, { clientX: 10, clientY: 10, button: 0 });
   expect(values()).toEqual(before); expect(history.snapshot()).toEqual(undo);
 });
 
@@ -130,7 +140,7 @@ test('the two response layers survive copy recall and remount', async () => {
     expect(lines.selectedLine().points).toEqual(lines.otherLine().points);
     await user.click(screen.getByRole('button', { name: 'Undo' })); check();
     await user.click(screen.getByRole('button', { name: 'Redo' })); check();
-    testParameters.set('rightInEqGain', -3); check();
+    testParameters.set('rightInEqGain', p.inEqGain.get() === -3 ? 5 : -3); check();
     expect(lines.selectedLine().points).not.toEqual(lines.otherLine().points);
   }
   const compare = screen.getByRole('radiogroup', { name: 'Compare A/B' });
@@ -902,6 +912,7 @@ test('the response follows a preset compare switch and restored session', async 
   expect(screen.getByRole('adjustable', { name: 'Definition' }).accessibility.value?.text).toBe('-3.0');
   expect(bandMarker().accessibility.value?.text).toBe(`${p.inEqFreq.format(250)}, ${p.inEqGain.format(4.5)}`);
   expectActiveLineMatches(lines.selectedLine().points, currentEqSettings(inputSides.left));
+  expectResponse(lines.otherLine(), inputSides.right);
 
   // Page selection alone never changes parameters, presets, state or history;
   // switching to Amp unmounts the line and returning to Input remounts both live lines.
@@ -923,4 +934,5 @@ test('the response follows a preset compare switch and restored session', async 
     canRedo: history.canRedo(),
   }).toEqual(beforePage);
   expectActiveLineMatches(lines.selectedLine().points, currentEqSettings(inputSides.left));
+  expectResponse(lines.otherLine(), inputSides.right);
 });
