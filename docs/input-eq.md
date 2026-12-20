@@ -1,19 +1,20 @@
 # Input EQ: design and reference curves
 
-This is the reference for adding an input EQ to Centish. It holds the filter shapes, their transfer functions, the digital recipes and the numbers a test can check. Researched on 2026-12-20.
+This is the reference for Centish's independent Left and Right input EQs. It holds the filter shapes, their transfer functions, the digital recipes and the numbers a test can check. Researched on 2026-12-20.
 
 ## What the feature is
 
 An equaliser between the guitar and the first valve, like an EQ pedal in front of an amp. It changes which frequencies drive the valves, so it changes the distortion and the feel as well as the tone. It does not equalise the distortion itself. The graphic equaliser after the valves does that.
 
-Seven controls in four sections:
+Each side has an Input EQ switch and seven stored settings in four sections. Right host labels add the " R" suffix; ranges and defaults match Left:
 
 | Parameter | Kind | Range | Default |
 | --- | --- | --- | --- |
-| Type | choice | Peaking, Low Shelf, High Shelf | Peaking |
-| Frequency | Hz, log | 20 to 20000 | 1000 |
-| Q | log | 0.1 to 10 | 0.707 |
-| Gain | dB | −12 to 12, step 0.1 | 0 |
+| Input EQ | switch | off, on | off |
+| EQ Type | choice | Peaking, Low Shelf, High Shelf | Peaking |
+| EQ Frequency | Hz, log | 20 to 20000 | 1000 |
+| EQ Q | log | 0.1 to 4 | 0.707 |
+| EQ Gain | dB | −12 to 12, step 0.1 | 0 |
 | Low Cut | Hz, log | 20 to 1000, with 20 shown as Off | Off |
 | High Cut | Hz, log | 1000 to 20000, with 20000 shown as Off | Off |
 | Definition | bipolar | −10 to 10, step 0.1 | 0 |
@@ -26,29 +27,21 @@ The layout and the filter shapes follow an existing amp modeller's input EQ, fro
 
 ## Where it goes
 
-In `lib/src/processor.rs`, inside `Amp::tick`, between the image filter and the preamp:
+In `lib/src/processor.rs`, each `Amp::tick` runs its own Input EQ between the image filter and the first valve. The shared Gate comes before the split into the two session-rate boosts. Right Boost feeds Spread before its amp; each amp then upsamples, applies the image filter, its own EQ and the preamp.
 
-```rust
-let x = cascade(&mut self.images, self.previous + step * k as f32);
-// the input EQ goes here
-let v = self.preamp.tick(f64::from(x * INPUT_VOLTS));
-```
+- Each EQ runs at 4, 8 or 16 times the session's rate and has independent settings smoothing and a wet/dry fade. See [digital accuracy](#digital-accuracy) for the original filter comparisons.
+- The soft expander and input meter keep reading the guitar before either EQ. A Low Cut does not move the expander's threshold.
+- Each voice has its own filter history and control path. Once an EQ's off fade finishes, it rests with zero filter ticks or coefficient redesigns and clears its history once. The second amp and its EQ sleep while Double is off, even if Right EQ is enabled.
+- `Amp::resample` prepares the EQ at the new rate, as it does the preamp and graphic equaliser. A resting EQ takes that side's stored settings when it wakes.
 
-That puts it in the oversampled loop, once per voice.
-
-- The EQ runs at 4, 8 or 16 times the session's rate. At those rates the digital filters follow their analog formulas within 0.3 dB up to 16 kHz, so the editor can draw the formulas and show what the amp does. See [digital accuracy](#digital-accuracy).
-- The soft expander and the input meter keep reading the guitar before the EQ. A Low Cut does not move the expander's threshold.
-- Each voice has its own copy, set the same. The cost is four small filters per oversampled sample, next to six valve stages solved against their networks.
-- `Amp::resample` prepares the EQ at the new rate, as it does the preamp and the graphic equaliser.
-
-The other place is on `guitar` in `PluginProcessor::frame`, once at the session's rate, where `docs/input-boost.md` puts the boost. It costs less and needs one copy. At 44.1 kHz it bends the top of the band by up to 3.5 dB below 16 kHz, and the graph would have to draw the bent curve for the session's rate. I would not put it there.
+A shared session-rate EQ was considered in the original design and rejected. It would have reduced the number of filter instances, but at 44.1 kHz its curve bends by up to 3.5 dB below 16 kHz and would need a session-rate-specific graph. The implemented EQ stays inside each oversampled amp.
 
 ## Rules shared by every section
 
 1. **Linear only.** Nothing in the EQ clips. The valves after it do the distorting.
-2. **Neutral means skipped.** A section at its neutral setting is not run: Gain at 0, Low Cut at Off, High Cut at Off, Definition at 0. With all four neutral the amp's output is the same, sample for sample, as the build before this feature.
+2. **Neutral sections.** The band at Gain 0, Low Cut at Off and Definition at 0 skip their filter work and clear their individual histories on entering neutral. With EQ enabled, High Cut keeps its pole warm at Off but does not replace the signal with its filtered output. With its amp active, the whole EQ rests after its own on/off mix reaches zero. A sleeping second amp rests its EQ regardless of that switch.
 3. **Analog formulas are the reference.** Each section is a textbook analog prototype. The digital version is its trapezoidal equivalent with the corner frequency prewarped, the method `graphic.rs` already uses.
-4. **Double precision.** `lib/src/filters.rs` is single precision and designs its filters once in `prepare()`. A 20 Hz corner at 3 MHz needs more than that, and these coefficients move while the amp plays. The EQ gets its own module, `lib/src/input_eq.rs`.
+4. **Double precision.** `lib/src/filters.rs` is single precision and designs its filters once in `prepare()`. A 20 Hz corner at 3 MHz needs more than that, and these coefficients move while the amp plays. The EQ uses its own module, `lib/src/input_eq.rs`.
 
 In the formulas below, `s = j * f / f0` with `f0` the section's frequency, `A = 10^(gain / 40)` and `g = tan(pi * f0 / rate)`.
 
@@ -206,31 +199,32 @@ Not known, and chosen here instead:
 - Definition's depth, and whether its tilt is first order.
 - The range of every control.
 
-## Fitting it into Centish
+## Integration in Centish
 
-- **Parameters.** Add seven to `soundor.config.ts`, with ids such as `inEqType`, `inEqFreq`, `inEqQ`, `inEqGain`, `inLowCut`, `inHighCut` and `definition`. The three frequencies and Q take `mapping: 'log'`. Low Cut and High Cut need a `format` and `parse` pair for Off. The ids are permanent once released.
-- **Presets and A/B.** The EQ shapes the tone, so presets hold it. That means new members in `CompareSnapshot` and in `frontPanel` in `src/app/compare.ts`. A factory preset that leaves a value out takes the default, so the presets in `factory-presets.ts` stay neutral without edits. That file lists every value for each preset but Default, so add them anyway.
-- **Saved sessions.** A session saved before this feature loads with every section neutral and sounds as it did. No migration is needed for the parameters. A session that saved a B setup holds a `CompareSnapshot` without the new members. I have not checked how that restores. Keep a 0.7.0 session with B in use as a fixture and test it.
-- **Smoothing.** Add the six continuous values to `Controls` and `Controls::slide`, which eases them over 6 ms and then lands exactly on the target. That exact landing is what makes "skip at neutral" safe to test with `==`. `Amp::refresh` already runs every 16 samples. Have it rebuild a section's coefficients only when a value moved, as `Preamp::set` does.
-- **Changing Type.** The three shapes have different coefficients, so a switch with Gain away from 0 would click. Ease the band's gain to 0, swap the shape there, and ease back. At 0 every shape is `y = x` with empty states, so the swap is silent.
-- **Realtime.** No allocation in `process`, including while the controls move. Add the new parameters to `MOVES` in `lib/tests/realtime.rs`.
-- **Silence.** The amp returns exact zeros after the input stops. The EQ's states must do the same. Set them to zero once they fall below a small threshold, as `Band::advance` does.
-- **Ringing.** A narrow boost low down rings on. The band falls 60 dB in about `2.2 * Q * A / f0` seconds. At 20 Hz, Q 10 and +12 dB that is 2.2 seconds, against the half second of tail the plugin reports and the 4 seconds `loud_burst_at_maximum_settles_to_exact_zeros` allows. Capping Q at 4 brings the worst case to 0.9 seconds. Decide between the cap and a longer bound before releasing the ranges, because a range cannot change afterwards without breaking automation.
-- **Tests.** Probe the EQ alone with sines at the frequencies in the table above, at oversampled rates from 128 kHz to 3 MHz, and compare with the analog formulas. In `lib/tests/processor.rs`, add the new parameters to `panel()` and to `every_control_changes_the_audio`, and check that all-neutral output equals a render made before the feature. Check a Type switch with the `step` helper.
+- **Parameters.** Each side has its own Input EQ switch, Type, Frequency, Q, Gain, Low Cut, High Cut and Definition. The existing `inEq`, `inEqType`, `inEqFreq`, `inEqQ`, `inEqGain`, `inLowCut`, `inHighCut` and `definition` IDs control Left. Right uses the corresponding `right`-prefixed IDs and host labels ending in " R". Frequencies and Q use logarithmic mappings; the cut endpoints format and parse as Off.
+- **Presets and A/B.** Both complete Input sets are in factory and user presets, `CompareSnapshot` and `frontPanel`. All seven factory presets start with both EQs off and neutral. Reset restores both sets in the A/B setup showing.
+- **Saved sessions.** Schema 4 fills missing Right values from that document's saved Left values. This applies independently to the visible setup and hidden A/B setup, as well as old presets. Existing Right values, including Off and zero, survive. Existing host automation lanes control Left afterwards; migration does not duplicate future automation to Right. The native and built-web historical-recall tests cover these paths.
+- **Smoothing.** Each side eases its six continuous settings and wet/dry mix over the 6 ms control smoother, landing exactly on the target. `Amp::refresh` checks coefficients every 16 session samples and redesigns only changed sections on active paths.
+- **Changing Type.** Each side eases its own band's Gain to zero, swaps shape there and eases back. The other side's transition and history are independent.
+- **Realtime and silence.** The Rust tests cover allocation-free process/reset while both sets move, neutral output, smooth switching, resting filters, independently rendered channel references and decay to exact zero. See [the processing-cost comparison](tone.md#cost-of-independent-input-settings) for measured timings and per-path work counts.
 
 ### The editor
 
-The 1000 by 600 editor is full. The EQ needs five knobs, a type selector and a graph, which is about the size of the lower panel that holds the switches and the graphic equaliser.
+The editor opens at 1200 × 720 and scales from 900 × 540 to 3600 × 2160. The lower panel's Amp page holds the switches and Graphic EQ; Input holds one editable Input set, an L | R selector and Copy L → R / Copy R → L. Page and editing-side selection are local UI state, not parameters. Selection survives page changes and starts on Left when the editor is recreated.
 
-A page switch on that panel, Amp and Input EQ, fits it without changing the editor's size. Which page shows is a view setting, not a parameter.
+Input has six EQ knobs, Frequency, Q, Gain, Low Cut, High Cut and Definition, plus the type selector and Input EQ switch. Copying either direction changes exactly the destination's eleven boost and EQ values as one undoable edit. With Double off, only Left is heard; Right stays stored, visibly inactive and editable, including from the keyboard.
 
-`Plot` from `@soundor/components` draws the graph: a log axis from 20 Hz to 20 kHz, a dB axis, `Plot.Line` for the curve and `Plot.Marker` for a handle on the band that drags Frequency and Gain. ±15 dB fits the ±12 dB band with a Low Cut's slope still in view.
+The plot has a log axis from 20 Hz to 20 kHz and a ±15 dB vertical axis. It draws the selected response above a faint response for the other side. Each follows its own stored settings and EQ switch; an Off EQ has a flat curve. The faint other-side curve stays visible with Double off and has no marker or interaction. Only the selected side has a band marker. Drag it to adjust Frequency and Gain; use the mouse wheel only over that marker to adjust Q, with Shift for fine steps. The marker and Q remain editable with EQ off, and on Right with Double off.
 
-The editor computes the curve from the formulas in this document, in TypeScript. The audio computes its filters in Rust. Test both against the reference table so they cannot drift apart.
+The Amp button's five-band Graphic EQ icon has filled handles approximately at the default slider positions. Input uses a diagonal mono guitar plug with a filled insulator ring and looped cable. The editor computes response curves in TypeScript; Rust computes the audio filters. The reference-curve tests cover both calculations.
+
+### Historical range proposal
+
+The original research considered Q up to 10. The estimated band decay to −60 dB is `2.2 * Q * A / f0` seconds: about 2.2 seconds at 20 Hz, Q 10 and +12 dB. The implemented maximum is Q 4, for an estimate of 0.9 seconds in that example. The reported half-second plugin tail describes the valve recovery, not a bound on that resonant EQ decay. The original 1000 × 600 layout and shared-control proposals were superseded by the editor and independent sets described above.
 
 ### With the input boost
 
-`docs/input-boost.md` describes a clean boost in the same place. Both are linear, so their order makes no difference to the sound. The boost's recipes are first-order sections too, and can use the one-pole code above. If the boost moves into the oversampled loop with the EQ, its curves no longer bend at the top and its test tolerances can tighten.
+Each voice has a session-rate boost followed by its oversampled Input EQ; Right Boost precedes Spread. The boost uses the first-order recipes in [the input boost reference](input-boost.md). Moving it into the oversampled loop was an alternative considered during the original research; it is not the implemented routing.
 
 ## Sources
 

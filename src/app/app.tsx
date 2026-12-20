@@ -1,22 +1,24 @@
-import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Select, Slider, Toggle } from '@soundor/components';
+import { Button, ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Select, Slider, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
-import { Image, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
-import { useEffect, useState, type JSX } from 'react';
+import { Image, Pressable, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { streams } from 'soundor:native';
 import { parameters as p } from 'soundor:parameters';
-import { root, type KeyboardEvent } from 'soundor:ui';
+import { root, type KeyboardEvent, type UiNode } from 'soundor:ui';
 
 import mark from '../../assets/centish-mark.svg';
 import { InputEqPanel } from './input-eq-panel';
+import { copyInput, inputSides, type InputSide } from './input-sides';
+import { AmpIcon, InputIcon, type PageIconProps } from './page-icons';
 import { onHistoryKey } from './shortcuts';
 import { Toolbar } from './toolbar';
 
 type PanelPage = 'amp' | 'input';
 
 const panelPages = [
-  { value: 'amp', label: 'Amp' },
-  { value: 'input', label: 'Input' },
-] as const satisfies readonly { value: PanelPage; label: string }[];
+  { value: 'amp', label: 'Amp', icon: AmpIcon },
+  { value: 'input', label: 'Input', icon: InputIcon },
+] as const satisfies readonly { value: PanelPage; label: string; icon: (props: PageIconProps) => JSX.Element }[];
 
 // The preamp's front panel in signal order, between Centish's own trims.
 const dials = [p.volume, p.treble, p.bass, p.mid, p.leadDrive, p.leadMaster, p.master];
@@ -33,7 +35,7 @@ const theme = {
   color: { track: '#c9cebf', trackFill: '#444d45', coralStrong: '#c14c2e',
     control: '#222926', controlRim: '#404842', textSecondary: '#485047' },
   components: {
-    Toggle: { root: { alignSelf: 'center', width: 98 } },
+    Toggle: { root: { alignSelf: 'center', width: 108 } },
     Knob: { label: { fontSize: 14 }, value: { fontSize: 13, color: '#485047' } },
     Fader: { label: { fontSize: 12, color: '#222926' }, value: { fontSize: 12, color: '#485047' } },
     ControlGroup: { title: { fontSize: 10, letterSpacing: 1.3, color: '#545b51' } },
@@ -53,7 +55,7 @@ function Meter({ input }: { input: boolean }) {
       <Text style={styles.legend}>{input ? 'IN' : 'OUT'}</Text>
       <LevelMeter
         label={input ? 'Input peak' : 'Output peak'} value={value}
-        length={250} size="lg" orientation="horizontal" max={0}
+        length={300} size="lg" orientation="horizontal" max={0}
         ticks={[-60, -48, -36, -24, -12, -6, 0]} fallRate={0}
         styles={{ label: { fontSize: 10, color: '#bdc4bb' } }}
       />
@@ -89,60 +91,131 @@ function Trim({ parameter }: { parameter: typeof p.input | typeof p.gate | typeo
 
 function AmpPage(): JSX.Element {
   return (
-    <>
-      {/* The switches spread over the faders' height, so both titles line up. */}
-      <ControlGroup title="Switches" direction="column" gap={18}>
+    <View style={styles.ampPage}>
+      <ControlGroup title="Switches" direction="column" gap={28}>
         {switches.map(parameter => (
           <Toggle key={parameter.info.id} parameter={parameter}
             color={parameter === p.lead ? 'coral' : 'lime'} style={styles.switch} />
         ))}
       </ControlGroup>
       <View style={styles.panelRule} />
-      <ControlGroup title="Graphic EQ" gap={36} styles={{ content: { alignItems: 'center' } }}>
-        <SegmentedControl parameter={p.eq} style={{ alignSelf: 'center' }} />
+      <ControlGroup title="Graphic EQ" gap={56} styles={{ content: { alignItems: 'center' } }}>
+        <View style={{ width: 216, alignItems: 'center' }}>
+          <SegmentedControl parameter={p.eq} style={{ alignSelf: 'center' }} />
+        </View>
         <View style={styles.faders}>
           {bands.map(({ parameter, label }) => (
-            <Fader key={parameter.info.id} parameter={parameter} size="sm" length={132}
+            <Fader key={parameter.info.id} parameter={parameter} size="sm" length={160}
               origin={0} label={label} accessibilityLabel={parameter.info.label} />
           ))}
           <Text style={styles.hertz} accessible={false}>Hz</Text>
         </View>
       </ControlGroup>
-    </>
+    </View>
   );
 }
 
-function InputPage(): JSX.Element {
+function InputSideControls({ side, double, onChange }: {
+  readonly side: InputSide;
+  readonly double: boolean;
+  readonly onChange: (side: InputSide) => void;
+}): JSX.Element {
+  return (
+    <View style={styles.inputSideControls}>
+      <SegmentedControl<InputSide> label="Input side" value={side} onChange={onChange} size="sm" fill
+        style={{ width: 200, alignSelf: 'center' }} options={[
+          { value: 'left', label: 'L', hint: 'Edit Left input' },
+          { value: 'right', label: 'R', hint: double ? 'Edit Right input' : 'Edit Right input. Heard when Double is on.' },
+        ]} />
+      <View style={styles.inputCopyRow}>
+        <Button size="sm" accessibilityLabel="Copy L to R" onPress={() => copyInput('left')}
+          styles={{ root: styles.inputCopyButton }}>Copy L → R</Button>
+        <Button size="sm" accessibilityLabel="Copy R to L" onPress={() => copyInput('right')}
+          styles={{ root: styles.inputCopyButton }}>Copy R → L</Button>
+      </View>
+    </View>
+  );
+}
+
+function InputPage({ side, onSideChange }: {
+  readonly side: InputSide;
+  readonly onSideChange: (side: InputSide) => void;
+}): JSX.Element {
+  const double = useParameter(p.double);
+  const input = inputSides[side];
+  const inactive = side === 'right' && !double;
   return (
     <View style={styles.inputPage}>
       <View style={styles.boostGroup}>
-        <Toggle parameter={p.inputBoost} color="lime" style={styles.switch} />
-        <Select parameter={p.boostType} width={160} />
-        <Knob parameter={p.boostLevel} size="md" resetOnHome />
+        <InputSideControls side={side} double={double} onChange={onSideChange} />
+        <View key={side} style={[styles.boostControls, inactive && styles.inactiveControls]}>
+          <Toggle parameter={input.inputBoost} label="Input Boost" accessibilityLabel={input.inputBoost.info.label}
+            color={inactive ? 'neutral' : 'lime'} style={styles.switch} />
+          <Select parameter={input.boostType} label="Boost Type" accessibilityLabel={input.boostType.info.label}
+            width={200} style={{ alignSelf: 'center' }} />
+          <Knob parameter={input.boostLevel} label="Boost Level" accessibilityLabel={input.boostLevel.info.label} size="md" resetOnHome />
+        </View>
       </View>
-      <InputEqPanel />
+      <InputEqPanel key={side} side={side} double={double} inactive={inactive} />
+    </View>
+  );
+}
+
+function PanelSelector({ page, onChange }: {
+  readonly page: PanelPage;
+  readonly onChange: (page: PanelPage) => void;
+}): JSX.Element {
+  const nodes = useRef<Record<PanelPage, UiNode | null>>({ amp: null, input: null });
+  function select(next: PanelPage): void {
+    if (next === page) return;
+    onChange(next);
+    nodes.current[next]?.focus();
+  }
+  function onKeyDown(event: KeyboardEvent): void {
+    switch (event.key) {
+      case 'ArrowUp':
+      case 'ArrowLeft':
+      case 'ArrowDown':
+      case 'ArrowRight':
+        select(page === 'amp' ? 'input' : 'amp');
+        break;
+      case 'Home': select('amp'); break;
+      case 'End': select('input'); break;
+      default: return;
+    }
+    event.preventDefault();
+  }
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="Lower panel" onKeyDown={onKeyDown} style={styles.pageSelector}>
+      {panelPages.map(({ value, label, icon: Icon }) => {
+        const selected = page === value;
+        const color = selected ? '#f0f2ea' : '#485047';
+        return (
+          <Pressable key={value} ref={node => { nodes.current[value] = node; }}
+            accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: selected }}
+            tabStop={selected} onPress={() => select(value)}
+            style={({ hovered, pressed, focusVisible }) => [
+              styles.pageSegment, selected && styles.pageSelected, !selected && hovered && styles.pageHovered,
+              pressed && styles.pagePressed, focusVisible && styles.pageFocused,
+            ]}>
+            <Icon color={color} />
+            <Text accessible={false} style={[styles.pageLabel, { color }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
 
 function LowerPanel(): JSX.Element {
   const [page, setPage] = useState<PanelPage>('amp');
+  const [side, setSide] = useState<InputSide>('left');
   return (
     <View style={styles.panel}>
       <View style={styles.pageRail}>
-        <SegmentedControl<PanelPage>
-          label="Lower panel"
-          size="sm"
-          options={panelPages}
-          value={page}
-          onChange={setPage}
-          styles={{
-            root: styles.pageSelector,
-            segment: styles.pageSegment,
-          }}
-        />
+        <PanelSelector page={page} onChange={setPage} />
       </View>
-      {page === 'amp' ? <AmpPage /> : <InputPage />}
+      {page === 'amp' ? <AmpPage /> : <InputPage side={side} onSideChange={setSide} />}
     </View>
   );
 }
@@ -165,7 +238,7 @@ export function App() {
           <Toggle parameter={p.bypass} color="coral" />
           <Toggle parameter={p.cab} color="lime" />
           <Toggle parameter={p.double} color="lime" />
-          <Slider parameter={p.spread} size="sm" color="lime" width={120} />
+          <Slider parameter={p.spread} size="sm" color="lime" width={152} />
         </View>
         <Toolbar />
         <View style={styles.knobs}>
@@ -189,7 +262,7 @@ export function App() {
             <Text style={styles.caption} accessible={false}>OVERSAMPLING</Text>
             <ThemeProvider theme={stripTheme}>
               <SegmentedControl parameter={p.oversampling} size="sm"
-                style={{ alignSelf: 'center' }} styles={{ segment: { minWidth: 40, paddingHorizontal: 8 } }} />
+                style={{ alignSelf: 'center' }} styles={{ segment: { minWidth: 48, paddingHorizontal: 8 } }} />
             </ThemeProvider>
           </View>
         </View>
@@ -200,17 +273,17 @@ export function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#eaece4' },
-  header: { height: 76, paddingHorizontal: 28, alignItems: 'center', flexDirection: 'row',
-    backgroundColor: '#dce0d4', gap: 12, borderBottomWidth: 1, borderColor: '#c5ccba' },
+  header: { height: 88, paddingHorizontal: 32, alignItems: 'center', flexDirection: 'row',
+    backgroundColor: '#dce0d4', gap: 16, borderBottomWidth: 1, borderColor: '#c5ccba' },
   logo: { width: 34, height: 40 },
   name: { fontSize: 26, fontWeight: 'bold', color: '#222926', letterSpacing: 1.7 },
   subtitle: { fontSize: 11, fontWeight: 'bold', letterSpacing: 2, color: '#545b51', marginTop: 4 },
-  knobs: { height: 170, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
-  trim: { width: 78, alignItems: 'center', position: 'relative' },
+  knobs: { height: 196, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 32 },
+  trim: { width: 96, alignItems: 'center', position: 'relative' },
   gateLight: {
     position: 'absolute',
     top: 2,
-    right: 3,
+    right: 12,
     width: 9,
     height: 9,
     borderRadius: 5,
@@ -223,23 +296,37 @@ const styles = StyleSheet.create({
     backgroundColor: '#92d141',
     borderColor: '#568023',
   },
-  knobRule: { width: 1, height: 104, marginHorizontal: 6, backgroundColor: '#c5ccba' },
+  knobRule: { width: 1, height: 120, marginHorizontal: 10, backgroundColor: '#c5ccba' },
   dial: { flex: 1, alignItems: 'center' },
-  panel: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 36,
+  panel: { flex: 1, flexDirection: 'row', alignItems: 'center',
     borderTopWidth: 1, borderColor: '#c5ccba', position: 'relative' },
-  pageRail: { position: 'absolute', left: 18, top: 0, bottom: 0, justifyContent: 'center', zIndex: 1 },
-  pageSelector: { width: 84, flexDirection: 'column' },
-  pageSegment: { width: '100%' },
-  inputPage: { flex: 1, flexDirection: 'row', alignItems: 'center', marginLeft: 122, paddingRight: 20, gap: 20 },
-  boostGroup: { width: 160, alignItems: 'center', gap: 14 },
-  switch: { width: 160, justifyContent: 'flex-start' },
-  panelRule: { width: 1, height: 180, backgroundColor: '#c5ccba' },
-  faders: { flexDirection: 'row', alignItems: 'flex-end', gap: 14 },
-  hertz: { fontSize: 11, fontWeight: 'bold', color: '#545b51', marginLeft: -4, marginBottom: 1 },
-  strip: { height: 64, paddingHorizontal: 32, backgroundColor: '#222926',
+  pageRail: { position: 'absolute', left: 24, top: 0, bottom: 0, justifyContent: 'center', zIndex: 1 },
+  pageSelector: { width: 96, flexDirection: 'column', padding: 3, gap: 2,
+    borderWidth: 1, borderColor: '#c5ccba', borderRadius: 6, backgroundColor: '#dce0d4' },
+  pageSegment: { width: '100%', height: 56, alignItems: 'center', justifyContent: 'center', gap: 4,
+    borderRadius: 4, cursor: 'pointer' },
+  pageSelected: { backgroundColor: '#2c3430' },
+  pageHovered: { backgroundColor: '#c9cebf' },
+  pagePressed: { opacity: 0.8 },
+  pageFocused: { outlineWidth: 2, outlineColor: '#485047', outlineOffset: 2 },
+  pageLabel: { fontSize: 12, fontWeight: 'bold' },
+  ampPage: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    marginLeft: 144, paddingRight: 32, gap: 64 },
+  inputPage: { flex: 1, flexDirection: 'row', alignItems: 'center', marginLeft: 144, paddingRight: 32, gap: 32 },
+  boostGroup: { width: 232, alignItems: 'center', gap: 14 },
+  inputSideControls: { width: 232, gap: 8, alignItems: 'center' },
+  inputCopyRow: { width: 232, flexDirection: 'row', gap: 12 },
+  inputCopyButton: { width: 110, paddingHorizontal: 6 },
+  boostControls: { width: 232, alignItems: 'center', gap: 14 },
+  inactiveControls: { opacity: 0.8 },
+  switch: { width: 200, justifyContent: 'flex-start' },
+  panelRule: { width: 1, height: 220, backgroundColor: '#c5ccba' },
+  faders: { flexDirection: 'row', alignItems: 'flex-end', gap: 24 },
+  hertz: { width: 20, fontSize: 11, fontWeight: 'bold', color: '#545b51', marginBottom: 1 },
+  strip: { height: 76, paddingHorizontal: 40, backgroundColor: '#222926',
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  level: { flexDirection: 'row', gap: 12 },
+  level: { flexDirection: 'row', gap: 16 },
   legend: { fontWeight: 'bold', letterSpacing: 1.3, fontSize: 11, color: '#eaece4', width: 32 },
-  quality: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  quality: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   caption: { fontWeight: 'bold', letterSpacing: 1.3, fontSize: 11, color: '#eaece4' },
 });

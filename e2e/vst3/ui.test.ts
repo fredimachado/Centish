@@ -1,5 +1,324 @@
 import { launchPlugin, sine } from '@soundor/vitest-e2e';
+import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
+
+const editorSizes = [
+  [900, 540], [1200, 720], [1500, 900], [1800, 1080],
+  [2100, 1260], [2400, 1440], [3000, 1800], [3600, 2160],
+] as const;
+
+test('page icons and radio focus remain usable at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  let editingSide = 'L';
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    await plugin.getByRole('adjustable', { name: 'Output', exact: true }).press('Tab');
+    await expect(plugin.getByRole('radio', { name: 'Amp', exact: true })).toHaveFocus();
+    for (const name of ['Input', 'Amp']) {
+      const radio = plugin.getByRole('radio', { name, exact: true });
+      await radio.click({ position: { x: 44, y: 18 } });
+      await expect(radio).toBeChecked(); await expect(radio).toHaveFocus();
+      const node = await radio.getNode(), tree = await plugin.driver.getTree();
+      const children = node.children.map(id => tree.nodes.find(child => child.ref.id === id)!);
+      expect(children.map(child => child.type)).toEqual(['Svg', 'Text']);
+      const icon = children[0]!, caption = children[1]!;
+      expect(Math.abs(icon.bounds.width - 20)).toBeLessThanOrEqual(1);
+      expect(Math.abs(icon.bounds.height - 20)).toBeLessThanOrEqual(1);
+      expect(icon.bounds.y + icon.bounds.height).toBeLessThan(caption.bounds.y);
+      expect(Math.abs(icon.bounds.x + icon.bounds.width / 2 - caption.bounds.x - caption.bounds.width / 2)).toBeLessThan(1);
+      expect(Math.abs(node.bounds.height - 56)).toBeLessThanOrEqual(1);
+    }
+    const amp = plugin.getByRole('radio', { name: 'Amp', exact: true });
+    await amp.press('ArrowLeft'); await expect(plugin.getByRole('radio', { name: 'Input', exact: true })).toHaveFocus();
+    await plugin.getByRole('radio', { name: 'Input', exact: true }).press('Tab');
+    await expect(plugin.getByRole('radio', { name: editingSide, exact: true })).toHaveFocus();
+    await plugin.getByRole('radio', { name: editingSide, exact: true }).press('ArrowRight');
+    editingSide = editingSide === 'L' ? 'R' : 'L';
+    await expect(plugin.getByRole('radio', { name: editingSide, exact: true })).toHaveFocus();
+    await amp.click();
+  }
+}, 120_000);
+
+test('marker wheel remains usable at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    for (const side of ['L', 'R']) for (const double of [false, true]) {
+      await plugin.getByRole('radio', { name: side, exact: true }).click();
+      await plugin.parameter('Double').set(double ? 1 : 0);
+      const suffix = side === 'L' ? '' : ' R', other = side === 'L' ? ' R' : '';
+      await plugin.parameter(`Input EQ${suffix}`).set(0);
+      await plugin.parameter(`EQ Q${suffix}`).set({ plain: 1.5 });
+      const before = await plugin.parameter(`EQ Q${suffix}`).get();
+      const original = await Promise.all([`EQ Frequency${suffix}`, `EQ Gain${suffix}`, `EQ Q${other}`].map(async name => (await plugin.parameter(name).get()).plain));
+      const marker = plugin.getByRole('adjustable', { name: `Input EQ band${suffix}`, exact: true });
+      await marker.scroll({ deltaY: -10 });
+      await plugin.driver.pointer.wheel({ deltaY: -1000 });
+      await plugin.driver.pointer.wheel({ deltaY: 10, modifiers: ['Shift'] });
+      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).normalized).toBeCloseTo(before.normalized + 0.019, 5);
+      console.log('marker wheel', { width, height, side, double, eq: 'off', before: before.plain, after: (await plugin.parameter(`EQ Q${suffix}`).get()).plain });
+      await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+      await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).plain).toBe(before.plain);
+      await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
+      await plugin.getByRole('button', { name: 'Redo', exact: true }).click();
+      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).normalized).toBeCloseTo(before.normalized + 0.019, 5);
+      await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
+      expect(await Promise.all([`EQ Frequency${suffix}`, `EQ Gain${suffix}`, `EQ Q${other}`].map(async name => (await plugin.parameter(name).get()).plain))).toEqual(original);
+      expect((await plugin.parameter(`Input EQ${suffix}`).get()).normalized).toBe(0);
+      const plot = plugin.getByRole('image', { name: `Input EQ response${suffix}`, exact: true });
+      const bounds = await plot.getBounds();
+      await plugin.driver.pointer.wheel({ x: bounds.x + 50, y: bounds.y + 190, deltaY: -10 });
+      expect((await plugin.parameter(`EQ Q${suffix}`).get()).plain).toBe(before.plain);
+    }
+  }
+}, 120_000);
+
+test('layered Input responses keep one selected marker at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await plugin.parameter('Input EQ').set(1);
+  await plugin.parameter('Input EQ R').set(1);
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    for (const side of ['L', 'R']) for (const double of [false, true]) {
+      await plugin.getByRole('radio', { name: side, exact: true }).click();
+      await plugin.parameter('Double').set(double ? 1 : 0);
+      const suffix = side === 'L' ? '' : ' R', other = side === 'L' ? ' R' : '';
+      await plugin.parameter(`EQ Frequency${suffix}`).set({ plain: 1000 });
+      await plugin.parameter(`EQ Gain${suffix}`).set({ plain: 6 });
+      await plugin.parameter(`EQ Frequency${other}`).set({ plain: 4000 });
+      await plugin.parameter(`EQ Gain${other}`).set({ plain: -6 });
+      const tree = await plugin.driver.getTree();
+      expect(tree.nodes.filter(node => node.accessibility?.['role'] === 'adjustable' && String(node.accessibility?.['name']).startsWith('Input EQ band'))).toHaveLength(1);
+      const marker = plugin.getByRole('adjustable', { name: `Input EQ band${suffix}`, exact: true });
+      await marker.drag({ deltaX: 20, deltaY: -10 });
+      expect((await plugin.parameter(`EQ Frequency${suffix}`).get()).plain).toBeGreaterThan(1000);
+      expect((await plugin.parameter(`EQ Gain${suffix}`).get()).plain).toBeGreaterThan(6);
+      expect((await plugin.parameter(`EQ Gain${other}`).get()).plain).toBe(-6);
+      await marker.press('ArrowDown');
+      await plugin.getByRole('button', { name: side === 'L' ? 'Copy R to L' : 'Copy L to R', exact: true }).click();
+      await expect(marker).toHaveValueText('4000 Hz, -6.0 dB');
+      await marker.press('ArrowUp');
+      expect((await plugin.parameter(`EQ Gain${suffix}`).get()).plain).toBeGreaterThan(-6);
+    }
+  }
+}, 120_000);
+
+test('Input selection and copy controls fit and respond at supported sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    await plugin.host.resizeEditor(width, height);
+    for (const side of ['L', 'R']) {
+      await plugin.getByRole('radio', { name: side, exact: true }).click();
+      const suffix = side === 'L' ? '' : ' R';
+      const plot = plugin.getByRole('image', { name: `Input EQ response${suffix}`, exact: true });
+      const bounds = await plot.getBounds();
+      for (const double of [false, true]) {
+        await plugin.parameter('Double').set(double ? 1 : 0);
+        await expect(plugin.getByRole('radio', { name: side, exact: true })).toBeChecked();
+        expect(await plot.getBounds()).toEqual(bounds);
+        if (!double) await expect(plugin.getByText('Right input is inactive until Double is on.', { exact: true })).toBeVisible();
+        const knob = plugin.getByRole('adjustable', { name: `Boost Level${suffix}`, exact: true });
+        await plugin.parameter(`Boost Level${suffix}`).set({ plain: 12 });
+        await expect(knob).toHaveValueText('12.0 dB');
+        await knob.press('ArrowUp');
+        await expect.poll(async () => (await plugin.parameter(`Boost Level${suffix}`).get()).plain).toBeGreaterThan(12);
+        for (const label of ['Copy L to R', 'Copy R to L']) {
+          const button = plugin.getByRole('button', { name: label, exact: true });
+          const box = await button.getBounds();
+          expect(Math.abs(box.width - 110)).toBeLessThanOrEqual(1);
+          expect(box.y).toBeGreaterThan(332);
+          expect(box.y + box.height).toBeLessThan(644);
+          await button.click();
+        }
+      }
+    }
+  }
+}, 120_000);
+
+test('the editor opens at its design size and accepts every Live scale', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  expect(await plugin.openEditor({ scale: 1 })).toMatchObject({ width: 1200, height: 720, scale: 1 });
+  for (const [width, height] of editorSizes) {
+    expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height, scale: 1 });
+  }
+}, 120_000);
+
+test('editor constraints reject sizes beyond both limits', async () => {
+  const descriptor: unknown = JSON.parse(await readFile('.soundor/generated/runtimes/vst3/descriptor.json', 'utf8'));
+  expect.soft(descriptor).toMatchObject({ editor: {
+    width: 1200, height: 720, minWidth: 900, minHeight: 540, maxWidth: 3600, maxHeight: 2160,
+    scale: true, keepAspectRatio: true,
+  } });
+  const plugin = await launchPlugin({ scale: 1 });
+  expect.soft(await plugin.host.resizeEditor(800, 480)).toMatchObject({ width: 900, height: 540 });
+  expect.soft(await plugin.host.resizeEditor(4000, 2400)).toMatchObject({ width: 3600, height: 2160 });
+}, 120_000);
+
+test('all editor rows and both lower pages fit the design', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  await plugin.getByRole('adjustable', { name: 'Volume', exact: true }).waitFor();
+  for (const page of ['Amp', 'Input']) {
+    await plugin.getByRole('radio', { name: page, exact: true }).click();
+    const tree = await plugin.driver.getTree();
+    const root = tree.nodes.find(node => node.parent === null && node.children.length === 1);
+    const app = tree.nodes.find(node => node.ref.id === root?.children[0]);
+    expect(app?.bounds).toEqual({ x: 0, y: 0, width: 1200, height: 720 });
+    const rows = app?.children.map(id => tree.nodes.find(node => node.ref.id === id)?.bounds);
+    expect(rows).toEqual([
+      { x: 0, y: 0, width: 1200, height: 88 },
+      { x: 0, y: 88, width: 1200, height: 48 },
+      { x: 0, y: 136, width: 1200, height: 196 },
+      { x: 0, y: 332, width: 1200, height: 312 },
+      { x: 0, y: 644, width: 1200, height: 76 },
+    ]);
+    for (const node of tree.nodes.filter(node => node.visible)) {
+      let ancestor = node;
+      while (ancestor.parent && !app?.children.includes(ancestor.ref.id)) {
+        const parent = tree.nodes.find(candidate => candidate.ref.id === ancestor.parent);
+        if (!parent) break;
+        ancestor = parent;
+      }
+      if (!app?.children.includes(ancestor.ref.id)) continue;
+      expect(node.bounds.x, node.ref.id).toBeGreaterThanOrEqual(ancestor.bounds.x - 1);
+      expect(node.bounds.y, node.ref.id).toBeGreaterThanOrEqual(ancestor.bounds.y - 1);
+      expect(node.bounds.x + node.bounds.width, node.ref.id).toBeLessThanOrEqual(ancestor.bounds.x + ancestor.bounds.width + 1);
+      expect(node.bounds.y + node.bounds.height, node.ref.id).toBeLessThanOrEqual(ancestor.bounds.y + ancestor.bounds.height + 1);
+    }
+    // Slider tracks extend past their internal travel box; compare composed siblings, not those internals.
+    const lower = tree.nodes.find(node => node.ref.id === app?.children[3]);
+    const pageContent = tree.nodes.find(node => node.ref.id === lower?.children.at(-1));
+    const eqContent = page === 'Input' ? tree.nodes.find(node => node.ref.id === pageContent?.children.at(-1)) : undefined;
+    for (const [parent, gap] of [[pageContent, page === 'Amp' ? 64 : 32], [eqContent, 32]] as const) {
+      if (!parent) continue;
+      const children = parent.children.map(id => tree.nodes.find(node => node.ref.id === id)!);
+      for (let index = 1; index < children.length; index++) {
+        const previous = children[index - 1]!;
+        const next = children[index]!;
+        expect(next.bounds.x - previous.bounds.x - previous.bounds.width).toBeCloseTo(gap, 0);
+      }
+    }
+    for (const id of [...(app?.children ?? []), pageContent?.ref.id, eqContent?.ref.id]) {
+      const children = tree.nodes.filter(node => node.parent === id && node.visible && node.bounds.width > 0);
+      for (let index = 1; index < children.length; index++) {
+        const previous = children[index - 1]!;
+        const next = children[index]!;
+        expect(next.bounds.x - previous.bounds.x - previous.bounds.width, `${page}: ${id}`).toBeGreaterThanOrEqual(0);
+      }
+    }
+    const rail = await plugin.getByRole('radiogroup', { name: 'Lower panel', exact: true }).getBounds();
+    expect(rail.x).toBe(24);
+    expect(rail.width).toBe(96);
+    let previousRight = 0;
+    for (const name of ['Input', 'Gate', 'Volume', 'Treble', 'Bass', 'Middle', 'Lead Drive', 'Lead Master', 'Master', 'Output']) {
+      const knob = await plugin.getByRole('adjustable', { name, exact: true }).getBounds();
+      expect(knob.x - previousRight, name).toBeGreaterThan(0);
+      previousRight = knob.x + knob.width;
+    }
+    for (const name of ['Input', 'Gate', 'Output']) {
+      const knob = await plugin.getByRole('adjustable', { name, exact: true }).getNode();
+      const group = tree.nodes.find(node => node.ref.id === knob.parent);
+      const cell = tree.nodes.find(node => node.ref.id === group?.parent);
+      expect(cell?.bounds?.width).toBe(96);
+    }
+    for (const name of ['Input peak', 'Output peak']) {
+      expect((await plugin.getByRole('progressbar', { name, exact: true }).getBounds()).width).toBe(300);
+    }
+    if (page === 'Input') {
+      const boost = await plugin.getByRole('togglebutton', { name: 'Input Boost', exact: true }).getNode();
+      expect(tree.nodes.find(node => node.ref.id === boost.parent)?.bounds?.width).toBe(232);
+      const boostType = await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).getBounds();
+      const boostLevel = await plugin.getByRole('adjustable', { name: 'Boost Level', exact: true }).getBounds();
+      expect(boostType.width).toBe(200);
+      expect.soft(Math.abs(boostType.x + boostType.width / 2 - boostLevel.x - boostLevel.width / 2), 'Boost Type centers on Boost Level').toBeLessThanOrEqual(1);
+      expect((await plugin.getByRole('image', { name: 'Input EQ response', exact: true }).getBounds())).toMatchObject({ width: 328, height: 214 });
+      const frequency = await plugin.getByRole('adjustable', { name: 'EQ Frequency', exact: true }).getNode();
+      const knob = tree.nodes.find(node => node.ref.id === frequency.parent);
+      const cell = tree.nodes.find(node => node.ref.id === knob?.parent);
+      const row = tree.nodes.find(node => node.ref.id === cell?.parent);
+      expect(cell?.bounds.width).toBe(113);
+      expect(row?.bounds.width).toBe(367);
+    } else {
+      const mode = await plugin.getByRole('radiogroup', { name: 'EQ', exact: true }).getNode();
+      const allocation = tree.nodes.find(node => node.ref.id === mode.parent);
+      expect(allocation?.bounds.width).toBe(216);
+      expect(allocation).toBeDefined();
+      if (!allocation) throw new Error('Missing Graphic EQ mode allocation');
+      expect.soft(Math.abs(mode.bounds.x + mode.bounds.width / 2 - allocation.bounds.x - allocation.bounds.width / 2), 'Graphic EQ mode centers in its allocation').toBeLessThanOrEqual(1);
+      expect((await plugin.getByRole('adjustable', { name: 'EQ 750', exact: true }).getBounds()).height).toBe(160);
+      const switches = await plugin.getByText('SWITCHES', { exact: true }).getBounds();
+      const graphic = await plugin.getByText('GRAPHIC EQ', { exact: true }).getBounds();
+      expect(Math.abs(switches.y - graphic.y)).toBeLessThanOrEqual(1);
+    }
+  }
+}, 120_000);
+
+test('resizing preserves the active page and graph editing', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  const input = plugin.getByRole('radio', { name: 'Input', exact: true });
+  let previousFrequency: number | undefined;
+  let previousGain: number | undefined;
+  await input.click();
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height });
+    await expect(input).toBeChecked();
+    await plugin.parameter('EQ Frequency').set({ plain: 1000 });
+    await plugin.parameter('EQ Gain').set({ plain: 0 });
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Frequency', exact: true })).toHaveValueText('1000 Hz');
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Gain', exact: true })).toHaveValueText('0.0 dB');
+    await plugin.getByRole('adjustable', { name: 'Input EQ band', exact: true }).drag({ deltaX: 30, deltaY: -20 });
+    await expect.poll(async () => (await plugin.parameter('EQ Frequency').get()).plain).toBeGreaterThan(1200);
+    await expect.poll(async () => (await plugin.parameter('EQ Gain').get()).plain).toBeGreaterThan(1);
+    const frequency = (await plugin.parameter('EQ Frequency').get()).plain;
+    const gain = (await plugin.parameter('EQ Gain').get()).plain;
+    if (previousFrequency !== undefined && previousGain !== undefined) {
+      expect(frequency / previousFrequency).toBeCloseTo(1, 1);
+      expect(gain / previousGain).toBeCloseTo(1, 1);
+    }
+    previousFrequency = frequency;
+    previousGain = gain;
+  }
+}, 120_000);
+
+test('editor controls remain usable at both limits and default', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  for (const [width, height] of [editorSizes[0], editorSizes[1], editorSizes[7]]) {
+    expect(await plugin.host.resizeEditor(width, height)).toMatchObject({ width, height });
+    await plugin.getByRole('button', { name: 'Reset', exact: true }).click();
+    const cab = plugin.getByRole('togglebutton', { name: 'Cab', exact: true });
+    const before = (await plugin.parameter('Cab').get()).normalized;
+    await cab.press(' ');
+    await expect(cab).toHaveFocus();
+    await expect(plugin.parameter('Cab')).toHaveNormalizedValue(1 - before);
+    await plugin.getByRole('button', { name: 'Preset menu: Default', exact: true }).click();
+    await expect(plugin.getByRole('menuitem', { name: 'Singing Lead', exact: true })).toBeVisible();
+    await plugin.keyboard.press('Escape');
+    await plugin.getByRole('button', { name: 'Save preset', exact: true }).click();
+    await expect(plugin.getByRole('dialog', { name: 'Save preset', exact: true })).toBeVisible();
+    await plugin.keyboard.press('Escape');
+    const volume = plugin.getByRole('adjustable', { name: 'Volume', exact: true });
+    await volume.press('ArrowUp');
+    await expect(volume).toHaveFocus();
+    await expect.poll(async () => (await plugin.parameter('Volume').get()).plain).toBeCloseTo(5.6);
+    await plugin.getByRole('radio', { name: 'Amp', exact: true }).click();
+    await plugin.parameter('EQ 750').set({ plain: 0 });
+    await plugin.getByRole('adjustable', { name: 'EQ 750', exact: true }).drag({ deltaY: -20 });
+    await expect.poll(async () => (await plugin.parameter('EQ 750').get()).plain).toBeGreaterThan(0);
+    await plugin.getByRole('radio', { name: '16x', exact: true }).click();
+    await expect(plugin.parameter('Oversampling')).toHaveNormalizedValue(1);
+    await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+    await plugin.getByRole('combobox', { name: 'Boost Type', exact: true }).click();
+    await plugin.getByRole('menuitem', { name: 'Treble Boost', exact: true }).click();
+    await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(1);
+    await plugin.parameter('EQ Gain').set({ plain: -12 });
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Gain', exact: true })).toHaveValueText('-12.0 dB');
+    await plugin.parameter('EQ Q').set({ plain: 4 });
+    await expect(plugin.getByRole('adjustable', { name: 'EQ Q', exact: true })).toHaveValueText('4.000');
+  }
+}, 120_000);
 
 test('dragging the Lead Drive knob changes the plugin and Reset recalls the matched setting', async () => {
   const plugin = await launchPlugin();

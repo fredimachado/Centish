@@ -58,7 +58,41 @@ async function openDialog(plugin: Vst3Plugin) {
   await expect(nameField(plugin)).toHaveFocus();
 }
 
-test('Save writes a user preset the menu lists, the same name replaces it, and a new instance reads it', async () => {
+const rightInput = {
+  rightInputBoost: false, rightBoostType: 'trebleBoost', rightBoostLevel: 4.5,
+  rightInEq: true, rightInEqType: 'highShelf', rightInEqFreq: 3200,
+  rightInEqQ: Math.fround(2.8), rightInEqGain: Math.fround(-4.2),
+  rightInLowCut: 90, rightInHighCut: 12000, rightDefinition: Math.fround(-5.4),
+} as const;
+const rightLabels = [
+  'Input Boost R', 'Boost Type R', 'Boost Level R', 'Input EQ R', 'EQ Type R',
+  'EQ Frequency R', 'EQ Q R', 'EQ Gain R', 'Low Cut R', 'High Cut R', 'Definition R',
+];
+
+const liveInputs = [
+  ['Input Boost', 0, 0], ['Boost Type', 3, 4], ['Boost Level', 8.5, 22],
+  ['Input EQ', 1, 1], ['EQ Type', 1, 1], ['EQ Frequency', 650, 1500],
+  ['EQ Q', 1.3, 3.5], ['EQ Gain', 8.7, -8.2], ['Low Cut', 200, 400],
+  ['High Cut', 9000, 4000], ['Definition', 2.5, -8],
+] as const;
+
+async function setLiveInputs(plugin: Vst3Plugin) {
+  for (const [label, left, right] of liveInputs) {
+    await plugin.parameter(label).set({ plain: left });
+    await plugin.parameter(`${label} R`).set({ plain: right });
+    expect((await plugin.parameter(label).get()).plain, label).toBeCloseTo(left, 4);
+    expect((await plugin.parameter(`${label} R`).get()).plain, `${label} R`).toBeCloseTo(right, 4);
+  }
+}
+
+async function expectSavedInputs(plugin: Vst3Plugin, expected: readonly (readonly [string, number])[]) {
+  for (const [label, value] of expected) {
+    expect((await plugin.parameter(label).get()).plain, label).toBeCloseTo(value, 4);
+    expect((await plugin.parameter(`${label} R`).get()).plain, `${label} R`).toBeCloseTo(value, 4);
+  }
+}
+
+test('old and current user presets recall independent Inputs', async () => {
   const { folder, env } = presetFolder();
   const name = `zz centish test ${randomBytes(4).toString('hex')}`;
   expect(ours(folder, name)).toEqual([]);
@@ -81,6 +115,9 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await plugin.parameter('Low Cut').set({ plain: 240 });
   await plugin.parameter('High Cut').set({ plain: 6200 });
   await plugin.parameter('Definition').set({ plain: 3.4 });
+  for (const [i, value] of [0, 4, 4.5, 1, 2, 3200, 2.8, -4.2, 90, 12000, -5.4].entries()) {
+    await plugin.parameter(rightLabels[i]!).set({ plain: value });
+  }
   await plugin.parameter('Input').set({ plain: 3 });
   await plugin.parameter('Gate').set({ plain: -25 });
 
@@ -108,6 +145,7 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   const saved = read();
   expect(saved.name).toBe(name);
   expect(saved.parameters).toMatchObject({
+    ...rightInput,
     leadFat: true,
     inputBoost: true,
     boostType: 'acBoost',
@@ -138,6 +176,9 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await plugin.parameter('Low Cut').set({ plain: 110 });
   await plugin.parameter('High Cut').set({ plain: 8500 });
   await plugin.parameter('Definition').set({ plain: -5.1 });
+  for (const [i, value] of [1, 2, 21, 0, 1, 500, 1.2, 7.4, 200, 7000, 3.2].entries()) {
+    await plugin.parameter(rightLabels[i]!).set({ plain: value });
+  }
   await expect(presetMenu(plugin, `${name}, modified`)).toBeVisible();
   await openDialog(plugin);
   await expect(nameField(plugin)).toHaveText(name);
@@ -165,6 +206,15 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
     },
   });
 
+  const currentRight = [];
+  for (const label of rightLabels) currentRight.push((await plugin.parameter(label).get()).normalized);
+  expect(read().parameters).toMatchObject({
+    rightInputBoost: true, rightBoostType: 'superOd', rightBoostLevel: 21,
+    rightInEq: false, rightInEqType: 'lowShelf', rightInEqFreq: 500,
+    rightInEqQ: Math.fround(1.2), rightInEqGain: Math.fround(7.4),
+    rightInLowCut: 200, rightInHighCut: 7000, rightDefinition: Math.fround(3.2),
+  });
+
   // Escape leaves everything as it is.
   await openDialog(plugin);
   await plugin.keyboard.type('Never saved');
@@ -172,7 +222,7 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await expect(dialog(plugin)).toBeHidden();
   await expect(presetMenu(plugin, name)).toBeVisible();
 
-  // Also seed an earlier user preset file omitting the eight EQ keys to verify defaults on load.
+  // Historical presets have no Right members; schema 2 also predates Input EQ.
   const olderName = `${name} old`;
   cleanUp(folder, olderName);
   const olderDoc = JSON.parse(readFileSync(join(folder, `${name}${EXTENSION}`), 'utf8')) as {
@@ -181,9 +231,45 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   for (const key of ['inEq', 'inEqType', 'inEqFreq', 'inEqQ', 'inEqGain', 'inLowCut', 'inHighCut', 'definition']) {
     delete olderDoc.parameters[key];
   }
+  for (const key of Object.keys(rightInput)) delete olderDoc.parameters[key];
+  for (const key of Object.keys(rightInput)) expect(olderDoc.parameters).not.toHaveProperty(key);
   olderDoc.schema = 2;
   olderDoc.name = olderName;
+  expect(olderDoc.schema).toBe(2);
+  for (const key of ['inEq', 'inEqType', 'inEqFreq', 'inEqQ', 'inEqGain', 'inLowCut', 'inHighCut', 'definition']) {
+    expect(olderDoc.parameters).not.toHaveProperty(key);
+  }
   writeFileSync(join(folder, `${olderName}${EXTENSION}`), JSON.stringify(olderDoc));
+  const schema3Name = `${name} schema3`;
+  cleanUp(folder, schema3Name);
+  const schema3Doc = { ...read(), schema: 3, name: schema3Name };
+  for (const key of Object.keys(rightInput)) delete schema3Doc.parameters[key];
+  expect(schema3Doc.schema).toBe(3);
+  for (const key of Object.keys(rightInput)) expect(schema3Doc.parameters).not.toHaveProperty(key);
+  expect(schema3Doc.parameters).toMatchObject({
+    inputBoost: true, boostType: 't808', boostLevel: Math.fround(15.2),
+    inEq: false, inEqType: 'highShelf', inEqFreq: 3400,
+    inEqQ: Math.fround(2.8), inEqGain: -4.5, inLowCut: 110,
+    inHighCut: 8500, definition: Math.fround(-5.1),
+  });
+  writeFileSync(join(folder, `${schema3Name}${EXTENSION}`), JSON.stringify(schema3Doc));
+  const savedBoost = [
+    ['Input Boost', Number(olderDoc.parameters.inputBoost)],
+    ['Boost Type', 1], // The saved T808 option, pinned in the schema-3 fixture assertion above.
+    ['Boost Level', Number(olderDoc.parameters.boostLevel)],
+  ] as const;
+  const schema3Input = [
+    ['Input Boost', Number(schema3Doc.parameters.inputBoost)], ['Boost Type', 1],
+    ['Boost Level', Number(schema3Doc.parameters.boostLevel)],
+    ['Input EQ', Number(schema3Doc.parameters.inEq)], ['EQ Type', 2],
+    ['EQ Frequency', Number(schema3Doc.parameters.inEqFreq)], ['EQ Q', Number(schema3Doc.parameters.inEqQ)],
+    ['EQ Gain', Number(schema3Doc.parameters.inEqGain)], ['Low Cut', Number(schema3Doc.parameters.inLowCut)],
+    ['High Cut', Number(schema3Doc.parameters.inHighCut)], ['Definition', Number(schema3Doc.parameters.definition)],
+  ] as const;
+  const schema2Input = [
+    ...savedBoost, ['Input EQ', 0], ['EQ Type', 0], ['EQ Frequency', 1000],
+    ['EQ Q', 0.707], ['EQ Gain', 0], ['Low Cut', 20], ['High Cut', 20000], ['Definition', 0],
+  ] as const;
 
   // The menu lists both, under User, and so does a new instance.
   await presetMenu(plugin, name).click();
@@ -194,6 +280,9 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await presetMenu(plugin, 'Default').click();
   await plugin.getByRole('menuitem', { name, exact: true }).click();
   await expect(presetMenu(plugin, name)).toBeVisible();
+  for (const [i, label] of rightLabels.entries()) {
+    expect((await plugin.parameter(label).get()).normalized, label).toBeCloseTo(currentRight[i]!, 6);
+  }
   await expect(plugin.parameter('Lead Fat')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
@@ -215,10 +304,24 @@ test('Save writes a user preset the menu lists, the same name replaces it, and a
   await expect(plugin.getByRole('adjustable', { name: 'High Cut', exact: true })).toHaveValueText('8500.0 Hz');
   await expect(plugin.getByRole('adjustable', { name: 'Definition', exact: true })).toHaveValueText('-5.1');
 
+  await setLiveInputs(plugin);
+  await expect(presetMenu(plugin, `${name}, modified`)).toBeVisible();
+  await presetMenu(plugin, `${name}, modified`).click();
+  await plugin.getByRole('menuitem', { name: schema3Name, exact: true }).click();
+  await expect(presetMenu(plugin, schema3Name)).toBeVisible();
+  await expectSavedInputs(plugin, schema3Input);
+  expect((await plugin.parameter('Boost Level R').get()).plain).toBeCloseTo(15.2);
+  expect((await plugin.parameter('EQ Frequency R').get()).plain).toBeCloseTo(3400, 0);
+  await expect(plugin.parameter('Input EQ R')).toHaveNormalizedValue(0);
+
   // Loading the earlier user preset resets the omitted eight EQ parameters to neutral defaults.
-  await presetMenu(plugin, name).click();
+  await setLiveInputs(plugin);
+  await expect(presetMenu(plugin, `${schema3Name}, modified`)).toBeVisible();
+  await presetMenu(plugin, `${schema3Name}, modified`).click();
   await plugin.getByRole('menuitem', { name: olderName, exact: true }).click();
   await expect(presetMenu(plugin, olderName)).toBeVisible();
+  await expectSavedInputs(plugin, schema2Input);
+  expect((await plugin.parameter('Boost Level R').get()).plain).toBeCloseTo(15.2);
   await expect(plugin.parameter('Input EQ')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('EQ Type')).toHaveNormalizedValue(0);
   expect((await plugin.parameter('EQ Frequency').get()).plain).toBeCloseTo(1000, 1);

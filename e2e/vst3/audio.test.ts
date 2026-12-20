@@ -81,31 +81,52 @@ test('sessions recall amp settings, Gate, Cab and Double', async () => {
     await first.parameter('Cab').set(0);
     await first.parameter('Gate').set({ plain: gate });
     await first.parameter('Input Boost').set(1);
+    await first.parameter('Input Boost R').set(1);
     await first.parameter('Boost Type').set(0.5); // Super OD
+    await first.parameter('Boost Type R').set(0.5);
     await first.parameter('Boost Level').set({ plain: 19.7 });
+    await first.parameter('Boost Level R').set({ plain: 19.7 });
     await first.parameter('Input EQ').set(1);
+    await first.parameter('Input EQ R').set(1);
     await first.parameter('EQ Type').set(0.5); // Low Shelf
+    await first.parameter('EQ Type R').set(0.5);
     await first.parameter('EQ Frequency').set({ plain: 800 });
+    await first.parameter('EQ Frequency R').set({ plain: 800 });
     await first.parameter('EQ Q').set({ plain: 2.2 });
+    await first.parameter('EQ Q R').set({ plain: 2.2 });
     await first.parameter('EQ Gain').set({ plain: 5.5 });
+    await first.parameter('EQ Gain R').set({ plain: 5.5 });
     await first.parameter('Low Cut').set({ plain: lowCut });
+    await first.parameter('Low Cut R').set({ plain: lowCut });
     await first.parameter('High Cut').set({ plain: highCut });
+    await first.parameter('High Cut R').set({ plain: highCut });
     await first.parameter('Definition').set({ plain: -3.5 });
+    await first.parameter('Definition R').set({ plain: -3.5 });
     const state = await first.getState();
 
     const second = await launchHost();
     // Move Gate, boost and EQ away from both defaults and saved values before restoring.
     await second.parameter('Gate').set({ plain: -20 });
     await second.parameter('Boost Type').set(0.25);
+    await second.parameter('Boost Type R').set(0.25);
     await second.parameter('Boost Level').set({ plain: 3 });
+    await second.parameter('Boost Level R').set({ plain: 3 });
     await second.parameter('Input EQ').set(0);
+    await second.parameter('Input EQ R').set(0);
     await second.parameter('EQ Type').set(1);
+    await second.parameter('EQ Type R').set(1);
     await second.parameter('EQ Frequency').set({ plain: 3000 });
+    await second.parameter('EQ Frequency R').set({ plain: 3000 });
     await second.parameter('EQ Q').set({ plain: 0.4 });
+    await second.parameter('EQ Q R').set({ plain: 0.4 });
     await second.parameter('EQ Gain').set({ plain: -8 });
+    await second.parameter('EQ Gain R').set({ plain: -8 });
     await second.parameter('Low Cut').set({ plain: 500 });
+    await second.parameter('Low Cut R').set({ plain: 500 });
     await second.parameter('High Cut').set({ plain: 2500 });
+    await second.parameter('High Cut R').set({ plain: 2500 });
     await second.parameter('Definition').set({ plain: 7.5 });
+    await second.parameter('Definition R').set({ plain: 7.5 });
     expect((await second.parameter('Gate').get()).plain).toBeCloseTo(-20);
     await second.setState(state);
     expect((await second.parameter('Lead Drive').get()).plain).toBeCloseTo(6.5);
@@ -149,28 +170,37 @@ test('the input boost drives both voices and leaves bypass dry', async () => {
 
   await host.parameter('Double').set(1);
   await host.parameter('Input Boost').set(0);
+  await host.parameter('Input Boost R').set(0);
   await host.parameter('Boost Type').set(0);
+  await host.parameter('Boost Type R').set(0);
   await host.parameter('Boost Level').set({ plain: 0 });
+  await host.parameter('Boost Level R').set({ plain: 0 });
   const offDefault = await run();
   expect(rms(offDefault[0]!)).toBeGreaterThan(0.01);
   expect(rms(offDefault[1]!)).toBeGreaterThan(0.01);
 
   // Changing Type and Level while off leaves both channels untouched.
   await host.parameter('Boost Type').set(1); // Treble Boost
+  await host.parameter('Boost Type R').set(1);
   await host.parameter('Boost Level').set({ plain: 24 });
+  await host.parameter('Boost Level R').set({ plain: 24 });
   const offExtreme = await run();
   expect(offExtreme[0]!).toBeCloseToAudio(offDefault[0]!);
   expect(offExtreme[1]!).toBeCloseToAudio(offDefault[1]!);
 
   // Neutral at 0 dB matches Off; raising Level changes the distorted output.
   await host.parameter('Input Boost').set(1);
+  await host.parameter('Input Boost R').set(1);
   await host.parameter('Boost Type').set(0); // Neutral
+  await host.parameter('Boost Type R').set(0);
   await host.parameter('Boost Level').set({ plain: 0 });
+  await host.parameter('Boost Level R').set({ plain: 0 });
   const neutral0 = await run();
   expect(neutral0[0]!).toBeCloseToAudio(offDefault[0]!);
   expect(neutral0[1]!).toBeCloseToAudio(offDefault[1]!);
 
   await host.parameter('Boost Level').set({ plain: 12 });
+  await host.parameter('Boost Level R').set({ plain: 12 });
   const neutral12 = await run();
   expect(change(neutral0[0]!, neutral12[0]!)).toBeGreaterThan(0.05);
   expect(change(neutral0[1]!, neutral12[1]!)).toBeGreaterThan(0.05);
@@ -178,6 +208,7 @@ test('the input boost drives both voices and leaves bypass dry', async () => {
   // Each shaped voicing differs from Neutral on both voices.
   for (const pos of [0.25, 0.5, 0.75, 1]) {
     await host.parameter('Boost Type').set(pos);
+    await host.parameter('Boost Type R').set(pos);
     const shaped = await run();
     expect(change(neutral12[0]!, shaped[0]!)).toBeGreaterThan(0.02);
     expect(change(neutral12[1]!, shaped[1]!)).toBeGreaterThan(0.02);
@@ -185,7 +216,9 @@ test('the input boost drives both voices and leaves bypass dry', async () => {
 
   // Bypass returns the DI dry even with boost maxed.
   await host.parameter('Boost Type').set(0.25); // T808
+  await host.parameter('Boost Type R').set(0.25);
   await host.parameter('Boost Level').set({ plain: 24 });
+  await host.parameter('Boost Level R').set({ plain: 24 });
   await host.parameter('Bypass').set(1);
   const dry = await run();
   expect(dry[0]!).toBeCloseToAudio(input);
@@ -193,7 +226,9 @@ test('the input boost drives both voices and leaves bypass dry', async () => {
   // Recreate and restore an enabled non-default boost session without an editor.
   await host.parameter('Bypass').set(0);
   await host.parameter('Boost Type').set(0.5); // Super OD
+  await host.parameter('Boost Type R').set(0.5);
   await host.parameter('Boost Level').set({ plain: 15.5 });
+  await host.parameter('Boost Level R').set({ plain: 15.5 });
   const before = await run();
   const state = await host.getState();
 
@@ -215,9 +250,12 @@ test('a host restart during a boost move starts at the current settings', async 
     const moving = await launchHost();
     await moving.parameter('Double').set(1);
     await moving.parameter('Input Boost').set(1);
+    await moving.parameter('Input Boost R').set(1);
     await moving.parameter(name).set(from);
+    await moving.parameter(`${name} R`).set(from);
     await moving.process({ inputs: [[input.subarray(0, 4000)]] });
     await moving.parameter(name).set(to);
+    await moving.parameter(`${name} R`).set(to);
     await moving.process({ inputs: [[input.subarray(4000, 4064)]] });
     await moving.reset();
     // Immediate render with no settling silence.
@@ -226,7 +264,9 @@ test('a host restart during a boost move starts at the current settings', async 
     const fresh = await launchHost();
     await fresh.parameter('Double').set(1);
     await fresh.parameter('Input Boost').set(1);
+    await fresh.parameter('Input Boost R').set(1);
     await fresh.parameter(name).set(to);
+    await fresh.parameter(`${name} R`).set(to);
     const expected = (await fresh.process({ inputs: [[input]] })).outputs[0]!;
 
     expect(rms(expected[0]!)).toBeGreaterThan(0.01);
@@ -251,53 +291,76 @@ test('the input EQ shapes both voices, passes dry when off or neutral, and resta
 
   await host.parameter('Double').set(1);
   await host.parameter('Input EQ').set(0);
+  await host.parameter('Input EQ R').set(0);
   const offDefault = await run();
   expect(rms(offDefault[0]!)).toBeGreaterThan(0.01);
   expect(rms(offDefault[1]!)).toBeGreaterThan(0.01);
 
   // Stored non-neutral EQ settings while Off leave both voices identical.
   await host.parameter('EQ Type').set(1); // High Shelf
+  await host.parameter('EQ Type R').set(1);
   await host.parameter('EQ Frequency').set({ plain: 600 });
+  await host.parameter('EQ Frequency R').set({ plain: 600 });
   await host.parameter('EQ Q').set({ plain: 3.5 });
+  await host.parameter('EQ Q R').set({ plain: 3.5 });
   await host.parameter('EQ Gain').set({ plain: 12 });
+  await host.parameter('EQ Gain R').set({ plain: 12 });
   await host.parameter('Low Cut').set({ plain: 500 });
+  await host.parameter('Low Cut R').set({ plain: 500 });
   await host.parameter('High Cut').set({ plain: 2000 });
+  await host.parameter('High Cut R').set({ plain: 2000 });
   await host.parameter('Definition').set({ plain: -10 });
+  await host.parameter('Definition R').set({ plain: -10 });
   const offExtreme = await run();
   expect(offExtreme[0]!).toBeCloseToAudio(offDefault[0]!);
   expect(offExtreme[1]!).toBeCloseToAudio(offDefault[1]!);
 
   // Enabled with all sections neutral also matches Off.
   await host.parameter('Input EQ').set(1);
+  await host.parameter('Input EQ R').set(1);
   await host.parameter('EQ Gain').set({ plain: 0 });
+  await host.parameter('EQ Gain R').set({ plain: 0 });
   await host.parameter('Low Cut').set({ plain: 20 });
+  await host.parameter('Low Cut R').set({ plain: 20 });
   await host.parameter('High Cut').set({ plain: 20000 });
+  await host.parameter('High Cut R').set({ plain: 20000 });
   await host.parameter('Definition').set({ plain: 0 });
+  await host.parameter('Definition R').set({ plain: 0 });
   const neutralOn = await run();
   expect(neutralOn[0]!).toBeCloseToAudio(offDefault[0]!);
   expect(neutralOn[1]!).toBeCloseToAudio(offDefault[1]!);
 
   // Active band, cuts and Definition each clearly reshape both voices.
   await host.parameter('EQ Type').set(0); // Peaking
+  await host.parameter('EQ Type R').set(0);
   await host.parameter('EQ Frequency').set({ plain: 1000 });
+  await host.parameter('EQ Frequency R').set({ plain: 1000 });
   await host.parameter('EQ Q').set({ plain: 1.5 });
+  await host.parameter('EQ Q R').set({ plain: 1.5 });
   await host.parameter('EQ Gain').set({ plain: 12 });
+  await host.parameter('EQ Gain R').set({ plain: 12 });
   const boosted = await run();
   expect(change(offDefault[0]!, boosted[0]!)).toBeGreaterThan(0.05);
   expect(change(offDefault[1]!, boosted[1]!)).toBeGreaterThan(0.05);
 
   await host.parameter('EQ Gain').set({ plain: 0 });
+  await host.parameter('EQ Gain R').set({ plain: 0 });
   await host.parameter('Low Cut').set({ plain: 500 });
+  await host.parameter('Low Cut R').set({ plain: 500 });
   const cutLow = await run();
   expect(change(offDefault[0]!, cutLow[0]!)).toBeGreaterThan(0.05);
 
   await host.parameter('Low Cut').set({ plain: 20 });
+  await host.parameter('Low Cut R').set({ plain: 20 });
   await host.parameter('High Cut').set({ plain: 1500 });
+  await host.parameter('High Cut R').set({ plain: 1500 });
   const cutHigh = await run();
   expect(change(offDefault[0]!, cutHigh[0]!)).toBeGreaterThan(0.02);
 
   await host.parameter('High Cut').set({ plain: 20000 });
+  await host.parameter('High Cut R').set({ plain: 20000 });
   await host.parameter('Definition').set({ plain: 10 });
+  await host.parameter('Definition R').set({ plain: 10 });
   const tilted = await run();
   expect(change(offDefault[0]!, tilted[0]!)).toBeGreaterThan(0.05);
 
@@ -305,12 +368,18 @@ test('the input EQ shapes both voices, passes dry when off or neutral, and resta
   const moving = await launchHost();
   await moving.parameter('Double').set(1);
   await moving.parameter('Input EQ').set(1);
+  await moving.parameter('Input EQ R').set(1);
   await moving.parameter('EQ Type').set(0);
+  await moving.parameter('EQ Type R').set(0);
   await moving.parameter('EQ Frequency').set({ plain: 800 });
+  await moving.parameter('EQ Frequency R').set({ plain: 800 });
   await moving.parameter('EQ Gain').set({ plain: 10 });
+  await moving.parameter('EQ Gain R').set({ plain: 10 });
   await moving.process({ inputs: [[input.subarray(0, 4000)]] });
   await moving.parameter('EQ Type').set(0.5); // Low Shelf
+  await moving.parameter('EQ Type R').set(0.5);
   await moving.parameter('Input EQ').set(0);
+  await moving.parameter('Input EQ R').set(0);
   await moving.process({ inputs: [[input.subarray(4000, 4064)]] });
   await moving.reset();
   const restarted = (await moving.process({ inputs: [[input]] })).outputs[0]!;
@@ -318,10 +387,249 @@ test('the input EQ shapes both voices, passes dry when off or neutral, and resta
   const fresh = await launchHost();
   await fresh.parameter('Double').set(1);
   await fresh.parameter('Input EQ').set(0);
+  await fresh.parameter('Input EQ R').set(0);
   await fresh.parameter('EQ Type').set(0.5);
+  await fresh.parameter('EQ Type R').set(0.5);
   await fresh.parameter('EQ Frequency').set({ plain: 800 });
+  await fresh.parameter('EQ Frequency R').set({ plain: 800 });
   await fresh.parameter('EQ Gain').set({ plain: 10 });
+  await fresh.parameter('EQ Gain R').set({ plain: 10 });
   const expected = (await fresh.process({ inputs: [[input]] })).outputs[0]!;
   expect(restarted[0]!).toBeCloseToAudio(expected[0]!);
   expect(restarted[1]!).toBeCloseToAudio(expected[1]!);
+});
+
+test('host automation routes both boost sets independently', async () => {
+  const base = tone();
+  const high = sine(1800, { seconds: 0.5, amplitude: 0.06 });
+  const input = base.map((v, i) => v + high[i]!);
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+  const host = await launchHost();
+  const params = await host.getParameters();
+  const idOf = (title: string) => {
+    const found = params.find((entry) => entry.title === title);
+    expect(found, `missing host parameter ${title}`).toBeDefined();
+    return found!.id;
+  };
+  const ids = {
+    double: idOf('Double'),
+    lOn: idOf('Input Boost'),
+    lType: idOf('Boost Type'),
+    lLevel: idOf('Boost Level'),
+    rOn: idOf('Input Boost R'),
+    rType: idOf('Boost Type R'),
+    rLevel: idOf('Boost Level R'),
+  };
+  expect(new Set(Object.values(ids)).size).toBe(7);
+
+  // Set Double On and Left = T808 12 dB (0.5), Right = Treble Boost 18 dB (0.75) via real host IDs.
+  const asymChanges = [
+    { id: ids.double, value: 1, time: 0 },
+    { id: ids.lOn, value: 1, time: 0 },
+    { id: ids.lType, value: 0.25, time: 0 }, // T808
+    { id: ids.lLevel, value: 0.5, time: 0 }, // 12 dB
+    { id: ids.rOn, value: 1, time: 0 },
+    { id: ids.rType, value: 1, time: 0 }, // Treble Boost
+    { id: ids.rLevel, value: 0.75, time: 0 }, // 18 dB
+  ];
+  await host.reset();
+  const asym = (await host.process({ inputs: [[input]], parameterChanges: asymChanges })).outputs[0]!;
+
+  // Matched symmetric references for Left (T808 12 dB) and Right (Treble Boost 18 dB).
+  const renderSymmetric = async (on: number, type: number, level: number) => {
+    const refHost = await launchHost();
+    const refParams = await refHost.getParameters();
+    const refId = (title: string) => refParams.find((entry) => entry.title === title)!.id;
+    const changes = [
+      { id: refId('Double'), value: 1, time: 0 },
+      { id: refId('Input Boost'), value: on, time: 0 },
+      { id: refId('Boost Type'), value: type, time: 0 },
+      { id: refId('Boost Level'), value: level, time: 0 },
+      { id: refId('Input Boost R'), value: on, time: 0 },
+      { id: refId('Boost Type R'), value: type, time: 0 },
+      { id: refId('Boost Level R'), value: level, time: 0 },
+    ];
+    await refHost.reset();
+    return (await refHost.process({ inputs: [[input]], parameterChanges: changes })).outputs[0]!;
+  };
+
+  const refLeft = await renderSymmetric(1, 0.25, 0.5);
+  const refRight = await renderSymmetric(1, 1, 0.75);
+  expect(change(refLeft[1]!, refRight[1]!)).toBeGreaterThan(0.05);
+  expect(asym[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(asym[1]!).toBeCloseToAudio(refRight[1]!);
+
+  // Automate ONLY Right off while keeping Left at T808 12 dB: Left stays identical, Right matches Off.
+  const rightOffChanges = [
+    { id: ids.rOn, value: 0, time: 0 },
+    { id: ids.rType, value: 0, time: 0 },
+    { id: ids.rLevel, value: 0, time: 0 },
+  ];
+  await host.reset();
+  const afterRightOff = (
+    await host.process({ inputs: [[input]], parameterChanges: rightOffChanges })
+  ).outputs[0]!;
+  const refOff = await renderSymmetric(0, 0, 0);
+  expect(afterRightOff[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(afterRightOff[1]!).toBeCloseToAudio(refOff[1]!);
+  expect(change(afterRightOff[1]!, refRight[1]!)).toBeGreaterThan(0.05);
+});
+
+test('host automation routes both EQ sets independently', async () => {
+  const low = sine(110, { seconds: 0.5, amplitude: 0.12 });
+  const mid = sine(1000, { seconds: 0.5, amplitude: 0.08 });
+  const high = sine(4500, { seconds: 0.5, amplitude: 0.06 });
+  const input = low.map((v, i) => v + mid[i]! + high[i]!);
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+  const host = await launchHost();
+  const params = await host.getParameters();
+  const idOf = (title: string) => {
+    const found = params.find((entry) => entry.title === title);
+    expect(found, `missing host parameter ${title}`).toBeDefined();
+    return found!.id;
+  };
+  const ids = {
+    double: idOf('Double'),
+    lOn: idOf('Input EQ'),
+    lType: idOf('EQ Type'),
+    lFreq: idOf('EQ Frequency'),
+    lQ: idOf('EQ Q'),
+    lGain: idOf('EQ Gain'),
+    lLow: idOf('Low Cut'),
+    lHigh: idOf('High Cut'),
+    lDef: idOf('Definition'),
+    rOn: idOf('Input EQ R'),
+    rType: idOf('EQ Type R'),
+    rFreq: idOf('EQ Frequency R'),
+    rQ: idOf('EQ Q R'),
+    rGain: idOf('EQ Gain R'),
+    rLow: idOf('Low Cut R'),
+    rHigh: idOf('High Cut R'),
+    rDef: idOf('Definition R'),
+  };
+  expect(new Set(Object.values(ids)).size).toBe(17);
+
+  type EqNorm = {
+    on: number;
+    type: number;
+    freq: number;
+    q: number;
+    gain: number;
+    low: number;
+    high: number;
+    def: number;
+  };
+  const leftCfg: EqNorm = {
+    on: 1,
+    type: 0.5, // Low Shelf
+    freq: 0.45,
+    q: 0.4,
+    gain: 0.9, // strong boost
+    low: 0.35,
+    high: 0.85,
+    def: 0.8,
+  };
+  const rightCfg: EqNorm = {
+    on: 1,
+    type: 1.0, // High Shelf
+    freq: 0.72,
+    q: 0.75,
+    gain: 0.1, // strong cut
+    low: 0.1,
+    high: 0.55,
+    def: 0.15,
+  };
+  const rightAlt: EqNorm = {
+    on: 0,
+    type: 0,
+    freq: 0.5,
+    q: 0.5,
+    gain: 0.5,
+    low: 0,
+    high: 1,
+    def: 0.5,
+  };
+
+  const renderSymmetric = async (cfg: EqNorm) => {
+    const refHost = await launchHost();
+    const refParams = await refHost.getParameters();
+    const refId = (title: string) => refParams.find((entry) => entry.title === title)!.id;
+    const changes = [
+      { id: refId('Double'), value: 1, time: 0 },
+      { id: refId('Input EQ'), value: cfg.on, time: 0 },
+      { id: refId('EQ Type'), value: cfg.type, time: 0 },
+      { id: refId('EQ Frequency'), value: cfg.freq, time: 0 },
+      { id: refId('EQ Q'), value: cfg.q, time: 0 },
+      { id: refId('EQ Gain'), value: cfg.gain, time: 0 },
+      { id: refId('Low Cut'), value: cfg.low, time: 0 },
+      { id: refId('High Cut'), value: cfg.high, time: 0 },
+      { id: refId('Definition'), value: cfg.def, time: 0 },
+      { id: refId('Input EQ R'), value: cfg.on, time: 0 },
+      { id: refId('EQ Type R'), value: cfg.type, time: 0 },
+      { id: refId('EQ Frequency R'), value: cfg.freq, time: 0 },
+      { id: refId('EQ Q R'), value: cfg.q, time: 0 },
+      { id: refId('EQ Gain R'), value: cfg.gain, time: 0 },
+      { id: refId('Low Cut R'), value: cfg.low, time: 0 },
+      { id: refId('High Cut R'), value: cfg.high, time: 0 },
+      { id: refId('Definition R'), value: cfg.def, time: 0 },
+    ];
+    await refHost.reset();
+    return (await refHost.process({ inputs: [[input]], parameterChanges: changes })).outputs[0]!;
+  };
+
+  await host.reset();
+  const asym = (
+    await host.process({
+      inputs: [[input]],
+      parameterChanges: [
+        { id: ids.double, value: 1, time: 0 },
+        { id: ids.lOn, value: leftCfg.on, time: 0 },
+        { id: ids.lType, value: leftCfg.type, time: 0 },
+        { id: ids.lFreq, value: leftCfg.freq, time: 0 },
+        { id: ids.lQ, value: leftCfg.q, time: 0 },
+        { id: ids.lGain, value: leftCfg.gain, time: 0 },
+        { id: ids.lLow, value: leftCfg.low, time: 0 },
+        { id: ids.lHigh, value: leftCfg.high, time: 0 },
+        { id: ids.lDef, value: leftCfg.def, time: 0 },
+        { id: ids.rOn, value: rightCfg.on, time: 0 },
+        { id: ids.rType, value: rightCfg.type, time: 0 },
+        { id: ids.rFreq, value: rightCfg.freq, time: 0 },
+        { id: ids.rQ, value: rightCfg.q, time: 0 },
+        { id: ids.rGain, value: rightCfg.gain, time: 0 },
+        { id: ids.rLow, value: rightCfg.low, time: 0 },
+        { id: ids.rHigh, value: rightCfg.high, time: 0 },
+        { id: ids.rDef, value: rightCfg.def, time: 0 },
+      ],
+    })
+  ).outputs[0]!;
+
+  const refLeft = await renderSymmetric(leftCfg);
+  const refRight = await renderSymmetric(rightCfg);
+  const refOff = await renderSymmetric(rightAlt);
+  expect(change(refLeft[1]!, refRight[1]!)).toBeGreaterThan(0.05);
+  expect(asym[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(asym[1]!).toBeCloseToAudio(refRight[1]!);
+
+  // Automate ONLY Right off via host ParamIDs: Left stays identical, Right matches Off.
+  await host.reset();
+  const afterRightOff = (
+    await host.process({
+      inputs: [[input]],
+      parameterChanges: [
+        { id: ids.rOn, value: rightAlt.on, time: 0 },
+        { id: ids.rType, value: rightAlt.type, time: 0 },
+        { id: ids.rFreq, value: rightAlt.freq, time: 0 },
+        { id: ids.rQ, value: rightAlt.q, time: 0 },
+        { id: ids.rGain, value: rightAlt.gain, time: 0 },
+        { id: ids.rLow, value: rightAlt.low, time: 0 },
+        { id: ids.rHigh, value: rightAlt.high, time: 0 },
+        { id: ids.rDef, value: rightAlt.def, time: 0 },
+      ],
+    })
+  ).outputs[0]!;
+  expect(afterRightOff[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(afterRightOff[1]!).toBeCloseToAudio(refOff[1]!);
+  expect(change(afterRightOff[1]!, refRight[1]!)).toBeGreaterThan(0.05);
 });

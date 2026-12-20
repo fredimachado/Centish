@@ -67,6 +67,44 @@ function cut(
   };
 }
 
+const leftInputParameters = {
+  inputBoost: flag('Input Boost'),
+  boostType: {
+    type: 'choice', label: 'Boost Type',
+    default: 'neutral', options: boostOptions,
+  },
+  boostLevel: {
+    type: 'float32', label: 'Boost Level', unit: 'dB',
+    min: 0, max: 24, step: 0.1, default: 12,
+  },
+  inEq: flag('Input EQ'),
+  inEqType: {
+    type: 'choice', label: 'EQ Type',
+    default: neutralInputEq.inEqType, options: inputEqOptions,
+  },
+  inEqFreq: {
+    type: 'float32', label: 'EQ Frequency', unit: 'Hz',
+    min: 20, max: 20000, default: neutralInputEq.inEqFreq,
+    mapping: 'log',
+  },
+  inEqQ: {
+    type: 'float32', label: 'EQ Q',
+    min: 0.1, max: INPUT_EQ_Q_MAX, default: neutralInputEq.inEqQ,
+    mapping: 'log',
+    format: e => e.fixed(e.value, 3), parse: 'default',
+  } satisfies Float32Parameter,
+  inEqGain: {
+    type: 'float32', label: 'EQ Gain', unit: 'dB',
+    min: -12, max: 12, step: 0.1, default: neutralInputEq.inEqGain,
+  },
+  inLowCut: cut('Low Cut', 20, 1000, neutralInputEq.inLowCut),
+  inHighCut: cut('High Cut', 1000, 20000, neutralInputEq.inHighCut),
+  definition: {
+    type: 'float32', label: 'Definition',
+    min: -10, max: 10, step: 0.1, default: neutralInputEq.definition,
+  },
+} as const;
+
 export default defineSoundorConfig({
   plugin: {
     id: 'local.fredi.centish',
@@ -95,13 +133,13 @@ export default defineSoundorConfig({
   // Resizable, drawn larger or smaller with its layout intact: a DAW can resize it
   // and Centish Live's Size list scales it, from three quarters to three times.
   editor: {
-    width: 1000,
-    height: 600,
+    width: 1200,
+    height: 720,
     resizable: true,
-    minWidth: 750,
-    minHeight: 450,
-    maxWidth: 3000,
-    maxHeight: 1800,
+    minWidth: 900,
+    minHeight: 540,
+    maxWidth: 3600,
+    maxHeight: 2160,
   },
   // The same amp in the browser: its Rust crate runs as WebAssembly in an
   // AudioWorklet, and web/inputs.ts lists what can feed it.
@@ -114,7 +152,7 @@ export default defineSoundorConfig({
   // Settings of the amp's front panel: what a preset and an A/B setup hold.
   presets: factoryPresets,
   schema: {
-    version: 3,
+    version: 4,
     types: {
       CompareSide: { enum: ['a', 'b'] },
       // The EQ parameter's option values.
@@ -138,6 +176,9 @@ export default defineSoundorConfig({
         inputBoost: 'boolean', boostType: 'BoostMode', boostLevel: 'float32',
         inEq: 'boolean', inEqType: 'InEqMode', inEqFreq: 'float32', inEqQ: 'float32',
         inEqGain: 'float32', inLowCut: 'float32', inHighCut: 'float32', definition: 'float32',
+        rightInputBoost: 'boolean', rightBoostType: 'BoostMode', rightBoostLevel: 'float32',
+        rightInEq: 'boolean', rightInEqType: 'InEqMode', rightInEqFreq: 'float32', rightInEqQ: 'float32',
+        rightInEqGain: 'float32', rightInLowCut: 'float32', rightInHighCut: 'float32', rightDefinition: 'float32',
         preset: 'SlotPreset?',
       } },
     },
@@ -215,41 +256,18 @@ export default defineSoundorConfig({
           );
         },
       } satisfies Float32Parameter,
-      inputBoost: flag('Input Boost'),
-      boostType: {
-        type: 'choice', label: 'Boost Type',
-        default: 'neutral', options: boostOptions,
-      },
-      boostLevel: {
-        type: 'float32', label: 'Boost Level', unit: 'dB',
-        min: 0, max: 24, step: 0.1, default: 12,
-      },
-      inEq: flag('Input EQ'),
-      inEqType: {
-        type: 'choice', label: 'EQ Type',
-        default: neutralInputEq.inEqType, options: inputEqOptions,
-      },
-      inEqFreq: {
-        type: 'float32', label: 'EQ Frequency', unit: 'Hz',
-        min: 20, max: 20000, default: neutralInputEq.inEqFreq,
-        mapping: 'log',
-      },
-      inEqQ: {
-        type: 'float32', label: 'EQ Q',
-        min: 0.1, max: INPUT_EQ_Q_MAX, default: neutralInputEq.inEqQ,
-        mapping: 'log',
-        format: e => e.fixed(e.value, 3), parse: 'default',
-      } satisfies Float32Parameter,
-      inEqGain: {
-        type: 'float32', label: 'EQ Gain', unit: 'dB',
-        min: -12, max: 12, step: 0.1, default: neutralInputEq.inEqGain,
-      },
-      inLowCut: cut('Low Cut', 20, 1000, neutralInputEq.inLowCut),
-      inHighCut: cut('High Cut', 1000, 20000, neutralInputEq.inHighCut),
-      definition: {
-        type: 'float32', label: 'Definition',
-        min: -10, max: 10, step: 0.1, default: neutralInputEq.definition,
-      },
+      ...leftInputParameters,
+      rightInputBoost: { ...leftInputParameters.inputBoost, label: 'Input Boost R' },
+      rightBoostType: { ...leftInputParameters.boostType, label: 'Boost Type R' },
+      rightBoostLevel: { ...leftInputParameters.boostLevel, label: 'Boost Level R' },
+      rightInEq: { ...leftInputParameters.inEq, label: 'Input EQ R' },
+      rightInEqType: { ...leftInputParameters.inEqType, label: 'EQ Type R' },
+      rightInEqFreq: { ...leftInputParameters.inEqFreq, label: 'EQ Frequency R' },
+      rightInEqQ: { ...leftInputParameters.inEqQ, label: 'EQ Q R' },
+      rightInEqGain: { ...leftInputParameters.inEqGain, label: 'EQ Gain R' },
+      rightInLowCut: { ...leftInputParameters.inLowCut, label: 'Low Cut R' },
+      rightInHighCut: { ...leftInputParameters.inHighCut, label: 'High Cut R' },
+      rightDefinition: { ...leftInputParameters.definition, label: 'Definition R' },
     },
   },
 });

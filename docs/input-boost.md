@@ -1,12 +1,12 @@
 # Input boost: research and reference curves
 
-This is the reference for adding an input boost to Centish. It holds the circuit values, the transfer functions and the numbers a test can check. Researched on 2026-12-20.
+This is the reference for Centish's independent Left and Right input boosts. It holds the circuit values, the transfer functions and the numbers a test can check. Researched on 2026-12-20.
 
 ## What the feature is
 
 A clean boost between the guitar and the first valve, like a pedal set for low drive and high level in front of an amp. Each boost type is the linear frequency response of a known pedal with its drive at minimum, followed by gain. Nothing in the boost clips. The valves after it do the distorting.
 
-Three controls:
+Each side has three controls. The Right host labels add the " R" suffix; the ranges and defaults match Left:
 
 | Parameter | Kind | Range | Default |
 | --- | --- | --- | --- |
@@ -18,11 +18,12 @@ The 24 dB ceiling and the 12 dB default are design choices.
 
 ## Where it goes
 
-After the input gate and before the two amp voices. In `lib/src/processor.rs`, `PluginProcessor::frame` computes `let guitar = self.expander.tick(input, c.threshold);` and hands `guitar` to `amps[0].tick` and to `extra.tick` for the second voice. The boost belongs on `guitar`.
+After the shared input gate, `PluginProcessor::frame` sends the same guitar signal into two independently controlled session-rate boosts. Left feeds the first amp. Right feeds `extra.tick` for Spread before the second amp. The image filter and that voice's Input EQ follow inside the oversampled amp path.
 
-- The expander keeps reading the unboosted guitar, so its threshold does not move with Boost Level.
-- The boost is linear, so one instance at the session's rate feeds both voices. It does not need the oversampled loop in `Amp::tick`.
-- The input meter keeps showing the guitar before the boost.
+- The expander keeps reading the unboosted guitar, so its threshold does not move with either Boost Level.
+- Each voice has its own boost history. Right continues feeding the delay while Double is off; the second amp and its EQ sleep. Only Left is heard until Double returns.
+- The input meter keeps showing the guitar before either boost.
+- Neither boost runs in the oversampled loop. The two sets can have different switches, types and levels.
 
 A full-scale sample stands for 1.5 V at the input jack (`INPUT_VOLTS`). At 24 dB that becomes about 24 V at V1A's grid, far past what a 9 V pedal can swing. That is intended. The boost is an idealised gain and the valve model already handles a grid driven positive.
 
@@ -33,7 +34,7 @@ A full-scale sample stands for 1.5 V at the input jack (`INPUT_VOLTS`). At 24 dB
 3. **Peak at 0 dB.** Each curve is scaled so its highest point is 0 dB. Boost Level then adds 0 to 24 dB on top. The raw circuit gains differ a lot between pedals, and this keeps the types comparable at one Boost Level. The raw gain of each circuit is listed so the scaling can be changed later.
 4. **Ideal op-amps.** All responses below come from nodal analysis of the schematic values. Nobody has measured a real pedal against them.
 
-`lib/src/filters.rs` has second-order sections only. The recipes below use first-order sections, so the boost needs a first-order filter added, or its own small module.
+`lib/src/boost.rs` implements these recipes with first-order sections, using `lib/src/one_pole.rs` for the pole histories.
 
 At the session's rate the bilinear transform bends the top of the band. A first-order low-pass at 868 Hz built that way at 44.1 kHz sits about 0.4 dB under the analog curve at 5 kHz and 1.7 dB under at 10 kHz. The curves are already 8 to 16 dB down there, so a test tolerance of 0.5 dB from 50 Hz to 5 kHz and 2 dB up to 10 kHz is reasonable. AC Boost's cascade is a fit, so allow it 1 dB against its table or test it against the cascade itself. Higher session rates track the analog curve more closely.
 
@@ -216,14 +217,15 @@ The passband is already at 0 dB, so no scaling is needed. Boost Level supplies t
 - With a guitar plugged straight in, the pedal's 12 kΩ input loads the pickup and softens the highs. That interaction is not modelled. This curve is the pedal driven from a buffer, which the source describes as bright and thin.
 - Common capacitor swaps lower the corner. 10 nF gives about 1.3 kHz, 47 nF about 280 Hz and 100 nF about 130 Hz.
 
-## Fitting it into Centish
+## Integration in Centish
 
-- **Parameters.** Add the three to `soundor.config.ts` beside the front-panel controls. They shape the tone, so presets hold them. That also means new members in `CompareSnapshot` and values in `factory-presets.ts`. The existing factory presets keep the boost off.
-- **Saved sessions.** A session saved before this feature loads with the boost off and sounds as it did.
-- **Smoothing.** `Controls::slide` already eases switches and levels over 6 ms. The boost's on/off and level can ride on it. Changing Boost Type swaps filter coefficients, so crossfade or ramp it to avoid a click.
-- **Realtime.** No allocation in `process`, including while the controls move. `lib/tests/realtime.rs` checks this for the rest of the amp.
-- **Off means untouched.** With Input Boost off, the output matches the build before this feature.
-- **Tests.** The Rust tests check circuit pieces against their analog responses. Do the same here. Probe the boost alone with sines at the frequencies in the tables above and compare, at several session rates from 32 to 192 kHz.
+- **Parameters.** Left keeps `inputBoost`, `boostType` and `boostLevel`, with host labels Input Boost, Boost Type and Boost Level. Right uses `rightInputBoost`, `rightBoostType` and `rightBoostLevel`, labelled Input Boost R, Boost Type R and Boost Level R. Each side starts Off, Neutral, 12 dB. Presets, both A/B setups and saved amp state include both sets; all seven factory presets keep both boosts off.
+- **Editing and copying.** The Input page's L | R selector chooses the set you edit. Right remains editable with Double off. Copy L → R and Copy R → L copy all eleven Input values, including the EQ, as one undoable edit. Reset restores both sets in the current A/B setup, regardless of the editing selection.
+- **Saved sessions and presets.** Old documents copy their saved Left Input values into missing Right values on load, separately for each A/B setup. Existing Right values survive, including Off and zero. Existing host automation lanes subsequently control Left; they are not automatically duplicated to Right. Documents predating the boost take its Off default.
+- **Smoothing.** Each side has its own 6 ms control smoothing for on/off mix, level and voicing weights. All voicing curves share that side's running input history while its boost is active, and type changes crossfade those outputs.
+- **Off and realtime.** Once a side's mix reaches zero, it clears its boost histories once and returns the unboosted guitar without cascade work. The allocation tests cover processing and reset, including moving controls on both sides. The boost response tests compare the circuit recipes at session rates from 32 to 192 kHz.
+
+The [processing-cost comparison](tone.md#cost-of-independent-input-settings) measures the cost of the independent paths, including maintaining Right history while Double sleeps.
 
 ### Source resistance, not part of this work
 
