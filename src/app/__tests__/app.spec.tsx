@@ -174,6 +174,18 @@ test('every control of the editor records its edit for undo, once', async () => 
     ['Cab', () => user.click(screen.getByRole('togglebutton', { name: 'Cab' }))],
     ['EQ', () => user.click(within(screen.getByRole('radiogroup', { name: 'EQ' })).getByRole('radio', { name: 'Out' }))],
     ['Oversampling', () => user.click(screen.getByRole('radio', { name: '16x' }))],
+    ['Input Boost', async () => {
+      await user.click(within(screen.getByRole('radiogroup', { name: 'Lower panel' })).getByRole('radio', { name: 'Input' }));
+      await user.click(screen.getByRole('togglebutton', { name: 'Input Boost' }));
+    }],
+    ['Boost Type', async () => {
+      await user.click(screen.getByRole('combobox', { name: 'Boost Type' }));
+      await user.click(within(screen.getByRole('menu', { name: 'Boost Type' })).getByRole('menuitem', { name: 'T808' }));
+    }],
+    ['Boost Level', async () => {
+      screen.getByRole('adjustable', { name: 'Boost Level' }).focus();
+      await user.keyboard('{ArrowUp}{ArrowUp}');
+    }],
   ];
   const snapshots = [all.map(parameter => parameter.get())];
   for (const [label, edit] of edits) {
@@ -395,4 +407,306 @@ test('the gate light follows gain only while Gate is enabled', async () => {
   expect(screen.getByRole('adjustable', { name: 'Input' }).accessibility.value?.text).toBe('3.0 dB');
   publishStream('gateGain', 0.8);
   expect(light().accessibility.label).toBe('Gate open');
+});
+
+const lowerPanel = () => screen.getByRole('radiogroup', { name: 'Lower panel' });
+const pageRadio = (name: 'Amp' | 'Input') => within(lowerPanel()).getByRole('radio', { name });
+
+test('the lower panel starts on Amp and shows one page at a time', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+
+  expect(pageRadio('Amp').accessibility.state?.checked).toBe(true);
+  expect(pageRadio('Input').accessibility.state?.checked).toBe(false);
+  expect(screen.getByRole('togglebutton', { name: 'Lead' })).toBeDefined();
+  expect(screen.getByRole('adjustable', { name: 'EQ 80' })).toBeDefined();
+  expect(screen.queryByRole('togglebutton', { name: 'Input Boost' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: 'Boost Type' })).toBeNull();
+  expect(screen.queryByRole('adjustable', { name: 'Boost Level' })).toBeNull();
+
+  await user.click(pageRadio('Input'));
+  expect(pageRadio('Input').accessibility.state?.checked).toBe(true);
+  expect(pageRadio('Amp').accessibility.state?.checked).toBe(false);
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' })).toBeDefined();
+  expect(screen.getByRole('combobox', { name: 'Boost Type' })).toBeDefined();
+  expect(screen.getByRole('adjustable', { name: 'Boost Level' })).toBeDefined();
+  expect(screen.queryByRole('togglebutton', { name: 'Lead' })).toBeNull();
+  expect(screen.queryByRole('adjustable', { name: 'EQ 80' })).toBeNull();
+
+  await user.click(pageRadio('Amp'));
+  expect(pageRadio('Amp').accessibility.state?.checked).toBe(true);
+  expect(screen.getByRole('togglebutton', { name: 'Lead' })).toBeDefined();
+  expect(screen.queryByRole('togglebutton', { name: 'Input Boost' })).toBeNull();
+});
+
+test('page changes do not edit the amp or its history', async () => {
+  const first = await render(<App />);
+  const user = userEvent.setup();
+  const snapshot = () => ({
+    values: all.map(parameter => parameter.get()),
+    compareSide: state.compareSide.get(),
+    compareOther: state.compareOther.get(),
+    preset: presets.getSnapshot(),
+    canUndo: history.canUndo(),
+    canRedo: history.canRedo(),
+  });
+  const before = snapshot();
+
+  await user.click(pageRadio('Input'));
+  await user.click(pageRadio('Input'));
+  pageRadio('Input').focus();
+  await user.keyboard('{ArrowUp}');
+  expect(pageRadio('Amp').accessibility.state?.checked).toBe(true);
+  await user.keyboard('{ArrowDown}');
+  expect(pageRadio('Input').accessibility.state?.checked).toBe(true);
+  expect(snapshot()).toEqual(before);
+
+  // Remounting an editor starts on Amp.
+  await first.unmount();
+  await render(<App />);
+  expect(pageRadio('Amp').accessibility.state?.checked).toBe(true);
+});
+
+test('Input exposes the boost switch, five types and dB level', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+
+  const toggle = screen.getByRole('togglebutton', { name: 'Input Boost' });
+  const combo = screen.getByRole('combobox', { name: 'Boost Type' });
+  const level = screen.getByRole('adjustable', { name: 'Boost Level' });
+  expect(toggle.accessibility.state?.checked).toBe(false);
+  expect(combo.accessibility.value?.text).toBe('Neutral');
+  expect(level.accessibility.value?.text).toBe('12.0 dB');
+
+  const expected = [
+    ['neutral', 'Neutral'],
+    ['t808', 'T808'],
+    ['superOd', 'Super OD'],
+    ['acBoost', 'AC Boost'],
+    ['trebleBoost', 'Treble Boost'],
+  ] as const;
+
+  await user.click(combo);
+  const menu = screen.getByRole('menu', { name: 'Boost Type' });
+  const items = within(menu).getAllByRole('menuitem');
+  expect(items.map(item => item.accessibility.label)).toEqual(expected.map(([, label]) => label));
+  await user.keyboard('{Escape}');
+
+  for (const [value, label] of expected) {
+    await user.click(combo);
+    await user.click(within(screen.getByRole('menu', { name: 'Boost Type' })).getByRole('menuitem', { name: label }));
+    expect(parameters.boostType.get()).toBe(value);
+    expect(combo.accessibility.value?.text).toBe(label);
+  }
+
+  await user.click(toggle);
+  expect(parameters.inputBoost.get()).toBe(true);
+  expect(toggle.accessibility.state?.checked).toBe(true);
+});
+
+test('the boost can be set while off and follows automation while hidden', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+
+  // Editable while off.
+  expect(parameters.inputBoost.get()).toBe(false);
+  await user.click(screen.getByRole('combobox', { name: 'Boost Type' }));
+  await user.click(within(screen.getByRole('menu', { name: 'Boost Type' })).getByRole('menuitem', { name: 'T808' }));
+  const level = screen.getByRole('adjustable', { name: 'Boost Level' });
+  level.focus();
+  await user.keyboard('{ArrowUp}');
+  expect(parameters.inputBoost.get()).toBe(false);
+  expect(parameters.boostType.get()).toBe('t808');
+  expect(parameters.boostLevel.get()).toBeGreaterThan(12);
+
+  await user.click(screen.getByRole('togglebutton', { name: 'Input Boost' }));
+  expect(parameters.inputBoost.get()).toBe(true);
+
+  // Automate while Input is unmounted, then return.
+  await user.click(pageRadio('Amp'));
+  testParameters.set('inputBoost', false);
+  testParameters.set('boostType', 'acBoost');
+  testParameters.set('boostLevel', 17.3);
+
+  await user.click(pageRadio('Input'));
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' }).accessibility.state?.checked).toBe(false);
+  expect(screen.getByRole('combobox', { name: 'Boost Type' }).accessibility.value?.text).toBe('AC Boost');
+  expect(screen.getByRole('adjustable', { name: 'Boost Level' }).accessibility.value?.text).toBe('17.3 dB');
+});
+
+test('the boost list cancels without changing the type', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+
+  const combo = screen.getByRole('combobox', { name: 'Boost Type' });
+  combo.focus();
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('menu', { name: 'Boost Type' })).toBeDefined();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('menu', { name: 'Boost Type' })).toBeNull();
+  expect(combo).toHaveFocus();
+  expect(parameters.boostType.get()).toBe('neutral');
+  expect(history.canUndo()).toBe(false);
+
+  // Choosing the already-selected option creates no history entry.
+  await user.click(combo);
+  await user.click(within(screen.getByRole('menu', { name: 'Boost Type' })).getByRole('menuitem', { name: 'Neutral' }));
+  expect(parameters.boostType.get()).toBe('neutral');
+  expect(history.canUndo()).toBe(false);
+});
+
+test('the lower panel supports keyboard navigation and level reset', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+
+  // Tab from Output reaches the Lower panel selector.
+  screen.getByRole('adjustable', { name: 'Output' }).focus();
+  await user.tab();
+  expect(pageRadio('Amp')).toHaveFocus();
+
+  // ArrowDown moves to Input and keeps focus on the mounted radio.
+  await user.keyboard('{ArrowDown}');
+  expect(pageRadio('Input')).toHaveFocus();
+  expect(pageRadio('Input').accessibility.state?.checked).toBe(true);
+
+  // Tab through the three Input controls.
+  await user.tab();
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(parameters.inputBoost.get()).toBe(true);
+
+  await user.tab();
+  expect(screen.getByRole('combobox', { name: 'Boost Type' })).toHaveFocus();
+  await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+  expect(parameters.boostType.get()).toBe('t808');
+
+  await user.tab();
+  const level = screen.getByRole('adjustable', { name: 'Boost Level' });
+  expect(level).toHaveFocus();
+  await user.keyboard('{ArrowUp}{ArrowUp}');
+  expect(parameters.boostLevel.get()).toBeGreaterThan(12);
+  await user.keyboard('{Home}');
+  expect(parameters.boostLevel.get()).toBe(12);
+  expect(level.accessibility.value?.text).toBe('12.0 dB');
+
+  // Switching back to Amp keeps focus on the Amp radio.
+  pageRadio('Input').focus();
+  await user.keyboard('{ArrowUp}');
+  expect(pageRadio('Amp')).toHaveFocus();
+});
+
+test('boost edits are individually undoable and a level gesture is one edit', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  await render(<App />);
+  const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+
+  await user.click(screen.getByRole('togglebutton', { name: 'Input Boost' }));
+  expect(history.undoLabel()).toBe('Change Input Boost');
+
+  await user.click(screen.getByRole('combobox', { name: 'Boost Type' }));
+  await user.click(within(screen.getByRole('menu', { name: 'Boost Type' })).getByRole('menuitem', { name: 'Super OD' }));
+  expect(history.undoLabel()).toBe('Change Boost Type');
+
+  const level = screen.getByRole('adjustable', { name: 'Boost Level' });
+  level.focus();
+  await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}');
+  await advanceTime(300);
+  const raised = parameters.boostLevel.get();
+  expect(raised).toBeGreaterThan(12);
+  expect(history.undoLabel()).toBe('Change Boost Level');
+
+  await user.keyboard('{Home}');
+  await advanceTime(300);
+  expect(parameters.boostLevel.get()).toBe(12);
+  expect(history.undoLabel()).toBe('Change Boost Level');
+
+  // Undo walks back through each edit one by one.
+  history.undo();
+  expect(parameters.boostLevel.get()).toBe(raised);
+  history.undo();
+  expect(parameters.boostLevel.get()).toBe(12);
+  history.undo();
+  expect(parameters.boostType.get()).toBe('neutral');
+  history.undo();
+  expect(parameters.inputBoost.get()).toBe(false);
+  expect(history.canUndo()).toBe(false);
+
+  // Redo replays them cleanly.
+  history.redo();
+  expect(parameters.inputBoost.get()).toBe(true);
+  history.redo();
+  expect(parameters.boostType.get()).toBe('superOd');
+  history.redo();
+  expect(parameters.boostLevel.get()).toBe(raised);
+  history.redo();
+  expect(parameters.boostLevel.get()).toBe(12);
+
+  // Leaving the Input page mid-edit does not leave an open gesture blocking later edits/undo.
+  level.focus();
+  await user.keyboard('{ArrowUp}');
+  const nudged = parameters.boostLevel.get();
+  await user.click(pageRadio('Amp'));
+  await advanceTime(300);
+  await user.click(pageRadio('Input'));
+  await user.click(screen.getByRole('togglebutton', { name: 'Input Boost' }));
+  expect(history.undoLabel()).toBe('Change Input Boost');
+  history.undo();
+  expect(parameters.inputBoost.get()).toBe(true);
+  expect(parameters.boostLevel.get()).toBe(nudged);
+});
+
+test('the Input page follows presets A/B and Reset', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+  await user.click(pageRadio('Input'));
+
+  const compare = screen.getByRole('radiogroup', { name: 'Compare A/B' });
+  await user.click(screen.getByRole('togglebutton', { name: 'Input Boost' }));
+  await user.click(screen.getByRole('combobox', { name: 'Boost Type' }));
+  await user.click(within(screen.getByRole('menu', { name: 'Boost Type' })).getByRole('menuitem', { name: 'T808' }));
+  testParameters.set('boostLevel', 17.3);
+
+  await user.click(within(compare).getByRole('radio', { name: 'B' }));
+  await user.click(screen.getByRole('togglebutton', { name: 'Input Boost' }));
+  await user.click(screen.getByRole('combobox', { name: 'Boost Type' }));
+  await user.click(within(screen.getByRole('menu', { name: 'Boost Type' })).getByRole('menuitem', { name: 'Treble Boost' }));
+  testParameters.set('boostLevel', 0);
+
+  await user.click(within(compare).getByRole('radio', { name: 'A' }));
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' }).accessibility.state?.checked).toBe(true);
+  expect(screen.getByRole('combobox', { name: 'Boost Type' }).accessibility.value?.text).toBe('T808');
+  expect(screen.getByRole('adjustable', { name: 'Boost Level' }).accessibility.value?.text).toBe('17.3 dB');
+
+  await user.click(button('Copy A to B'));
+  await user.click(within(compare).getByRole('radio', { name: 'B' }));
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' }).accessibility.state?.checked).toBe(true);
+  expect(screen.getByRole('combobox', { name: 'Boost Type' }).accessibility.value?.text).toBe('T808');
+  expect(screen.getByRole('adjustable', { name: 'Boost Level' }).accessibility.value?.text).toBe('17.3 dB');
+
+  // Undo switch and copy: B returns to Off / Treble Boost / 0.0 dB.
+  await user.click(button('Undo'));
+  await user.click(button('Undo'));
+  await user.click(within(compare).getByRole('radio', { name: 'B' }));
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' }).accessibility.state?.checked).toBe(false);
+  expect(screen.getByRole('combobox', { name: 'Boost Type' }).accessibility.value?.text).toBe('Treble Boost');
+  expect(screen.getByRole('adjustable', { name: 'Boost Level' }).accessibility.value?.text).toBe('0.0 dB');
+
+  // Loading a factory preset restores Off / Neutral / 12.0 dB.
+  await user.click(button('Next preset'));
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' }).accessibility.state?.checked).toBe(false);
+  expect(screen.getByRole('combobox', { name: 'Boost Type' }).accessibility.value?.text).toBe('Neutral');
+  expect(screen.getByRole('adjustable', { name: 'Boost Level' }).accessibility.value?.text).toBe('12.0 dB');
+
+  // Reset restores Off / Neutral / 12.0 dB as well.
+  await user.click(screen.getByRole('togglebutton', { name: 'Input Boost' }));
+  testParameters.set('boostLevel', 22);
+  await user.click(button('Reset'));
+  expect(screen.getByRole('togglebutton', { name: 'Input Boost' }).accessibility.state?.checked).toBe(false);
+  expect(screen.getByRole('combobox', { name: 'Boost Type' }).accessibility.value?.text).toBe('Neutral');
+  expect(screen.getByRole('adjustable', { name: 'Boost Level' }).accessibility.value?.text).toBe('12.0 dB');
 });

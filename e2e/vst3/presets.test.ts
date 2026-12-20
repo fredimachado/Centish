@@ -111,6 +111,10 @@ test('a saved session brings back both setups, the side showing and each preset'
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(1);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(4.5);
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
+  await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('4.5 dB');
   expect(change(b, await sound(plugin))).toBeLessThan(1e-3);
   await plugin.getByRole('radio', { name: 'A', exact: true }).click();
   await expect(presetMenu(plugin, 'Clean Rhythm, modified')).toBeVisible();
@@ -118,6 +122,8 @@ test('a saved session brings back both setups, the side showing and each preset'
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(1);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0.25);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(17.3);
+  await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('T808');
+  await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('17.3 dB');
   expect(change(a, await sound(plugin))).toBeLessThan(1e-3);
   // Undo history is not saved: the switch is the only step.
   await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
@@ -171,6 +177,10 @@ test('a 0.8.0 session restores B and the edited A behind it', async () => {
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(12);
+  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
+  await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Neutral');
+  await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('12.0 dB');
   const b = await sound(plugin);
   expect(rms(b)).toBeGreaterThan(0.005);
 
@@ -188,6 +198,8 @@ test('a 0.8.0 session restores B and the edited A behind it', async () => {
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(12);
+  await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Neutral');
+  await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('12.0 dB');
   const a = await sound(plugin);
   expect(rms(a)).toBeGreaterThan(0.005);
   expect(change(a, b)).toBeGreaterThan(0.1);

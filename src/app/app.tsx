@@ -1,7 +1,7 @@
-import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Slider, Toggle } from '@soundor/components';
+import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Select, Slider, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
 import { Image, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
-import { useEffect } from 'react';
+import { useEffect, useState, type JSX } from 'react';
 import { streams } from 'soundor:native';
 import { parameters as p } from 'soundor:parameters';
 import { root, type KeyboardEvent } from 'soundor:ui';
@@ -9,6 +9,13 @@ import { root, type KeyboardEvent } from 'soundor:ui';
 import mark from '../../assets/centish-mark.svg';
 import { onHistoryKey } from './shortcuts';
 import { Toolbar } from './toolbar';
+
+type PanelPage = 'amp' | 'input';
+
+const panelPages = [
+  { value: 'amp', label: 'Amp' },
+  { value: 'input', label: 'Input' },
+] as const satisfies readonly { value: PanelPage; label: string }[];
 
 // The preamp's front panel in signal order, between Centish's own trims.
 const dials = [p.volume, p.treble, p.bass, p.mid, p.leadDrive, p.leadMaster, p.master];
@@ -79,6 +86,65 @@ function Trim({ parameter }: { parameter: typeof p.input | typeof p.gate | typeo
   );
 }
 
+function AmpPage(): JSX.Element {
+  return (
+    <>
+      {/* The switches spread over the faders' height, so both titles line up. */}
+      <ControlGroup title="Switches" direction="column" gap={18}>
+        {switches.map(parameter => (
+          <Toggle key={parameter.info.id} parameter={parameter}
+            color={parameter === p.lead ? 'coral' : 'lime'} style={styles.switch} />
+        ))}
+      </ControlGroup>
+      <View style={styles.panelRule} />
+      <ControlGroup title="Graphic EQ" gap={36} styles={{ content: { alignItems: 'center' } }}>
+        <SegmentedControl parameter={p.eq} style={{ alignSelf: 'center' }} />
+        <View style={styles.faders}>
+          {bands.map(({ parameter, label }) => (
+            <Fader key={parameter.info.id} parameter={parameter} size="sm" length={132}
+              origin={0} label={label} accessibilityLabel={parameter.info.label} />
+          ))}
+          <Text style={styles.hertz} accessible={false}>Hz</Text>
+        </View>
+      </ControlGroup>
+    </>
+  );
+}
+
+function InputPage(): JSX.Element {
+  return (
+    <View style={styles.inputPage}>
+      <View style={styles.boostGroup}>
+        <Toggle parameter={p.inputBoost} color="lime" style={styles.switch} />
+        <Select parameter={p.boostType} width={160} />
+        <Knob parameter={p.boostLevel} size="md" resetOnHome />
+      </View>
+    </View>
+  );
+}
+
+function LowerPanel(): JSX.Element {
+  const [page, setPage] = useState<PanelPage>('amp');
+  return (
+    <View style={styles.panel}>
+      <View style={styles.pageRail}>
+        <SegmentedControl<PanelPage>
+          label="Lower panel"
+          size="sm"
+          options={panelPages}
+          value={page}
+          onChange={setPage}
+          styles={{
+            root: styles.pageSelector,
+            segment: styles.pageSegment,
+          }}
+        />
+      </View>
+      {page === 'amp' ? <AmpPage /> : <InputPage />}
+    </View>
+  );
+}
+
 export function App() {
   // On the view's root, so the keys reach it with nothing focused as well.
   useEffect(() => {
@@ -113,26 +179,7 @@ export function App() {
           <View style={styles.knobRule} />
           <Trim parameter={p.output} />
         </View>
-        <View style={styles.panel}>
-          {/* The switches spread over the faders' height, so both titles line up. */}
-          <ControlGroup title="Switches" direction="column" gap={18}>
-            {switches.map(parameter => (
-              <Toggle key={parameter.info.id} parameter={parameter}
-                color={parameter === p.lead ? 'coral' : 'lime'} style={styles.switch} />
-            ))}
-          </ControlGroup>
-          <View style={styles.panelRule} />
-          <ControlGroup title="Graphic EQ" gap={36} styles={{ content: { alignItems: 'center' } }}>
-            <SegmentedControl parameter={p.eq} style={{ alignSelf: 'center' }} />
-            <View style={styles.faders}>
-              {bands.map(({ parameter, label }) => (
-                <Fader key={parameter.info.id} parameter={parameter} size="sm" length={132}
-                  origin={0} label={label} accessibilityLabel={parameter.info.label} />
-              ))}
-              <Text style={styles.hertz} accessible={false}>Hz</Text>
-            </View>
-          </ControlGroup>
-        </View>
+        <LowerPanel />
         <View style={styles.strip}>
           <Meter input />
           <Meter input={false} />
@@ -177,7 +224,12 @@ const styles = StyleSheet.create({
   knobRule: { width: 1, height: 104, marginHorizontal: 6, backgroundColor: '#c5ccba' },
   dial: { flex: 1, alignItems: 'center' },
   panel: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 36,
-    borderTopWidth: 1, borderColor: '#c5ccba' },
+    borderTopWidth: 1, borderColor: '#c5ccba', position: 'relative' },
+  pageRail: { position: 'absolute', left: 18, top: 0, bottom: 0, justifyContent: 'center', zIndex: 1 },
+  pageSelector: { width: 84, flexDirection: 'column' },
+  pageSegment: { width: '100%' },
+  inputPage: { flex: 1, flexDirection: 'row', alignItems: 'center', marginLeft: 122, paddingRight: 20, gap: 20 },
+  boostGroup: { width: 160, alignItems: 'center', gap: 14 },
   switch: { width: 160, justifyContent: 'flex-start' },
   panelRule: { width: 1, height: 180, backgroundColor: '#c5ccba' },
   faders: { flexDirection: 'row', alignItems: 'flex-end', gap: 14 },

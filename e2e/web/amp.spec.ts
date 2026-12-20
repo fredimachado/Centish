@@ -278,6 +278,18 @@ test('Save keeps the panel as a user preset, which the menu lists after a reload
   await expect(presetMenu(page, 'Clean Rhythm, modified')).toBeVisible();
   const edited = await panel(page);
 
+  // Also set non-default boost values on the Input page before saving.
+  const lower = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
+  await lower.getByRole('radio', { name: 'Input', exact: true }).click();
+  await page.getByRole('button', { name: 'Input Boost', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Boost Type', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Super OD', exact: true }).click();
+  const boostLevel = page.getByRole('slider', { name: 'Boost Level', exact: true });
+  await boostLevel.focus();
+  await page.keyboard.press('ArrowUp');
+  const savedLevel = (await boostLevel.getAttribute('aria-valuetext'))!;
+  expect(savedLevel).not.toBe('12.0 dB');
+
   await page.getByRole('button', { name: 'Save preset', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Save preset', exact: true });
   await expect(dialog).toBeVisible();
@@ -290,7 +302,7 @@ test('Save keeps the panel as a user preset, which the menu lists after a reload
   await expect(presetMenu(page, 'Web Tone')).toBeVisible();
 
   // The browser keeps it (IndexedDB): after a reload, the menu lists it, and
-  // it loads. Which preset the restored session shows does not matter here.
+  // it loads both the Amp page and the Input page boost settings.
   await page.reload();
   await page.getByRole('button', { name: /^Preset menu: / }).click();
   await page.getByRole('menuitem', { name: 'Default', exact: true }).click();
@@ -299,4 +311,57 @@ test('Save keeps the panel as a user preset, which the menu lists after a reload
   await page.getByRole('menuitem', { name: 'Web Tone', exact: true }).click();
   await expect(presetMenu(page, 'Web Tone')).toBeVisible();
   expect(await panel(page)).toEqual(edited);
+
+  await page.getByRole('radiogroup', { name: 'Lower panel', exact: true }).getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Input Boost', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('combobox', { name: 'Boost Type', exact: true })).toContainText('Super OD');
+  await expect(page.getByRole('slider', { name: 'Boost Level', exact: true })).toHaveAttribute('aria-valuetext', savedLevel);
+});
+
+test('the Input page retains the boost through presets and A/B', async ({ page }) => {
+  await page.goto('./');
+  const lower = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
+  const compare = page.getByRole('radiogroup', { name: 'Compare A/B', exact: true });
+  await expect(lower.getByRole('radio', { name: 'Amp', exact: true })).toHaveAttribute('aria-checked', 'true');
+
+  await lower.getByRole('radio', { name: 'Input', exact: true }).click();
+  await expect(lower.getByRole('radio', { name: 'Input', exact: true })).toHaveAttribute('aria-checked', 'true');
+  const toggle = page.getByRole('button', { name: 'Input Boost', exact: true });
+  const type = page.getByRole('combobox', { name: 'Boost Type', exact: true });
+  const level = page.getByRole('slider', { name: 'Boost Level', exact: true });
+
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(type).toContainText('Neutral');
+  await expect(level).toHaveAttribute('aria-valuetext', '12.0 dB');
+
+  // Edit all three controls on A.
+  await toggle.click();
+  await type.click();
+  await page.getByRole('menuitem', { name: 'T808', exact: true }).click();
+  await level.focus();
+  await page.keyboard.press('ArrowUp');
+  const editedLevel = (await level.getAttribute('aria-valuetext'))!;
+  expect(editedLevel).not.toBe('12.0 dB');
+
+  // Switch to B (starts as A), then load Clean Rhythm (resets boost to Off / Neutral / 12.0 dB).
+  await compare.getByRole('radio', { name: 'B', exact: true }).click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(type).toContainText('T808');
+  await expect(level).toHaveAttribute('aria-valuetext', editedLevel);
+
+  await page.getByRole('button', { name: 'Next preset', exact: true }).click();
+  await expect(presetMenu(page, 'Clean Rhythm')).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(type).toContainText('Neutral');
+  await expect(level).toHaveAttribute('aria-valuetext', '12.0 dB');
+
+  // Return to A and verify the edited boost is still intact.
+  await compare.getByRole('radio', { name: 'A', exact: true }).click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(type).toContainText('T808');
+  await expect(level).toHaveAttribute('aria-valuetext', editedLevel);
+
+  // Switch back to Amp and confirm the Amp page controls are back.
+  await lower.getByRole('radio', { name: 'Amp', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Lead', exact: true })).toBeVisible();
 });
