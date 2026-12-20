@@ -587,98 +587,128 @@ test('input EQ belongs to every factory panel and Reset', () => {
 test('input EQ survives switch, copy, undo and redo', () => {
   const crunch = preset('crunch');
   const lead = preset('lead');
+  const eqA = {
+    inEq: true,
+    inEqType: 'peaking',
+    inEqFreq: 800,
+    inEqQ: Math.fround(1.8),
+    inEqGain: Math.fround(6.2),
+    inLowCut: 300,
+    inHighCut: 7000,
+    definition: Math.fround(4.5),
+  } as const;
+  const eqB = {
+    inEq: false,
+    inEqType: 'lowShelf',
+    inEqFreq: 250,
+    inEqQ: Math.fround(0.5),
+    inEqGain: Math.fround(-5.4),
+    inLowCut: 85,
+    inHighCut: 4500,
+    definition: Math.fround(-6.1),
+  } as const;
+  const expectedA = { ...eqA, preset: { source: 'factory', id: 'crunch' } as const };
+  const expectedB = { ...eqB, preset: { source: 'factory', id: 'lead' } as const };
+
+  function expectActiveEq(expected: typeof expectedA | typeof expectedB) {
+    expect(selection()).toMatchObject({ selected: expected.preset, modified: true });
+    expect(parameters.inEq.get()).toBe(expected.inEq);
+    expect(parameters.inEqType.get()).toBe(expected.inEqType);
+    expect(parameters.inEqFreq.get()).toBe(expected.inEqFreq);
+    expect(parameters.inEqQ.get()).toBe(expected.inEqQ);
+    expect(parameters.inEqGain.get()).toBe(expected.inEqGain);
+    expect(parameters.inLowCut.get()).toBe(expected.inLowCut);
+    expect(parameters.inHighCut.get()).toBe(expected.inHighCut);
+    expect(parameters.definition.get()).toBe(expected.definition);
+  }
+
   loadPreset(crunch.entry);
   parameters.inputBoost.set(true);
   parameters.boostType.set('t808');
   parameters.boostLevel.set(15.5);
-  parameters.inEq.set(true);
-  parameters.inEqType.set('peaking');
-  parameters.inEqFreq.set(800);
-  parameters.inEqQ.set(1.8);
-  parameters.inEqGain.set(6.2);
-  parameters.inLowCut.set(300);
-  parameters.inHighCut.set(7000);
-  parameters.definition.set(4.5);
+  parameters.inEq.set(eqA.inEq);
+  parameters.inEqType.set(eqA.inEqType);
+  parameters.inEqFreq.set(eqA.inEqFreq);
+  parameters.inEqQ.set(eqA.inEqQ);
+  parameters.inEqGain.set(eqA.inEqGain);
+  parameters.inLowCut.set(eqA.inLowCut);
+  parameters.inHighCut.set(eqA.inHighCut);
+  parameters.definition.set(eqA.definition);
 
-  // First switch copies A to B.
+  // First switch copies A to B without altering any of the eight values.
   switchCompare('b');
-  expect(parameters.inEq.get()).toBe(true);
-  expect(parameters.inEqFreq.get()).toBe(800);
-  expect(parameters.inEqQ.get()).toBe(Math.fround(1.8));
-  expect(parameters.inEqGain.get()).toBe(Math.fround(6.2));
-  expect(parameters.inLowCut.get()).toBe(300);
-  expect(parameters.inHighCut.get()).toBe(7000);
-  expect(parameters.definition.get()).toBe(Math.fround(4.5));
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
 
   // B has distinct preset, boost and disabled EQ with deliberately stored non-neutral settings.
   loadPreset(lead.entry);
   parameters.inputBoost.set(false);
   parameters.boostType.set('trebleBoost');
   parameters.boostLevel.set(0);
-  parameters.inEq.set(false);
-  parameters.inEqType.set('lowShelf');
-  parameters.inEqFreq.set(250);
-  parameters.inEqQ.set(0.5);
-  parameters.inEqGain.set(-5.4);
-  parameters.inLowCut.set(85);
-  parameters.inHighCut.set(4500);
-  parameters.definition.set(-6.1);
-  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
+  parameters.inEq.set(eqB.inEq);
+  parameters.inEqType.set(eqB.inEqType);
+  parameters.inEqFreq.set(eqB.inEqFreq);
+  parameters.inEqQ.set(eqB.inEqQ);
+  parameters.inEqGain.set(eqB.inEqGain);
+  parameters.inLowCut.set(eqB.inLowCut);
+  parameters.inHighCut.set(eqB.inHighCut);
+  parameters.definition.set(eqB.definition);
+  expectActiveEq(expectedB);
 
-  // Switch B -> A -> B.
+  // Switch B -> A -> B, plus undo and redo of the switch.
   switchCompare('a');
-  expect(selection()).toMatchObject({ selected: crunch.entry.ref, modified: true });
-  expect(parameters.inEq.get()).toBe(true);
-  expect(parameters.inEqType.get()).toBe('peaking');
-  expect(parameters.inEqFreq.get()).toBe(800);
-  expect(parameters.inEqQ.get()).toBe(Math.fround(1.8));
-  expect(parameters.inEqGain.get()).toBe(Math.fround(6.2));
-  expect(parameters.inLowCut.get()).toBe(300);
-  expect(parameters.inHighCut.get()).toBe(7000);
-  expect(parameters.definition.get()).toBe(Math.fround(4.5));
+  expect(state.compareSide.get()).toBe('a');
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
 
   switchCompare('b');
-  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
-  expect(parameters.inEq.get()).toBe(false);
-  expect(parameters.inEqType.get()).toBe('lowShelf');
-  expect(parameters.inEqFreq.get()).toBe(250);
-  expect(parameters.inEqQ.get()).toBe(Math.fround(0.5));
-  expect(parameters.inEqGain.get()).toBe(Math.fround(-5.4));
-  expect(parameters.inLowCut.get()).toBe(85);
-  expect(parameters.inHighCut.get()).toBe(4500);
-  expect(parameters.definition.get()).toBe(Math.fround(-6.1));
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
 
-  // Copy B -> A, switch to A, then undo switch and undo copy.
+  history.undo();
+  expect(state.compareSide.get()).toBe('a');
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  history.redo();
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
+
+  // Copy B -> A, then undo and redo the copy before any other history entry.
   copyCompare();
-  switchCompare('a');
-  expect(selection()).toMatchObject({ selected: lead.entry.ref, modified: true });
-  expect(parameters.inEq.get()).toBe(false);
-  expect(parameters.inEqType.get()).toBe('lowShelf');
-  expect(parameters.inEqFreq.get()).toBe(250);
-  expect(parameters.definition.get()).toBe(Math.fround(-6.1));
+  expect(history.undoLabel()).toBe('Copy B to A');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
 
-  history.undo(); // back to B
-  history.undo(); // undo Copy B to A
-  switchCompare('a');
-  expect(selection()).toMatchObject({ selected: crunch.entry.ref, modified: true });
-  expect(parameters.inEq.get()).toBe(true);
-  expect(parameters.inEqType.get()).toBe('peaking');
-  expect(parameters.inEqFreq.get()).toBe(800);
-  expect(parameters.inEqQ.get()).toBe(Math.fround(1.8));
-  expect(parameters.inEqGain.get()).toBe(Math.fround(6.2));
-  expect(parameters.inLowCut.get()).toBe(300);
-  expect(parameters.inHighCut.get()).toBe(7000);
-  expect(parameters.definition.get()).toBe(Math.fround(4.5));
+  history.undo();
+  expect(history.redoLabel()).toBe('Copy B to A');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedA);
 
-  // Undo switch to A -> back to B, then redo -> back to A.
+  history.redo();
+  expect(history.undoLabel()).toBe('Copy B to A');
+  expect(state.compareSide.get()).toBe('b');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  // Switching to A after redoing the copy loads all eight copied values and B's preset.
+  switchCompare('a');
+  expect(state.compareSide.get()).toBe('a');
+  expectActiveEq(expectedB);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
+
+  // Undoing the switch and the copy restores A's original setup behind B.
   history.undo();
   expect(state.compareSide.get()).toBe('b');
-  expect(parameters.inEq.get()).toBe(false);
-  expect(parameters.inEqType.get()).toBe('lowShelf');
-  expect(parameters.inEqFreq.get()).toBe(250);
-  history.redo();
+  history.undo();
+  expect(state.compareOther.get()).toMatchObject(expectedA);
+  switchCompare('a');
   expect(state.compareSide.get()).toBe('a');
-  expect(parameters.inEq.get()).toBe(true);
-  expect(parameters.inEqType.get()).toBe('peaking');
-  expect(parameters.inEqFreq.get()).toBe(800);
+  expectActiveEq(expectedA);
+  expect(state.compareOther.get()).toMatchObject(expectedB);
 });
