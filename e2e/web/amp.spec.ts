@@ -416,6 +416,7 @@ test('the Input EQ responds to keyboard edits, switch, endpoints, Reset, A/B and
   await page.keyboard.press('ArrowUp');
   const editedFreq = (await freq.getAttribute('aria-valuetext'))!;
   const editedGain = (await gain.getAttribute('aria-valuetext'))!;
+  expect(Number(await freq.getAttribute('aria-valuenow')) / 1000).toBeCloseTo(1000 ** 0.01, 2);
   expect(editedGain).not.toBe('0.0 dB');
 
   // Turning Input EQ off preserves settings; turning it back on restores active EQ.
