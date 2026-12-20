@@ -13,7 +13,7 @@ const right = { inputBoost: true, boostType: 'trebleBoost', boostLevel: 18, inEq
   inEqFreq: 4200, inEqQ: 2, inEqGain: -6, inLowCut: 300, inHighCut: 7000, definition: 5 };
 const values = () => Object.fromEntries(Object.values(p).map(parameter => [parameter.info.id, parameter.get()]));
 const sideValues = (side: InputSide) => Object.fromEntries(Object.entries(inputSides[side]).map(([key, parameter]) => [key, parameter.get()]));
-function seed(side: InputSide, fixture: Record<string, unknown>) {
+function seed(side: InputSide, fixture: Record<string, string | number | boolean>) {
   for (const [key, parameter] of Object.entries(inputSides[side])) testParameters.set(parameter.info.id, fixture[key]);
 }
 
@@ -45,7 +45,7 @@ test('copy Left to Right is one complete undoable edit', () => {
   copyInput('left');
   expect(sideValues('right')).toEqual(source);
   expect(sideValues('left')).toEqual(source);
-  const changed = new Set(Object.values(inputSides.right).map(parameter => parameter.info.id));
+  const changed = new Set<string>(Object.values(inputSides.right).map(parameter => parameter.info.id));
   for (const [id, value] of Object.entries(before)) if (!changed.has(id)) expect(values()[id]).toEqual(value);
   expect(state.compareOther.get()).toEqual(hidden);
   expect(history.undoLabel()).toBe('Copy L to R');
@@ -68,7 +68,7 @@ test('copy Right to Left is independent of the selected side', () => {
     copyInput('right');
     expect(sideValues('left')).toEqual(source);
     expect(sideValues('right')).toEqual(source);
-    const changed = new Set(Object.values(inputSides.left).map(parameter => parameter.info.id));
+    const changed = new Set<string>(Object.values(inputSides.left).map(parameter => parameter.info.id));
     for (const [id, value] of Object.entries(before)) if (!changed.has(id)) expect(values()[id]).toEqual(value);
     expect(state.compareOther.get()).toEqual(hidden);
     expect(history.undoLabel()).toBe('Copy R to L');

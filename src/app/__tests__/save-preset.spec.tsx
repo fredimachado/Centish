@@ -315,6 +315,8 @@ test('a saved boost preset reloads all three values', async () => {
 test('saved presets reload both complete Inputs and disabled EQ settings', async () => {
   const user = await openDialog();
   await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('radio', { name: 'Input', exact: true }));
+  await user.click(screen.getByRole('radio', { name: 'R', exact: true }));
 
   const rightActive = {
     rightInputBoost: false, rightBoostType: 'trebleBoost', rightBoostLevel: 4.5,
@@ -386,7 +388,10 @@ test('saved presets reload both complete Inputs and disabled EQ settings', async
   expect(active).toBeDefined();
   expect(stashed).toBeDefined();
 
-  loadPreset(active);
+  await user.click(screen.getByRole('button', { name: /^Preset menu:/ }));
+  await user.click(screen.getByRole('menuitem', { name: 'EQ Active', exact: true }));
+  expect(screen.getByRole('radio', { name: 'R', exact: true })).toBeChecked();
+  expect(screen.getByRole('adjustable', { name: 'EQ Frequency R' }).accessibility.value?.text).toBe('3200 Hz');
   expect(panelValues()).toMatchObject(rightActive);
   expect(parameters.inEq.get()).toBe(true);
   expect(parameters.inEqType.get()).toBe('lowShelf');
@@ -397,7 +402,10 @@ test('saved presets reload both complete Inputs and disabled EQ settings', async
   expect(parameters.inHighCut.get()).toBe(6200);
   expect(parameters.definition.get()).toBe(Math.fround(3.4));
 
-  loadPreset(stashed);
+  await user.click(screen.getByRole('button', { name: /^Preset menu:/ }));
+  await user.click(screen.getByRole('menuitem', { name: 'EQ Stashed', exact: true }));
+  expect(screen.getByRole('radio', { name: 'R', exact: true })).toBeChecked();
+  expect(screen.getByRole('adjustable', { name: 'EQ Frequency R' }).accessibility.value?.text).toBe('500 Hz');
   expect(panelValues()).toMatchObject(rightStashed);
   expect(parameters.inEq.get()).toBe(false);
   expect(parameters.inEqType.get()).toBe('highShelf');

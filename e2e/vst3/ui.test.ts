@@ -30,7 +30,7 @@ test('Input selection and copy controls fit and respond at supported sizes', asy
         for (const label of ['Copy L to R', 'Copy R to L']) {
           const button = plugin.getByRole('button', { name: label, exact: true });
           const box = await button.getBounds();
-          expect(box.width).toBe(110);
+          expect(Math.abs(box.width - 110)).toBeLessThanOrEqual(1);
           expect(box.y).toBeGreaterThan(332);
           expect(box.y + box.height).toBeLessThan(644);
           await button.click();

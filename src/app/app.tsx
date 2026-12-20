@@ -1,4 +1,4 @@
-import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Select, Slider, Toggle } from '@soundor/components';
+import { Button, ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Select, Slider, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
 import { Image, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
 import { useEffect, useState, type JSX } from 'react';
@@ -8,6 +8,7 @@ import { root, type KeyboardEvent } from 'soundor:ui';
 
 import mark from '../../assets/centish-mark.svg';
 import { InputEqPanel } from './input-eq-panel';
+import { copyInput, inputSides, type InputSide } from './input-sides';
 import { onHistoryKey } from './shortcuts';
 import { Toolbar } from './toolbar';
 
@@ -113,21 +114,55 @@ function AmpPage(): JSX.Element {
   );
 }
 
-function InputPage(): JSX.Element {
+function InputSideControls({ side, double, onChange }: {
+  readonly side: InputSide;
+  readonly double: boolean;
+  readonly onChange: (side: InputSide) => void;
+}): JSX.Element {
+  return (
+    <View style={styles.inputSideControls}>
+      <SegmentedControl<InputSide> label="Input side" value={side} onChange={onChange} size="sm" fill
+        style={{ width: 200, alignSelf: 'center' }} options={[
+          { value: 'left', label: 'L', hint: 'Edit Left input' },
+          { value: 'right', label: 'R', hint: double ? 'Edit Right input' : 'Edit Right input. Heard when Double is on.' },
+        ]} />
+      <View style={styles.inputCopyRow}>
+        <Button size="sm" accessibilityLabel="Copy L to R" onPress={() => copyInput('left')}
+          styles={{ root: styles.inputCopyButton }}>Copy L → R</Button>
+        <Button size="sm" accessibilityLabel="Copy R to L" onPress={() => copyInput('right')}
+          styles={{ root: styles.inputCopyButton }}>Copy R → L</Button>
+      </View>
+    </View>
+  );
+}
+
+function InputPage({ side, onSideChange }: {
+  readonly side: InputSide;
+  readonly onSideChange: (side: InputSide) => void;
+}): JSX.Element {
+  const double = useParameter(p.double);
+  const input = inputSides[side];
+  const inactive = side === 'right' && !double;
   return (
     <View style={styles.inputPage}>
       <View style={styles.boostGroup}>
-        <Toggle parameter={p.inputBoost} color="lime" style={styles.switch} />
-        <Select parameter={p.boostType} width={200} style={{ alignSelf: 'center' }} />
-        <Knob parameter={p.boostLevel} size="md" resetOnHome />
+        <InputSideControls side={side} double={double} onChange={onSideChange} />
+        <View key={side} style={[styles.boostControls, inactive && styles.inactiveControls]}>
+          <Toggle parameter={input.inputBoost} label="Input Boost" accessibilityLabel={input.inputBoost.info.label}
+            color={inactive ? 'neutral' : 'lime'} style={styles.switch} />
+          <Select parameter={input.boostType} label="Boost Type" accessibilityLabel={input.boostType.info.label}
+            width={200} style={{ alignSelf: 'center' }} />
+          <Knob parameter={input.boostLevel} label="Boost Level" accessibilityLabel={input.boostLevel.info.label} size="md" resetOnHome />
+        </View>
       </View>
-      <InputEqPanel />
+      <InputEqPanel key={side} side={side} double={double} inactive={inactive} />
     </View>
   );
 }
 
 function LowerPanel(): JSX.Element {
   const [page, setPage] = useState<PanelPage>('amp');
+  const [side, setSide] = useState<InputSide>('left');
   return (
     <View style={styles.panel}>
       <View style={styles.pageRail}>
@@ -143,7 +178,7 @@ function LowerPanel(): JSX.Element {
           }}
         />
       </View>
-      {page === 'amp' ? <AmpPage /> : <InputPage />}
+      {page === 'amp' ? <AmpPage /> : <InputPage side={side} onSideChange={setSide} />}
     </View>
   );
 }
@@ -235,6 +270,11 @@ const styles = StyleSheet.create({
     marginLeft: 144, paddingRight: 32, gap: 64 },
   inputPage: { flex: 1, flexDirection: 'row', alignItems: 'center', marginLeft: 144, paddingRight: 32, gap: 32 },
   boostGroup: { width: 232, alignItems: 'center', gap: 14 },
+  inputSideControls: { width: 232, gap: 8, alignItems: 'center' },
+  inputCopyRow: { width: 232, flexDirection: 'row', gap: 12 },
+  inputCopyButton: { width: 110, paddingHorizontal: 6 },
+  boostControls: { width: 232, alignItems: 'center', gap: 14 },
+  inactiveControls: { opacity: 0.8 },
   switch: { width: 200, justifyContent: 'flex-start' },
   panelRule: { width: 1, height: 220, backgroundColor: '#c5ccba' },
   faders: { flexDirection: 'row', alignItems: 'flex-end', gap: 24 },

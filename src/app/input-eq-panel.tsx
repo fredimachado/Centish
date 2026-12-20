@@ -1,7 +1,7 @@
 import { Knob, Plot, SegmentedControl, Toggle, formatters } from '@soundor/components';
-import { StyleSheet, View, useParameter } from '@soundor/react';
+import { StyleSheet, Text, View, useParameter } from '@soundor/react';
 import { useEffect, useMemo, type JSX } from 'react';
-import { parameters as p } from 'soundor:parameters';
+import { inputSides, type InputSide } from './input-sides';
 
 import { responsePoints, type InputEqValues } from './input-eq';
 
@@ -77,15 +77,20 @@ const knobStyles = {
   value: { fontSize: 11 },
 } as const;
 
-export function InputEqPanel(): JSX.Element {
-  const enabled = useParameter(p.inEq);
-  const inEqType = useParameter(p.inEqType);
-  const inEqFreq = useParameter(p.inEqFreq);
-  const inEqQ = useParameter(p.inEqQ);
-  const inEqGain = useParameter(p.inEqGain);
-  const inLowCut = useParameter(p.inLowCut);
-  const inHighCut = useParameter(p.inHighCut);
-  const definition = useParameter(p.definition);
+export function InputEqPanel({ side, double, inactive }: {
+  readonly side: InputSide;
+  readonly double: boolean;
+  readonly inactive: boolean;
+}): JSX.Element {
+  const input = inputSides[side];
+  const enabled = useParameter(input.inEq);
+  const inEqType = useParameter(input.inEqType);
+  const inEqFreq = useParameter(input.inEqFreq);
+  const inEqQ = useParameter(input.inEqQ);
+  const inEqGain = useParameter(input.inEqGain);
+  const inLowCut = useParameter(input.inLowCut);
+  const inHighCut = useParameter(input.inHighCut);
+  const definition = useParameter(input.definition);
 
   const points = useMemo(
     () => displayedResponsePoints(
@@ -96,19 +101,19 @@ export function InputEqPanel(): JSX.Element {
     [enabled, inEqType, inEqFreq, inEqQ, inEqGain, inLowCut, inHighCut, definition],
   );
 
-  const controller = useMemo(() => createBandController(p.inEqFreq, p.inEqGain), []);
+  const controller = useMemo(() => createBandController(input.inEqFreq, input.inEqGain), [input.inEqFreq, input.inEqGain]);
   useEffect(() => () => controller.end(), [controller]);
 
   return (
     <View style={styles.root}>
       <View style={styles.rule} />
-      <View style={styles.controls}>
+      <View style={[styles.controls, inactive && styles.inactiveControls]}>
         <View style={styles.headerRow}>
-          <Toggle parameter={p.inEq} color="lime" style={styles.toggle} />
+          <Toggle parameter={input.inEq} label="Input EQ" accessibilityLabel={input.inEq.info.label} color={inactive ? 'neutral' : 'lime'} style={styles.toggle} />
         </View>
         <View style={styles.headerRow}>
           <SegmentedControl
-            parameter={p.inEqType}
+            parameter={input.inEqType}
             size="sm"
             styles={{ segment: styles.typeSegment }}
           />
@@ -116,9 +121,9 @@ export function InputEqPanel(): JSX.Element {
         <View style={styles.knobRow}>
           <View style={styles.knobCell}>
             <Knob
-              parameter={p.inEqFreq}
+              parameter={input.inEqFreq}
               label="Frequency"
-              accessibilityLabel={p.inEqFreq.info.label}
+              accessibilityLabel={input.inEqFreq.info.label}
               size="sm"
               resetOnHome
               styles={knobStyles}
@@ -126,9 +131,9 @@ export function InputEqPanel(): JSX.Element {
           </View>
           <View style={styles.knobCell}>
             <Knob
-              parameter={p.inEqQ}
+              parameter={input.inEqQ}
               label="Q"
-              accessibilityLabel={p.inEqQ.info.label}
+              accessibilityLabel={input.inEqQ.info.label}
               size="sm"
               resetOnHome
               styles={knobStyles}
@@ -136,9 +141,9 @@ export function InputEqPanel(): JSX.Element {
           </View>
           <View style={styles.knobCell}>
             <Knob
-              parameter={p.inEqGain}
+              parameter={input.inEqGain}
               label="Gain"
-              accessibilityLabel={p.inEqGain.info.label}
+              accessibilityLabel={input.inEqGain.info.label}
               size="sm"
               origin={0}
               resetOnHome
@@ -148,55 +153,64 @@ export function InputEqPanel(): JSX.Element {
         </View>
         <View style={styles.knobRow}>
           <View style={styles.knobCell}>
-            <Knob parameter={p.inLowCut} size="sm" resetOnHome styles={knobStyles} />
+            <Knob parameter={input.inLowCut} label="Low Cut" accessibilityLabel={input.inLowCut.info.label} size="sm" resetOnHome styles={knobStyles} />
           </View>
           <View style={styles.knobCell}>
-            <Knob parameter={p.inHighCut} size="sm" resetOnHome styles={knobStyles} />
+            <Knob parameter={input.inHighCut} label="High Cut" accessibilityLabel={input.inHighCut.info.label} size="sm" resetOnHome styles={knobStyles} />
           </View>
           <View style={styles.knobCell}>
-            <Knob parameter={p.definition} size="sm" origin={0} resetOnHome styles={knobStyles} />
+            <Knob parameter={input.definition} label="Definition" accessibilityLabel={input.definition.info.label} size="sm" origin={0} resetOnHome styles={knobStyles} />
           </View>
         </View>
       </View>
-      <Plot width={PLOT_WIDTH} height={PLOT_HEIGHT} accessibilityLabel="Input EQ response">
-        <Plot.XAxis
-          domain={[20, 20000]}
-          scale="log"
-          ticks={[20, 100, 1000, 5000, 20000]}
-          format={hz => (hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`)}
-        />
-        <Plot.YAxis
-          domain={[-15, 15]}
-          ticks={[-12, -6, 0, 6, 12]}
-          format={formatters.decibels}
-        />
-        <Plot.Grid />
-        <Plot.Line
-          points={points}
-          extend
-          color={enabled ? 'lime' : '#7f8090'}
-          opacity={enabled ? 1 : 0.65}
-        />
-        <Plot.Marker
-          x={inEqFreq}
-          y={inEqGain}
-          color={enabled ? 'lime' : '#9ca399'}
-          accessibilityLabel="Input EQ band"
-          describeValue={(hz, db) => `${p.inEqFreq.format(hz)}, ${p.inEqGain.format(db)}`}
-          constrain={([hz, db]) => [
-            Math.max(20, Math.min(20000, hz)),
-            Math.max(-12, Math.min(12, db)),
-          ]}
-          onMoveStart={controller.begin}
-          onMove={controller.move}
-          onMoveEnd={controller.end}
-        />
-      </Plot>
+      <View style={styles.plotColumn}>
+        <Plot width={PLOT_WIDTH} height={PLOT_HEIGHT} accessibilityLabel={side === 'left' ? 'Input EQ response' : 'Input EQ response R'}>
+          <Plot.XAxis
+            domain={[20, 20000]}
+            scale="log"
+            ticks={[20, 100, 1000, 5000, 20000]}
+            format={hz => (hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`)}
+          />
+          <Plot.YAxis
+            domain={[-15, 15]}
+            ticks={[-12, -6, 0, 6, 12]}
+            format={formatters.decibels}
+          />
+          <Plot.Grid />
+          <Plot.Line
+            points={points}
+            extend
+            color={enabled && !inactive ? 'lime' : '#7f8090'}
+            opacity={enabled && !inactive ? 1 : 0.65}
+          />
+          <Plot.Marker
+            x={inEqFreq}
+            y={inEqGain}
+            color={enabled && !inactive ? 'lime' : '#9ca399'}
+            accessibilityLabel={side === 'left' ? 'Input EQ band' : 'Input EQ band R'}
+            describeValue={(hz, db) => `${input.inEqFreq.format(hz)}, ${input.inEqGain.format(db)}`}
+            constrain={([hz, db]) => [
+              Math.max(20, Math.min(20000, hz)),
+              Math.max(-12, Math.min(12, db)),
+            ]}
+            onMoveStart={controller.begin}
+            onMove={controller.move}
+            onMoveEnd={controller.end}
+          />
+        </Plot>
+        <View style={styles.inactiveSlot}>
+          {!double && <Text style={styles.inactiveText}>Right input is inactive until Double is on.</Text>}
+        </View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  plotColumn: { width: PLOT_WIDTH },
+  inactiveSlot: { height: 24, marginTop: 8, justifyContent: 'center' },
+  inactiveText: { fontSize: 11, color: '#485047', textAlign: 'center' },
+  inactiveControls: { opacity: 0.8 },
   root: {
     flex: 1,
     flexDirection: 'row',

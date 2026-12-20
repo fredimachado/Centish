@@ -66,7 +66,7 @@ test('the inactive explanation follows Double independently of selection', async
       expect(plot.parent?.children.at(-1)).toBe(slot);
       expect(slot?.style.height).toBe(slotHeight);
       const boost = screen.getByRole('togglebutton', { name: side === 'left' ? 'Input Boost' : 'Input Boost R', exact: true });
-      expect((boost.parent?.style.opacity ?? 1) < 1).toBe(side === 'right' && !double);
+      expect(Number(boost.parent?.style.opacity ?? 1) < 1).toBe(side === 'right' && !double);
     }
   }
 });
@@ -127,7 +127,11 @@ test('selected and hidden sides follow host automation', async () => {
     await user.click(inputSideRadio(side === 'left' ? 'right' : 'left'));
     await user.click(pageRadio('Amp'));
     const input = inputSides[side];
-    for (const parameter of Object.values(input)) testParameters.set(parameter.info.id, elsewhere(parameter.info));
+    for (const parameter of Object.values(input)) {
+      const info = parameter.info;
+      testParameters.set(info.id, side === 'right' && info.type !== 'boolean' && info.type !== 'choice'
+        ? info.min + (info.max - info.min) * 0.37 : elsewhere(info));
+    }
     await user.click(pageRadio('Input')); await user.click(inputSideRadio(side));
     for (const parameter of [input.boostLevel, input.inEqFreq, input.inEqQ, input.inEqGain, input.inLowCut, input.inHighCut, input.definition]) {
       expect(screen.getByRole('adjustable', { name: parameter.info.label, exact: true }).accessibility.value?.text).toBe(parameter.format(parameter.get()));
@@ -742,7 +746,13 @@ test('the lower panel supports keyboard navigation and level reset', async () =>
   expect(pageRadio('Input')).toHaveFocus();
   expect(pageRadio('Input').accessibility.state?.checked).toBe(true);
 
-  // Tab through the three Input controls.
+  await user.tab();
+  expect(inputSideRadio('left')).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Copy L to R' })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Copy R to L' })).toHaveFocus();
+  // Continue through the existing Boost controls.
   await user.tab();
   expect(screen.getByRole('togglebutton', { name: 'Input Boost' })).toHaveFocus();
   await user.keyboard('{Enter}');
