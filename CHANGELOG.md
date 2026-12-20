@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.8.0](https://github.com/fredimachado/Centish/compare/v0.7.0...v0.8.0) (2026-12-20)
+
+
+### Features
+
+* add a Spread control to Double ([7d94113](https://github.com/fredimachado/Centish/commit/7d9411368c626c7866aa087d677f4041eddfbd68))
+* refit the default sound to how the reference moves ([cf076b9](https://github.com/fredimachado/Centish/commit/cf076b9130d3c52fc325a23b3ebe6bacaf71da50))
+
+
+### Documentation
+
+* update the editor screenshot with the Spread control ([47bdd3c](https://github.com/fredimachado/Centish/commit/47bdd3c822941026a74c2ec03ef35dcba2df47ab))
+* replace the DI example and its Centish render ([ceacacf](https://github.com/fredimachado/Centish/commit/ceacacfec0cffe028dcb079d03d7998e5cd6458f))
+* add the gate's design and reference numbers ([e630ed1](https://github.com/fredimachado/Centish/commit/e630ed1f60778498a806fae1e05eed49e84ccbf3))
+* add the input EQ's design and reference curves ([b347dbf](https://github.com/fredimachado/Centish/commit/b347dbf5a8a5740eafb1a0443037ef5d1b3aea23))
+* start the input EQ's band at 1 kHz and record the reference's defaults ([b42baaf](https://github.com/fredimachado/Centish/commit/b42baaf689fd17d3fabb9d9db6e3efb918ea6ba0))
+* add the input boost's circuit research and reference curves ([6832e31](https://github.com/fredimachado/Centish/commit/6832e3190a8d46d0d7ad521d2563c256245a4db5))
+* add the Boss SD-1 curve to the input boost reference as Super OD ([11593be](https://github.com/fredimachado/Centish/commit/11593be131f8fbc6c40c34b75d5e6d01f8ddb2a5))
+* drop RCB Boost from the input boost voicings ([5fa9a10](https://github.com/fredimachado/Centish/commit/5fa9a10cc03e13b048bd23631e4817c0ac4e88c5))
+
 ## [0.7.0](https://github.com/fredimachado/Centish/compare/v0.6.0...v0.7.0) (2026-12-19)
 
 
