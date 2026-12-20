@@ -92,26 +92,42 @@ test('the response layers remain legible at supported sizes', async ({ page }) =
       if ((await toggle.getAttribute('aria-pressed')) !== String(double)) await toggle.click();
       const suffix = side === 'L' ? '' : ' R';
       const plot = page.getByRole('img', { name: `Input EQ response${suffix}`, exact: true });
-      const painted = await plot.evaluate(element => {
+      const marker = page.getByRole('slider', { name: `Input EQ band${suffix}`, exact: true });
+      const markerBounds = await marker.boundingBox(); if (!markerBounds) throw new Error('Missing marker bounds');
+      const painted = await plot.evaluate((element, markerBounds) => {
         const canvas = element instanceof HTMLCanvasElement ? element : element.querySelector('canvas');
         if (!canvas) throw new Error('Missing plot canvas');
         const context = canvas.getContext('2d'); if (!context) throw new Error('Missing plot context');
         const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-        let faint = 0, foreground = 0;
+        const bounds = canvas.getBoundingClientRect();
+        const markerLeft = (markerBounds.x - bounds.x) / bounds.width;
+        const markerRight = (markerBounds.x + markerBounds.width - bounds.x) / bounds.width;
+        const regions = [[0.25, 0.4], [0.45, 0.55], [0.8, 0.95]] as const;
+        let faint = 0;
+        const foreground = [0, 0, 0];
         for (let index = 0; index < pixels.length; index += 4) {
           if (Math.abs(pixels[index]! - 72) < 5 && Math.abs(pixels[index + 1]! - 80) < 5
             && Math.abs(pixels[index + 2]! - 71) < 5 && pixels[index + 3]! > 20 && pixels[index + 3]! <= 70) faint++;
           if (pixels[index + 3]! > 100 && (
             (pixels[index + 1]! > pixels[index]! + 10 && pixels[index + 1]! > pixels[index + 2]! + 20)
-            || (Math.abs(pixels[index]! - 127) < 5 && Math.abs(pixels[index + 1]! - 128) < 5
-              && Math.abs(pixels[index + 2]! - 144) < 5))) foreground++;
+            // The muted foreground blends with the reference and grid near coincident sections.
+            || (pixels[index]! > 80 && pixels[index]! < 140
+              && Math.abs(pixels[index]! - pixels[index + 1]!) < 5 && pixels[index + 2]! > pixels[index + 1]! + 6))) {
+            const x = (index / 4 % canvas.width) / canvas.width;
+            const y = Math.floor(index / 4 / canvas.width) / canvas.height;
+            if (y < 0.08 || y > 0.85 || (x >= markerLeft && x <= markerRight)) continue;
+            for (const [region, [left, right]] of regions.entries()) {
+              if (x >= left && x < right) foreground[region] = foreground[region]! + 1;
+            }
+          }
         }
         return { faint, foreground };
-      });
+      }, markerBounds);
       expect(painted.faint).toBeGreaterThan(20);
-      expect(painted.foreground).toBeGreaterThan(20);
+      for (const [region, count] of painted.foreground.entries()) {
+        expect(count, `${width}x${height} ${side} Double ${double}: foreground region ${region} away from marker`).toBeGreaterThan(5);
+      }
       await expect(page.getByRole('slider', { name: /Input EQ band/ })).toHaveCount(1);
-      const marker = page.getByRole('slider', { name: `Input EQ band${suffix}`, exact: true });
       await marker.focus(); await expect(marker).toBeFocused(); await marker.press('ArrowRight');
       await expect(plot).toBeInViewport();
     }
