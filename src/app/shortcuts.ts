@@ -1,5 +1,6 @@
 import { history } from 'soundor:history';
 import { overlayRoot, type KeyboardEvent } from 'soundor:ui';
+import { closeGestures } from './gestures';
 
 /**
  * Undo and redo from the keyboard: Ctrl+Z (Cmd+Z on macOS) undoes,
@@ -20,18 +21,21 @@ export function onHistoryKey(event: KeyboardEvent) {
   if (!undo && !redo) return;
   event.preventDefault();
   // A knob or fader moved by the arrow keys or the wheel keeps its edit open
-  // for 250 ms after the last step; losing focus closes it, so the edit just
-  // made is the one undone.
+  // for 250 ms after the last step; losing focus closes it, and so does
+  // closeGestures() for a wheeled knob, which has no focus. So the edit just
+  // made is the one undone, and Redo after it has nothing to redo.
   if (target?.focused && target.accessibility.role === 'adjustable') {
     target.blur();
     target.focus();
   }
-  if (!(redo ? history.canRedo() : history.canUndo())) return;
-  try {
-    if (redo) history.redo();
-    else history.undo();
-  } catch (error) {
-    // A drag still holds what the step would change: the step waits for it.
-    console.warn('Centish: undo or redo waits for the edit under way', error);
-  }
+  closeGestures(() => {
+    if (!(redo ? history.canRedo() : history.canUndo())) return;
+    try {
+      if (redo) history.redo();
+      else history.undo();
+    } catch (error) {
+      // A drag still holds what the step would change: the step waits for it.
+      console.warn('Centish: undo or redo waits for the edit under way', error);
+    }
+  });
 }

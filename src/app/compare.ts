@@ -64,7 +64,9 @@ export function switchCompare(side: CompareSide) {
 
 /** Copies the setup showing over the other one. One undo step. */
 export function copyCompare() {
-  const side = state.compareSide.get();
-  const label = `Copy ${side.toUpperCase()} to ${otherSide(side).toUpperCase()}`;
-  state.compareOther.set(capture(), { history: { label } });
+  closeGestures(() => {
+    const side = state.compareSide.get();
+    const label = `Copy ${side.toUpperCase()} to ${otherSide(side).toUpperCase()}`;
+    state.compareOther.set(capture(), { history: { label } });
+  });
 }
