@@ -55,15 +55,15 @@ test('the inactive explanation follows Double independently of selection', async
   await user.click(pageRadio('Input'));
   for (const side of ['left', 'right'] as const) {
     await user.click(inputSideRadio(side));
-    const plot = screen.getByRole('image', { name: side === 'left' ? 'Input EQ response' : 'Input EQ response R', exact: true });
-    const slot = plot.parent?.children.at(-1);
+    const slot = screen.getByText(inactiveExplanation).parent;
+    const column = slot?.parent;
     expect(slot).toBeDefined();
     const slotHeight = slot?.style.height;
     expect(Number(slotHeight)).toBeGreaterThan(0);
     for (const double of [false, true, false]) {
       testParameters.set('double', double);
       expect(Boolean(screen.queryByText(inactiveExplanation))).toBe(!double);
-      expect(plot.parent?.children.at(-1)).toBe(slot);
+      expect(slot?.parent).toBe(column);
       expect(slot?.style.height).toBe(slotHeight);
       const boost = screen.getByRole('togglebutton', { name: side === 'left' ? 'Input Boost' : 'Input Boost R', exact: true });
       expect(Number(boost.parent?.style.opacity ?? 1) < 1).toBe(side === 'right' && !double);

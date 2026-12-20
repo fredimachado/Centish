@@ -10,6 +10,7 @@ import { expect, onTestFinished, test, vi } from 'vitest';
 import { App } from '../app';
 import * as inputEq from '../input-eq';
 import { createBandController, type BandParameter } from '../input-eq-panel';
+import { inputSides, type InputSide } from '../input-sides';
 
 test('the selected response and band handle follow the selected Input', async () => {
   const lines = observeMountedLines();
@@ -27,7 +28,9 @@ test('the selected response and band handle follow the selected Input', async ()
   await dragMarker(user, marker, 30, -20);
   expect(p.rightInEqFreq.get()).toBeGreaterThan(4000);
   expect(p.rightInEqGain.get()).toBeGreaterThan(6);
+  expectActiveLineMatches(lines.onlyPoints(), currentEqSettings('right'));
   marker.focus(); await user.keyboard('{ArrowDown}'); await advanceTime(300);
+  expectActiveLineMatches(lines.onlyPoints(), currentEqSettings('right'));
   expect(currentEqSettings()).toEqual(before);
   testParameters.set('rightInEq', false);
   expect(lines.onlyPoints()).toEqual(FLAT_LINE);
@@ -87,15 +90,16 @@ function observeMountedLines() {
   };
 }
 
-function currentEqSettings(): inputEq.InputEqValues {
+function currentEqSettings(side: InputSide = 'left'): inputEq.InputEqValues {
+  const input = inputSides[side];
   return {
-    inEqType: p.inEqType.get(),
-    inEqFreq: p.inEqFreq.get(),
-    inEqQ: p.inEqQ.get(),
-    inEqGain: p.inEqGain.get(),
-    inLowCut: p.inLowCut.get(),
-    inHighCut: p.inHighCut.get(),
-    definition: p.definition.get(),
+    inEqType: input.inEqType.get(),
+    inEqFreq: input.inEqFreq.get(),
+    inEqQ: input.inEqQ.get(),
+    inEqGain: input.inEqGain.get(),
+    inLowCut: input.inLowCut.get(),
+    inHighCut: input.inHighCut.get(),
+    definition: input.definition.get(),
   };
 }
 
