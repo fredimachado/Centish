@@ -2579,6 +2579,80 @@ fn double_wakes_with_its_own_boost_history() {
         let wl = ref_l.process(&[&x[4500..12500]]);
         assert_wake_matches_independent_history("edits_during_sleep", &wa, &wr, Some(&wl));
     }
+
+    // 6. Pulse ending right before wake (within SecondTake's ~849-sample delay at 20 ms)
+    // followed by silence: an always-on Double reference has an identical idle amps[1] state
+    // at wake (since nothing has exited SecondTake yet) and never executes wake code, so this
+    // directly detects resetting boosts[1] on wake or failing to advance extra.tick during sleep.
+    {
+        let mut pulse = vec![0_f32; 9000];
+        for (i, sample) in pulse[3850..4000].iter_mut().enumerate() {
+            *sample = 0.25 * (std::f32::consts::TAU * 60. * i as f32 / rate as f32).sin() + 0.15;
+        }
+        // Left is Off while Right is On Super OD +24 dB (7.05 Hz HPF gives a long post-pulse tail).
+        let mut waking = amp()
+            .sample_rate(rate)
+            .parameter("double", 0.)
+            .parameter("spread", 20.)
+            .parameter("gate", -90.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", 0.)
+            .parameter("boostType", 0.)
+            .parameter("boostLevel", 0.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", 2.)
+            .parameter("rightBoostLevel", 24.)
+            .build();
+        let mut always_on = amp()
+            .sample_rate(rate)
+            .parameter("double", 1.)
+            .parameter("spread", 20.)
+            .parameter("gate", -90.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", 2.)
+            .parameter("boostLevel", 24.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", 2.)
+            .parameter("rightBoostLevel", 24.)
+            .build();
+
+        waking.process(&[&pulse[..4000]]);
+        always_on.process(&[&pulse[..4000]]);
+        waking.set_parameter("double", 1.);
+        let wa = waking.process(&[&pulse[4000..]]);
+        let won = always_on.process(&[&pulse[4000..]]);
+
+        // Invert the Double wake crossfade on `wa` and compare directly to `won[1]` (which has blend=1).
+        let mut blend = 0_f32;
+        let mut tail_energy = 0_f32;
+        for k in 0..wa[0].len() {
+            let d = 1. - blend;
+            blend = if d.abs() < 1e-5 {
+                1.
+            } else {
+                blend + alpha * d
+            };
+            assert!(wa[0][k].abs() < 0.79 && wa[1][k].abs() < 0.79 && won[1][k].abs() < 0.79);
+            if k >= 650 {
+                let norm = (1. - 2. * blend * (1. - blend)).sqrt();
+                let one_w = wa[0][k] / out_gain;
+                let two_w = ((wa[1][k] / out_gain) * norm - (1. - blend) * one_w) / blend;
+                let two_on = won[1][k] / out_gain;
+                if (900..2500).contains(&k) {
+                    tail_energy += two_on * two_on;
+                }
+                assert!(
+                    (two_w - two_on).abs() < 5e-5,
+                    "pulse_wake_vs_always_on k={k}: two_w={two_w} two_on={two_on}"
+                );
+            }
+        }
+        assert!(
+            tail_energy > 1e-3,
+            "expected non-trivial post-wake boost filter tail in reference, got {tail_energy}"
+        );
+    }
 }
 
 #[test]
