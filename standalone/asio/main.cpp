@@ -649,6 +649,11 @@ public:
         : DocumentWindow ("Centish Live", Colour (0xff202822), minimiseButton | closeButton)
     {
         setUsingNativeTitleBar (true);
+       #if JUCE_LINUX
+        const auto icon = ImageFileFormat::loadFrom (sibling ("centish.png"));
+        if (auto* peer = getPeer(); peer != nullptr && icon.isValid())
+            peer->setIcon (icon);
+       #endif
         setContentOwned (panel, true); // The window follows the panel when the size changes.
         centreWithSize (getWidth(), getHeight());
         setVisible (true);

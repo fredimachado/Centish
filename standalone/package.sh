@@ -44,6 +44,7 @@ case "$(uname -s)" in
     cp "standalone/Quick start macOS.txt" "$stage/Quick start.txt" ;;
   *)
     cp "$build/Centish Live" "$stage/"
+    cp assets/centish.png "$stage/"
     cp -R "$plugin" "$stage/"
     exe="$stage/Centish Live"
     cp "standalone/Quick start Linux.txt" "$stage/Quick start.txt" ;;

@@ -24,6 +24,19 @@ async function panel(page: Page) {
   return shown;
 }
 
+test('the Centish tab icon loads under the site base path', async ({ page }) => {
+  await page.goto('./');
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute('type', 'image/svg+xml');
+  const size = await icon.evaluate(async (link: HTMLLinkElement) => {
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  });
+  expect(size).toEqual([128, 128]);
+});
+
 test('the amp loads with its matched settings', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));

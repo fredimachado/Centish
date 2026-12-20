@@ -7,6 +7,11 @@ import { allChannels, createChannelGraph } from './channels';
 import { applyOutput, channelChanged, findSaved, listDevices, savedChannel, savedDevice } from './devices';
 import { installPanel } from './panel';
 
+const icon = document.createElement('link');
+icon.rel = 'icon';
+icon.type = 'image/svg+xml';
+icon.href = new URL('../assets/centish.svg', import.meta.url).href;
+document.head.append(icon);
 installPanel();
 
 // The dry guitar the README plays, so the amp has something to answer the

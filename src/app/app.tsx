@@ -1,11 +1,12 @@
 import { ControlGroup, Fader, Knob, LevelMeter, SegmentedControl, Slider, Toggle } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
-import { StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
+import { Image, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
 import { useEffect } from 'react';
 import { streams } from 'soundor:native';
 import { parameters as p } from 'soundor:parameters';
 import { root, type KeyboardEvent } from 'soundor:ui';
 
+import mark from '../../assets/centish-mark.svg';
 import { onHistoryKey } from './shortcuts';
 import { Toolbar } from './toolbar';
 
@@ -89,11 +90,7 @@ export function App() {
     <ThemeProvider theme={theme}>
       <View style={styles.root}>
         <View style={styles.header}>
-          <View style={styles.logo}>
-            {[12, 23, 34, 18, 28, 13].map(height =>
-              <View key={height} style={{ width: 4, height, borderRadius: 2, backgroundColor: '#bd4b2e' }} />
-            )}
-          </View>
+          <Image source={mark} style={styles.logo} />
           <Text style={styles.name}>CENTISH</Text>
           <Text style={styles.subtitle}>STUDIO AMP</Text>
           <View style={{ flex: 1 }} />
@@ -156,7 +153,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#eaece4' },
   header: { height: 76, paddingHorizontal: 28, alignItems: 'center', flexDirection: 'row',
     backgroundColor: '#dce0d4', gap: 12, borderBottomWidth: 1, borderColor: '#c5ccba' },
-  logo: { flexDirection: 'row', gap: 2, alignItems: 'center' },
+  logo: { width: 34, height: 40 },
   name: { fontSize: 26, fontWeight: 'bold', color: '#222926', letterSpacing: 1.7 },
   subtitle: { fontSize: 11, fontWeight: 'bold', letterSpacing: 2, color: '#545b51', marginTop: 4 },
   knobs: { height: 170, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
