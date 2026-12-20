@@ -1410,6 +1410,12 @@ fn boost_switch_level_and_type_moves_are_smooth() {
         rendered.extend(&chunk[0]);
         pos += frames;
     }
+    let own = steady.iter().map(|s| step(&s[0])).fold(0f32, f32::max);
+    assert!(
+        step(&rendered[4792..5400]) < 1.5 * own,
+        "rapid retarget jump {} vs own {own}",
+        step(&rendered[4792..5400])
+    );
     let err = relative(
         &rendered[18000..],
         &steady[BoostType::AcBoost.index() as usize][0][18000..],
@@ -1446,64 +1452,28 @@ fn reset_during_a_boost_move_starts_at_the_target() {
         assert!(rms(&expected[1]) > 0.);
         assert_eq!(changing.process(&[&x]), expected, "{id} {from}->{to}");
 
-        // Live change without reset still slides rather than jumping instantaneously.
+        // Live change without reset slides gradually: first sample stays close to `from`,
+        // then diverges over the 64-frame window.
+        let from_steady = build(from).process(&[&x[..4064]]);
         let mut live = build(from);
         live.process(&[&x[..4000]]);
         live.set_parameter(id, to);
         let still_sliding = live.process(&[&x[4000..4064]]);
         assert_eq!(still_sliding, mid_fade);
-        let jumped = build(to).process(&[&x[..4064]]);
-        assert_ne!(still_sliding[0], jumped[0][4000..4064], "{id} {from}->{to}");
+        assert!(
+            (still_sliding[0][0] - from_steady[0][4000]).abs() < 0.01,
+            "{id} {from}->{to}: first sample jumped"
+        );
+        assert!(
+            relative(&still_sliding[0], &from_steady[0][4000..4064]) > 0.005,
+            "{id} {from}->{to}: live move did not progress"
+        );
     }
 }
 
 #[test]
 fn reset_initializes_the_whole_panel_from_the_next_audio_block() {
     let x = bright_chord(48000., 12000);
-
-    let mut p = amp()
-        .parameter("output", 0.)
-        .parameter("volume", 3.)
-        .parameter("treble", 3.)
-        .parameter("eq", 0.)
-        .parameter("eq750", -8.)
-        .parameter("double", 0.)
-        .parameter("spread", 3.)
-        .parameter("gate", -20.)
-        .parameter("oversampling", 0.)
-        .build();
-    p.process(&[&x[..4000]]);
-    p.set_parameter("output", -12.);
-    p.set_parameter("volume", 8.);
-    p.set_parameter("treble", 9.);
-    p.set_parameter("eq750", 8.);
-    p.set_parameter("double", 1.);
-    p.set_parameter("spread", 18.);
-    p.set_parameter("gate", -90.);
-    p.set_parameter("oversampling", 2.);
-    p.process(&[&x[4000..4064]]);
-
-    assert_eq!(p.reset(), soundor::testing::Status::Ok);
-    // Intermediate values during an empty block must not consume the pending restart.
-    p.set_parameter("output", -24.);
-    p.set_parameter("spread", 10.);
-    p.set_parameter("oversampling", 1.);
-    p.process(&[Vec::<f32>::new()]);
-
-    // Another reset before audio resumes still leaves initialization pending.
-    assert_eq!(p.reset(), soundor::testing::Status::Ok);
-    p.set_parameter("output", -6.);
-    p.set_parameter("volume", 7.5);
-    p.set_parameter("treble", 7.);
-    p.set_parameter("eq750", 4.);
-    p.set_parameter("double", 1.);
-    p.set_parameter("spread", 15.);
-    p.set_parameter("gate", -40.);
-    p.set_parameter("oversampling", 2.);
-    p.set_parameter("inputBoost", 1.);
-    p.set_parameter("boostType", f64::from(BoostType::SuperOd.index()));
-    p.set_parameter("boostLevel", 14.5);
-
     let expected = amp()
         .parameter("output", -6.)
         .parameter("volume", 7.5)
@@ -1520,7 +1490,56 @@ fn reset_initializes_the_whole_panel_from_the_next_audio_block() {
         .build()
         .process(&[&x]);
     assert!(rms(&expected[0]) > 0.01 && rms(&expected[1]) > 0.01);
-    assert_eq!(p.process(&[&x]), expected);
+
+    // Run both without and with a second reset after the empty block so an empty block
+    // that wrongly consumes the restart cannot be masked by a later reset.
+    for second_reset in [false, true] {
+        let mut p = amp()
+            .parameter("output", 0.)
+            .parameter("volume", 3.)
+            .parameter("treble", 3.)
+            .parameter("eq", 0.)
+            .parameter("eq750", -8.)
+            .parameter("double", 0.)
+            .parameter("spread", 3.)
+            .parameter("gate", -20.)
+            .parameter("oversampling", 0.)
+            .build();
+        p.process(&[&x[..4000]]);
+        p.set_parameter("output", -12.);
+        p.set_parameter("volume", 8.);
+        p.set_parameter("treble", 9.);
+        p.set_parameter("eq750", 8.);
+        p.set_parameter("double", 1.);
+        p.set_parameter("spread", 18.);
+        p.set_parameter("gate", -90.);
+        p.set_parameter("oversampling", 2.);
+        p.process(&[&x[4000..4064]]);
+
+        assert_eq!(p.reset(), soundor::testing::Status::Ok);
+        // Intermediate values during an empty block must not consume the pending restart.
+        p.set_parameter("output", -24.);
+        p.set_parameter("spread", 10.);
+        p.set_parameter("oversampling", 1.);
+        p.process(&[Vec::<f32>::new()]);
+
+        if second_reset {
+            assert_eq!(p.reset(), soundor::testing::Status::Ok);
+        }
+        p.set_parameter("output", -6.);
+        p.set_parameter("volume", 7.5);
+        p.set_parameter("treble", 7.);
+        p.set_parameter("eq750", 4.);
+        p.set_parameter("double", 1.);
+        p.set_parameter("spread", 15.);
+        p.set_parameter("gate", -40.);
+        p.set_parameter("oversampling", 2.);
+        p.set_parameter("inputBoost", 1.);
+        p.set_parameter("boostType", f64::from(BoostType::SuperOd.index()));
+        p.set_parameter("boostLevel", 14.5);
+
+        assert_eq!(p.process(&[&x]), expected, "second_reset={second_reset}");
+    }
 }
 
 #[test]

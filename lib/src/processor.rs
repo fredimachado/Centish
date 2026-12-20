@@ -445,8 +445,19 @@ mod tests {
 
     #[test]
     fn boost_controls_crossfade_running_outputs() {
-        for rate in [48000., 192000.] {
+        // Independently step a 6 ms one-pole smoother in f64 (never calling Controls::slide).
+        let smooth_step = |value: &mut f64, target: f64, alpha: f64| {
+            let d = target - *value;
+            *value = if d.abs() < 1e-5 * target.abs().max(1.) {
+                target
+            } else {
+                *value + alpha * d
+            };
+        };
+
+        for rate in [48000_f64, 192000.] {
             let a = approach(rate as f32, 0.006);
+            let alpha = 1. - (-1. / (0.006 * rate)).exp();
             let settle = (rate * 0.1) as usize;
             let short = (rate * 0.0015) as usize;
             let ten_ms = (rate * 0.01) as usize;
@@ -459,20 +470,24 @@ mod tests {
                 b
             });
             let mut controls = Controls::from(&params(true, BoostType::Neutral, 12.));
+            let mut ref_mix = 1.0_f64;
+            let mut ref_gain = 10_f64.powf(12. / 20.);
+            let mut ref_weights = [1.0_f64, 0., 0., 0., 0.];
 
             // Warm up at Neutral 12 dB.
             let mut n = 0usize;
             let warm = (rate * 0.05) as usize;
+            let mut prev = 0_f64;
             for _ in 0..warm {
                 let x = signal(rate, n);
                 let target = Controls::from(&params(true, BoostType::Neutral, 12.));
                 controls.slide(&target, a);
-                let _ = boost.tick(
+                prev = f64::from(boost.tick(
                     x,
                     controls.boost_mix,
                     controls.boost_gain,
                     controls.boost_weights,
-                );
+                ));
                 for (i, r) in refs.iter_mut().enumerate() {
                     let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
                     let _ = r.tick(x, 1., 1., w);
@@ -480,43 +495,57 @@ mod tests {
                 n += 1;
             }
 
-            // Pick a transition instant where Neutral and T808 differ measurably.
+            // Pick a transition instant within a bounded window where Neutral and T808 differ.
+            let search = (rate * 0.05) as usize;
             let mut changed_sample = None;
-            while changed_sample.is_none() {
+            let mut max_diff = 0_f64;
+            for _ in 0..search {
                 let x = signal(rate, n);
                 let ref_ys: [f64; 5] = std::array::from_fn(|i| {
                     let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
                     f64::from(refs[i].tick(x, 1., 1., w))
                 });
-                if (ref_ys[0] - ref_ys[1]).abs() > 0.05 {
+                let diff = (ref_ys[0] - ref_ys[1]).abs();
+                max_diff = max_diff.max(diff);
+                if diff > 0.05 {
                     let target = Controls::from(&params(true, BoostType::T808, 12.));
                     controls.slide(&target, a);
+                    smooth_step(&mut ref_weights[0], 0., alpha);
+                    smooth_step(&mut ref_weights[1], 1., alpha);
                     let got = f64::from(boost.tick(
                         x,
                         controls.boost_mix,
                         controls.boost_gain,
                         controls.boost_weights,
                     ));
-                    let expected_wet = ref_ys[0] * f64::from(1. - a) + ref_ys[1] * f64::from(a);
-                    let expected = expected_wet * f64::from(controls.boost_gain);
+                    let expected_wet = ref_ys[0] * ref_weights[0] + ref_ys[1] * ref_weights[1];
+                    let expected = expected_wet * ref_gain;
                     assert!(
                         (got - expected).abs() < 1e-4,
                         "rate={rate} first step: got={got} expected={expected}"
                     );
+                    prev = got;
                     changed_sample = Some(n);
+                    n += 1;
+                    break;
                 } else {
-                    let _ = boost.tick(
+                    prev = f64::from(boost.tick(
                         x,
                         controls.boost_mix,
                         controls.boost_gain,
                         controls.boost_weights,
-                    );
+                    ));
+                    n += 1;
                 }
-                n += 1;
             }
+            assert!(
+                changed_sample.is_some(),
+                "rate={rate}: Neutral and T808 differed by at most {max_diff:.6} over {search} samples"
+            );
 
-            // Continue transition to T808 for 10 ms checking weighted reference agreement,
-            // then interrupt to Super OD, repeat target, move level to 24 dB and back to 0 dB.
+            // Continue transition to T808 for 10 ms, then interrupt to Super OD,
+            // retarget to Treble Boost, repeat target, move level 12 -> 24 -> 0 dB.
+            // Every sample (including k == 0) is checked against the independent 6 ms trajectory.
             let stages: &[(bool, BoostType, f32, usize)] = &[
                 (true, BoostType::T808, 12., ten_ms),
                 (true, BoostType::SuperOd, 12., short),
@@ -527,40 +556,49 @@ mod tests {
             ];
             for &(on, kind, level, count) in stages {
                 let target = Controls::from(&params(on, kind, level));
-                let mut prev = 0f32;
-                let mut max_step = 0f32;
+                let target_mix = if on { 1. } else { 0. };
+                let target_gain = 10_f64.powf(f64::from(level) / 20.);
+                let target_weights: [f64; 5] =
+                    std::array::from_fn(|i| if i == kind.index() as usize { 1. } else { 0. });
+                let mut prev_expected = prev;
                 for k in 0..count {
                     let x = signal(rate, n);
                     controls.slide(&target, a);
-                    let got = boost.tick(
+                    smooth_step(&mut ref_mix, target_mix, alpha);
+                    smooth_step(&mut ref_gain, target_gain, alpha);
+                    for (w, tw) in ref_weights.iter_mut().zip(target_weights) {
+                        smooth_step(w, tw, alpha);
+                    }
+                    let got = f64::from(boost.tick(
                         x,
                         controls.boost_mix,
                         controls.boost_gain,
                         controls.boost_weights,
-                    );
+                    ));
                     let ref_ys: [f64; 5] = std::array::from_fn(|i| {
                         let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
                         f64::from(refs[i].tick(x, 1., 1., w))
                     });
-                    let wet: f64 = ref_ys
-                        .iter()
-                        .zip(controls.boost_weights)
-                        .map(|(&y, w)| y * f64::from(w))
-                        .sum();
-                    let expected = f64::from(x)
-                        + f64::from(controls.boost_mix)
-                            * (wet * f64::from(controls.boost_gain) - f64::from(x));
+                    let wet: f64 = ref_ys.iter().zip(ref_weights).map(|(&y, w)| y * w).sum();
+                    let expected = f64::from(x) + ref_mix * (wet * ref_gain - f64::from(x));
+                    // Tolerance allows f32 smoother quantization (at 192 kHz ~4e-4 relative on 24 dB gain).
+                    let tol = 1e-3 * expected.abs().max(1.);
                     assert!(
-                        (f64::from(got) - expected).abs() < 2e-4,
-                        "rate={rate} kind={kind:?} level={level} k={k}: got={got} expected={expected}"
+                        (got - expected).abs() < tol,
+                        "rate={rate} kind={kind:?} level={level} k={k}: got={got} expected={expected} (tol={tol})"
                     );
-                    if k > 0 && k < ten_ms {
-                        max_step = max_step.max((got - prev).abs());
+                    if k < ten_ms {
+                        let got_step = (got - prev).abs();
+                        let expected_step = (expected - prev_expected).abs();
+                        assert!(
+                            (got_step - expected_step).abs() < 2. * tol,
+                            "rate={rate} kind={kind:?} level={level} k={k}: step {got_step} vs expected {expected_step}"
+                        );
                     }
                     prev = got;
+                    prev_expected = expected;
                     n += 1;
                 }
-                assert!(max_step.is_finite());
             }
 
             // Settled at Treble Boost 0 dB (within f32 smoother precision, including at 192 kHz).
@@ -575,16 +613,30 @@ mod tests {
                 controls.boost_gain
             );
 
-            // Disable and settle: boost reaches exact mix 0 and returns exact input.
+            // Disable and settle: boost follows the independent fade-out to exact mix 0.
             let off_target = Controls::from(&params(false, BoostType::TrebleBoost, 24.));
-            for _ in 0..settle {
+            let off_gain_target = 10_f64.powf(24. / 20.);
+            for k in 0..settle {
                 let x = signal(rate, n);
                 controls.slide(&off_target, a);
-                let _ = boost.tick(
+                smooth_step(&mut ref_mix, 0., alpha);
+                smooth_step(&mut ref_gain, off_gain_target, alpha);
+                let got = f64::from(boost.tick(
                     x,
                     controls.boost_mix,
                     controls.boost_gain,
                     controls.boost_weights,
+                ));
+                let ref_ys: [f64; 5] = std::array::from_fn(|i| {
+                    let w = std::array::from_fn(|j| if j == i { 1. } else { 0. });
+                    f64::from(refs[i].tick(x, 1., 1., w))
+                });
+                let wet: f64 = ref_ys.iter().zip(ref_weights).map(|(&y, w)| y * w).sum();
+                let expected = f64::from(x) + ref_mix * (wet * ref_gain - f64::from(x));
+                let tol = 1e-3 * expected.abs().max(1.);
+                assert!(
+                    (got - expected).abs() < tol,
+                    "rate={rate} disable k={k}: got={got} expected={expected}"
                 );
                 n += 1;
             }
@@ -603,28 +655,49 @@ mod tests {
                 );
             }
 
-            // Re-enable from rest: matches a freshly reset Boost under the exact same fade.
+            // Re-enable from rest: matches a freshly reset Boost AND follows the independent 6 ms fade-in.
             let on_target = Controls::from(&params(true, BoostType::T808, 12.));
+            let on_gain_target = 10_f64.powf(12. / 20.);
+            let on_weights_target = [0., 1., 0., 0., 0.];
             let mut fresh = Boost::default();
             fresh.prepare(rate);
+            let mut fresh_indep = Boost::default();
+            fresh_indep.prepare(rate);
             let mut fresh_controls = controls;
-            for _ in 0..settle {
+            for k in 0..settle {
                 let x = signal(rate, n);
                 controls.slide(&on_target, a);
                 fresh_controls.slide(&on_target, a);
+                smooth_step(&mut ref_mix, 1., alpha);
+                smooth_step(&mut ref_gain, on_gain_target, alpha);
+                for (w, tw) in ref_weights.iter_mut().zip(on_weights_target) {
+                    smooth_step(w, tw, alpha);
+                }
+                let got = boost.tick(
+                    x,
+                    controls.boost_mix,
+                    controls.boost_gain,
+                    controls.boost_weights,
+                );
                 assert_eq!(
-                    boost.tick(
-                        x,
-                        controls.boost_mix,
-                        controls.boost_gain,
-                        controls.boost_weights
-                    ),
+                    got,
                     fresh.tick(
                         x,
                         fresh_controls.boost_mix,
                         fresh_controls.boost_gain,
                         fresh_controls.boost_weights
                     )
+                );
+                let expected = f64::from(fresh_indep.tick(
+                    x,
+                    ref_mix as f32,
+                    ref_gain as f32,
+                    ref_weights.map(|w| w as f32),
+                ));
+                let tol = 1e-3 * expected.abs().max(1.);
+                assert!(
+                    (f64::from(got) - expected).abs() < tol,
+                    "rate={rate} re-enable k={k}: got={got} expected={expected}"
                 );
                 n += 1;
             }

@@ -171,6 +171,8 @@ test('the input boost drives both voices and leaves bypass dry', async () => {
   const state = await host.getState();
 
   await host.recreate();
+  const recreated = await run();
+  expect(change(before[0]!, recreated[0]!)).toBeGreaterThan(0.1);
   await host.setState(state);
   const after = await run();
   expect(change(before[0]!, after[0]!)).toBeLessThan(1e-3);
