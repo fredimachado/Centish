@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.9.0](https://github.com/fredimachado/Centish/compare/v0.8.0...v0.9.0) (2026-12-20)
+
+
+### Features
+
+* add a Gate knob for the input expander ([#13](https://github.com/fredimachado/Centish/issues/13)) ([22384f8](https://github.com/fredimachado/Centish/commit/22384f84853de38116d68ff97bf42abcb65c9854)), closes [#12](https://github.com/fredimachado/Centish/issues/12)
+* add an input boost with selectable voicings ([#15](https://github.com/fredimachado/Centish/issues/15)) ([3568111](https://github.com/fredimachado/Centish/commit/3568111b5de4472260229abc3bcd009227d1c443)), closes [#9](https://github.com/fredimachado/Centish/issues/9)
+* add an input EQ before the first valve ([#18](https://github.com/fredimachado/Centish/issues/18)) ([09d54a7](https://github.com/fredimachado/Centish/commit/09d54a7a01a355d0f764a598df99dd89e87da8f5)), closes [#11](https://github.com/fredimachado/Centish/issues/11)
+* use the Straight Cut guitar logo in Centish and Centish Live ([27c97ea](https://github.com/fredimachado/Centish/commit/27c97eae7be0a0a6207c8f4a2df70b495c981fce))
+
+
+### Bug Fixes
+
+* tame high harmonics and gate pumping as chords fade ([#16](https://github.com/fredimachado/Centish/issues/16)) ([32c0ad0](https://github.com/fredimachado/Centish/commit/32c0ad0401f3ac667aef573927296b5d2c829e0c))
+
 ## [0.8.0](https://github.com/fredimachado/Centish/compare/v0.7.0...v0.8.0) (2026-12-20)
 
 
