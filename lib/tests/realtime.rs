@@ -406,3 +406,128 @@ fn retargeting_and_resting_input_eq_does_not_allocate() {
         }
     }
 }
+
+#[test]
+fn moving_independent_boosts_does_not_allocate() {
+    let input = input();
+    for layout in ["mono", "guitar", "stereo"] {
+        for block_size in [1, 63, 512, 4096] {
+            let mut processor = TestProcessor::<PluginProcessor>::new()
+                .named_layout(layout)
+                .sample_rate(48000.)
+                .block_size(block_size)
+                .parameter("double", 1.)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", 1.)
+                .parameter("boostLevel", 18.)
+                .parameter("rightInputBoost", 1.)
+                .parameter("rightBoostType", 4.)
+                .parameter("rightBoostLevel", 6.)
+                .build();
+
+            let mut offset = 0usize;
+            let mut run =
+                |processor: &mut TestProcessor<PluginProcessor>, frames: usize, tag: &str| {
+                    let mut remaining = frames;
+                    while remaining > 0 {
+                        let take = remaining.min(input.len() - offset);
+                        let slice = &input[offset..offset + take];
+                        offset = (offset + take) % input.len();
+                        let mut channels = vec![slice];
+                        if layout == "stereo" {
+                            channels.push(slice);
+                        }
+                        let out = processor.process(&channels);
+                        assert_eq!(processor.allocations(), 0, "{layout} {block_size} {tag}");
+                        assert!(out.iter().flatten().all(|s| s.is_finite()));
+                        remaining -= take;
+                    }
+                };
+
+            run(&mut processor, 256, "warm");
+
+            type BoostStep = (&'static [(&'static str, f64)], usize, &'static str);
+            // Asymmetric moves, opposing enables, Double sleep/wake with Right edits,
+            // and both-off rest followed by asymmetric wake.
+            let schedule: &[BoostStep] = &[
+                (
+                    &[
+                        ("boostType", 2.),
+                        ("rightBoostType", 0.),
+                        ("rightBoostLevel", 24.),
+                    ],
+                    64,
+                    "opposing_move",
+                ),
+                (
+                    &[
+                        ("boostLevel", 0.),
+                        ("rightBoostType", 3.),
+                        ("rightBoostLevel", 15.),
+                    ],
+                    32,
+                    "retarget",
+                ),
+                (
+                    &[
+                        ("inputBoost", 0.),
+                        ("rightInputBoost", 1.),
+                        ("rightBoostType", 1.),
+                    ],
+                    128,
+                    "left_off_right_on",
+                ),
+                (&[("double", 0.)], 3600, "double_sleep"),
+                (
+                    &[
+                        ("rightBoostType", 4.),
+                        ("rightBoostLevel", 21.),
+                        ("inputBoost", 1.),
+                    ],
+                    256,
+                    "edit_while_sleeping",
+                ),
+                (&[("double", 1.)], 512, "double_wake"),
+                (
+                    &[("inputBoost", 0.), ("rightInputBoost", 0.)],
+                    3600,
+                    "all_off_rest",
+                ),
+                (
+                    &[
+                        ("boostType", 3.),
+                        ("rightBoostType", 2.),
+                        ("rightBoostLevel", 12.),
+                    ],
+                    64,
+                    "edits_at_rest",
+                ),
+                (
+                    &[
+                        ("inputBoost", 1.),
+                        ("rightInputBoost", 1.),
+                        ("boostLevel", 18.),
+                    ],
+                    512,
+                    "re_enable",
+                ),
+            ];
+            for &(changes, frames, tag) in schedule {
+                for &(id, value) in changes {
+                    processor.set_parameter(id, value);
+                }
+                run(&mut processor, frames, tag);
+            }
+
+            let (status, allocs) = count_allocations(|| processor.reset());
+            assert_eq!(status, Status::Ok, "{layout} {block_size} reset");
+            assert_eq!(allocs, 0, "{layout} {block_size} reset");
+            processor.set_parameter("boostType", 4.);
+            processor.set_parameter("rightBoostType", 1.);
+            processor.set_parameter("rightBoostLevel", 9.);
+            processor.process(&[Vec::<f32>::new()]);
+            assert_eq!(processor.allocations(), 0, "{layout} {block_size} empty");
+            run(&mut processor, 512, "restart");
+        }
+    }
+}

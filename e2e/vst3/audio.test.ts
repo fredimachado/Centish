@@ -398,3 +398,80 @@ test('the input EQ shapes both voices, passes dry when off or neutral, and resta
   expect(restarted[0]!).toBeCloseToAudio(expected[0]!);
   expect(restarted[1]!).toBeCloseToAudio(expected[1]!);
 });
+
+test('host automation routes both boost sets independently', async () => {
+  const base = tone();
+  const high = sine(1800, { seconds: 0.5, amplitude: 0.06 });
+  const input = base.map((v, i) => v + high[i]!);
+  const change = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(a);
+
+  const host = await launchHost();
+  const params = await host.getParameters();
+  const idOf = (title: string) => {
+    const found = params.find((entry) => entry.title === title);
+    expect(found, `missing host parameter ${title}`).toBeDefined();
+    return found!.id;
+  };
+  const ids = {
+    double: idOf('Double'),
+    lOn: idOf('Input Boost'),
+    lType: idOf('Boost Type'),
+    lLevel: idOf('Boost Level'),
+    rOn: idOf('Input Boost R'),
+    rType: idOf('Boost Type R'),
+    rLevel: idOf('Boost Level R'),
+  };
+  expect(new Set(Object.values(ids)).size).toBe(7);
+
+  // Set Double On and Left = T808 12 dB (0.5), Right = Treble Boost 18 dB (0.75) via real host IDs.
+  const asymChanges = [
+    { id: ids.double, value: 1, frameOffset: 0 },
+    { id: ids.lOn, value: 1, frameOffset: 0 },
+    { id: ids.lType, value: 0.25, frameOffset: 0 }, // T808
+    { id: ids.lLevel, value: 0.5, frameOffset: 0 }, // 12 dB
+    { id: ids.rOn, value: 1, frameOffset: 0 },
+    { id: ids.rType, value: 1, frameOffset: 0 }, // Treble Boost
+    { id: ids.rLevel, value: 0.75, frameOffset: 0 }, // 18 dB
+  ];
+  await host.reset();
+  const asym = (await host.process({ inputs: [[input]], parameterChanges: asymChanges })).outputs[0]!;
+
+  // Matched symmetric references for Left (T808 12 dB) and Right (Treble Boost 18 dB).
+  const renderSymmetric = async (on: number, type: number, level: number) => {
+    const refHost = await launchHost();
+    const refParams = await refHost.getParameters();
+    const refId = (title: string) => refParams.find((entry) => entry.title === title)!.id;
+    const changes = [
+      { id: refId('Double'), value: 1, frameOffset: 0 },
+      { id: refId('Input Boost'), value: on, frameOffset: 0 },
+      { id: refId('Boost Type'), value: type, frameOffset: 0 },
+      { id: refId('Boost Level'), value: level, frameOffset: 0 },
+      { id: refId('Input Boost R'), value: on, frameOffset: 0 },
+      { id: refId('Boost Type R'), value: type, frameOffset: 0 },
+      { id: refId('Boost Level R'), value: level, frameOffset: 0 },
+    ];
+    await refHost.reset();
+    return (await refHost.process({ inputs: [[input]], parameterChanges: changes })).outputs[0]!;
+  };
+
+  const refLeft = await renderSymmetric(1, 0.25, 0.5);
+  const refRight = await renderSymmetric(1, 1, 0.75);
+  expect(change(refLeft[1]!, refRight[1]!)).toBeGreaterThan(0.05);
+  expect(asym[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(asym[1]!).toBeCloseToAudio(refRight[1]!);
+
+  // Automate ONLY Right off while keeping Left at T808 12 dB: Left stays identical, Right matches Off.
+  const rightOffChanges = [
+    { id: ids.rOn, value: 0, frameOffset: 0 },
+    { id: ids.rType, value: 0, frameOffset: 0 },
+    { id: ids.rLevel, value: 0, frameOffset: 0 },
+  ];
+  await host.reset();
+  const afterRightOff = (
+    await host.process({ inputs: [[input]], parameterChanges: rightOffChanges })
+  ).outputs[0]!;
+  const refOff = await renderSymmetric(0, 0, 0);
+  expect(afterRightOff[0]!).toBeCloseToAudio(refLeft[0]!);
+  expect(afterRightOff[1]!).toBeCloseToAudio(refOff[1]!);
+  expect(change(afterRightOff[1]!, refRight[1]!)).toBeGreaterThan(0.05);
+});

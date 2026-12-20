@@ -1324,6 +1324,9 @@ fn boost_off_ignores_type_and_level_on_both_voices() {
                 .parameter("inputBoost", 0.)
                 .parameter("boostType", f64::from(kind.index()))
                 .parameter("boostLevel", level)
+                .parameter("rightInputBoost", 0.)
+                .parameter("rightBoostType", f64::from((kind.index() + 1) % 5))
+                .parameter("rightBoostLevel", 24. - level)
                 .build()
                 .process(&[&x]);
             assert_eq!(y, reference, "kind={kind:?} level={level}");
@@ -1334,6 +1337,7 @@ fn boost_off_ignores_type_and_level_on_both_voices() {
     let mut moving = amp()
         .parameter("double", 1.)
         .parameter("inputBoost", 0.)
+        .parameter("rightInputBoost", 0.)
         .build();
     let mut out: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
     for (i, (kind, level)) in [(1., 24.), (4., 0.), (2., 18.5), (3., 24.)]
@@ -1342,6 +1346,8 @@ fn boost_off_ignores_type_and_level_on_both_voices() {
     {
         moving.set_parameter("boostType", kind);
         moving.set_parameter("boostLevel", level);
+        moving.set_parameter("rightBoostType", (kind + 2.) % 5.);
+        moving.set_parameter("rightBoostLevel", 24. - level);
         let chunk = moving.process(&[&x[i * 3000..(i + 1) * 3000]]);
         out[0].extend(&chunk[0]);
         out[1].extend(&chunk[1]);
@@ -1362,6 +1368,9 @@ fn boost_changes_both_voices_before_the_valves() {
                 .parameter("inputBoost", on)
                 .parameter("boostType", f64::from(kind.index()))
                 .parameter("boostLevel", level)
+                .parameter("rightInputBoost", on)
+                .parameter("rightBoostType", f64::from(kind.index()))
+                .parameter("rightBoostLevel", level)
                 .build()
                 .process(&[&x])
         };
@@ -1407,6 +1416,9 @@ fn boost_does_not_open_the_gate_or_move_the_input_meter() {
             .parameter("inputBoost", 1.)
             .parameter("boostType", f64::from(kind.index()))
             .parameter("boostLevel", 24.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", f64::from((kind.index() + 2) % 5))
+            .parameter("rightBoostLevel", 24.)
             .build();
         let y = boosted.process(&[&quiet]);
         assert_eq!(peak(&y[0]), 0., "{kind:?} ch 0");
@@ -1421,24 +1433,42 @@ fn boost_does_not_open_the_gate_or_move_the_input_meter() {
         .parameter("gate", -40.)
         .parameter("double", 1.)
         .parameter("inputBoost", 0.)
+        .parameter("rightInputBoost", 0.)
         .build();
     let y_dry = dry.process(&[&loud]);
     let meter_dry = dry.stream("inputPeak").unwrap();
     let gate_dry = dry.stream("gateGain").unwrap();
 
-    let mut hot_boost = amp()
-        .sample_rate(48000.)
-        .parameter("gate", -40.)
-        .parameter("double", 1.)
-        .parameter("inputBoost", 1.)
-        .parameter("boostType", f64::from(BoostType::T808.index()))
-        .parameter("boostLevel", 24.)
-        .build();
-    let y_hot = hot_boost.process(&[&loud]);
-    assert!(rms(&y_hot[0][6000..]) > 0.01 && rms(&y_hot[1][6000..]) > 0.01);
-    assert!(relative(&y_dry[0][6000..], &y_hot[0][6000..]) > 0.05);
-    assert_eq!(hot_boost.stream("inputPeak").unwrap(), meter_dry);
-    assert_eq!(hot_boost.stream("gateGain").unwrap(), gate_dry);
+    for (l_on, r_on, l_kind, r_kind) in [
+        (1., 1., BoostType::T808.index(), BoostType::T808.index()),
+        (
+            1.,
+            1.,
+            BoostType::T808.index(),
+            BoostType::TrebleBoost.index(),
+        ),
+        (0., 1., 0, BoostType::TrebleBoost.index()),
+    ] {
+        let mut hot_boost = amp()
+            .sample_rate(48000.)
+            .parameter("gate", -40.)
+            .parameter("double", 1.)
+            .parameter("inputBoost", l_on)
+            .parameter("boostType", f64::from(l_kind))
+            .parameter("boostLevel", 24.)
+            .parameter("rightInputBoost", r_on)
+            .parameter("rightBoostType", f64::from(r_kind))
+            .parameter("rightBoostLevel", 24.)
+            .build();
+        let y_hot = hot_boost.process(&[&loud]);
+        assert!(rms(&y_hot[0][6000..]) > 0.01 && rms(&y_hot[1][6000..]) > 0.01);
+        if l_on == 1. {
+            assert!(relative(&y_dry[0][6000..], &y_hot[0][6000..]) > 0.05);
+        }
+        assert!(relative(&y_dry[1][6000..], &y_hot[1][6000..]) > 0.05);
+        assert_eq!(hot_boost.stream("inputPeak").unwrap(), meter_dry);
+        assert_eq!(hot_boost.stream("gateGain").unwrap(), gate_dry);
+    }
 }
 
 #[test]
@@ -1454,6 +1484,9 @@ fn neutral_gain_matches_more_input_with_gate_off() {
             .parameter("inputBoost", 1.)
             .parameter("boostType", f64::from(BoostType::Neutral.index()))
             .parameter("boostLevel", 12.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", f64::from(RightBoostType::Neutral.index()))
+            .parameter("rightBoostLevel", 12.)
             .build();
         let y_boost = via_boost.process(&[&x]);
 
@@ -1676,6 +1709,12 @@ fn reset_initializes_the_whole_panel_from_the_next_audio_block() {
         .parameter("inputBoost", 1.)
         .parameter("boostType", f64::from(BoostType::SuperOd.index()))
         .parameter("boostLevel", 14.5)
+        .parameter("rightInputBoost", 1.)
+        .parameter(
+            "rightBoostType",
+            f64::from(RightBoostType::TrebleBoost.index()),
+        )
+        .parameter("rightBoostLevel", 9.5)
         .build()
         .process(&[&x]);
     assert!(rms(&expected[0]) > 0.01 && rms(&expected[1]) > 0.01);
@@ -1726,6 +1765,12 @@ fn reset_initializes_the_whole_panel_from_the_next_audio_block() {
         p.set_parameter("inputBoost", 1.);
         p.set_parameter("boostType", f64::from(BoostType::SuperOd.index()));
         p.set_parameter("boostLevel", 14.5);
+        p.set_parameter("rightInputBoost", 1.);
+        p.set_parameter(
+            "rightBoostType",
+            f64::from(RightBoostType::TrebleBoost.index()),
+        );
+        p.set_parameter("rightBoostLevel", 9.5);
 
         assert_eq!(p.process(&[&x]), expected, "second_reset={second_reset}");
     }
@@ -1745,6 +1790,9 @@ fn boost_reset_rate_changes_and_block_splits_are_deterministic() {
                 .parameter("inputBoost", 1.)
                 .parameter("boostType", f64::from(kind.index()))
                 .parameter("boostLevel", 15.)
+                .parameter("rightInputBoost", 1.)
+                .parameter("rightBoostType", f64::from(kind.index()))
+                .parameter("rightBoostLevel", 15.)
                 .build();
             p.process(&[Vec::<f32>::new()]);
             let y = p.process(&[&x]);
@@ -1763,6 +1811,9 @@ fn boost_reset_rate_changes_and_block_splits_are_deterministic() {
             .parameter("inputBoost", 1.)
             .parameter("boostType", f64::from(kind.index()))
             .parameter("boostLevel", 15.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", f64::from(kind.index()))
+            .parameter("rightBoostLevel", 15.)
             .build();
         p.process(&[&bright_chord(44100., 4096)]);
         for next_rate in [96000., 48000.] {
@@ -1774,6 +1825,9 @@ fn boost_reset_rate_changes_and_block_splits_are_deterministic() {
                 .parameter("inputBoost", 1.)
                 .parameter("boostType", f64::from(kind.index()))
                 .parameter("boostLevel", 15.)
+                .parameter("rightInputBoost", 1.)
+                .parameter("rightBoostType", f64::from(kind.index()))
+                .parameter("rightBoostLevel", 15.)
                 .build()
                 .process(&[&y_x]);
             assert_eq!(p.process(&[&y_x]), fresh, "{kind:?} reprepare {next_rate}");
@@ -1793,6 +1847,9 @@ fn boost_and_bypass_preserve_the_original_stereo_di() {
             .parameter("inputBoost", 1.)
             .parameter("boostType", f64::from(kind.index()))
             .parameter("boostLevel", 24.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", f64::from((kind.index() + 2) % 5))
+            .parameter("rightBoostLevel", 18.)
             .build();
         assert_eq!(
             p.process(&[&left, &right]),
@@ -1846,6 +1903,9 @@ fn boosted_all_layouts_oversampling_and_extreme_bounds() {
             .parameter("inputBoost", 1.)
             .parameter("boostType", f64::from(BoostType::T808.index()))
             .parameter("boostLevel", 12.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", f64::from(RightBoostType::T808.index()))
+            .parameter("rightBoostLevel", 12.)
             .build()
     };
     let steady = [0., 1., 2.].map(|os| create(os).process(&[&long]));
@@ -1879,6 +1939,9 @@ fn boosted_all_layouts_oversampling_and_extreme_bounds() {
                         .parameter("inputBoost", 1.)
                         .parameter("boostType", f64::from(kind.index()))
                         .parameter("boostLevel", 24.)
+                        .parameter("rightInputBoost", 1.)
+                        .parameter("rightBoostType", f64::from(kind.index()))
+                        .parameter("rightBoostLevel", 24.)
                         .build();
                     assert_eq!(p.process(&[vec![0.; 128]]), vec![vec![0.; 128]; 2]);
                     let mut bad = square(rate as f32, 6000);
@@ -1902,6 +1965,9 @@ fn boosted_all_layouts_oversampling_and_extreme_bounds() {
                     p.set_parameter("boostType", 0.);
                     p.set_parameter("boostLevel", 0.);
                     p.set_parameter("inputBoost", 0.);
+                    p.set_parameter("rightBoostType", 0.);
+                    p.set_parameter("rightBoostLevel", 0.);
+                    p.set_parameter("rightInputBoost", 0.);
                     let y = p.process(&[chord(rate as f32, 4096)]);
                     assert!(
                         y.iter().flatten().all(|s| s.is_finite()),
@@ -1929,6 +1995,9 @@ fn tail_dies_away_with_boost_at_maximum_settings() {
                     .parameter("inputBoost", 1.)
                     .parameter("boostType", f64::from(kind.index()))
                     .parameter("boostLevel", 24.)
+                    .parameter("rightInputBoost", 1.)
+                    .parameter("rightBoostType", f64::from(kind.index()))
+                    .parameter("rightBoostLevel", 24.)
                     .build();
                 p.process(&[square(rate as f32, 12000)]);
                 let tail = p.process(&[vec![0.; (rate * TAIL_SECONDS) as usize]]);
@@ -1999,6 +2068,732 @@ fn loud_burst_with_ac_boost_settles_to_exact_zeros() {
 #[test]
 fn loud_burst_with_treble_boost_settles_to_exact_zeros() {
     check_boosted_loud_burst_settles(BoostType::TrebleBoost);
+}
+
+#[test]
+fn independent_boosts_match_single_set_renders() {
+    let run_pair = |rate: f64,
+                    left: (bool, usize, f64),
+                    right: (bool, usize, f64),
+                    x: &[f32]|
+     -> Vec<Vec<f32>> {
+        amp()
+            .sample_rate(rate)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", f64::from(u8::from(left.0)))
+            .parameter("boostType", left.1 as f64)
+            .parameter("boostLevel", left.2)
+            .parameter("rightInputBoost", f64::from(u8::from(right.0)))
+            .parameter("rightBoostType", right.1 as f64)
+            .parameter("rightBoostLevel", right.2)
+            .build()
+            .process(&[x])
+    };
+    let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+
+    for rate in [32000., 48000., 192000.] {
+        let frames = (rate * 0.1) as usize;
+        let x = bright_chord(rate as f32, frames);
+
+        // All four enable combinations with distinct non-neutral voicings and levels.
+        let left_cfg = (1usize, 18.0_f64); // T808, 18 dB
+        let right_cfg = (4usize, 9.0_f64); // Treble Boost, 9 dB
+        for l_on in [false, true] {
+            for r_on in [false, true] {
+                let l = (l_on, left_cfg.0, left_cfg.1);
+                let r = (r_on, right_cfg.0, right_cfg.1);
+                let asym = run_pair(rate, l, r, &x);
+                let ref_l = run_pair(rate, l, l, &x);
+                let ref_r = run_pair(rate, r, r, &x);
+                assert!(rms(&ref_l[0]) > 0.01 && rms(&ref_r[1]) > 0.01);
+                if l_on || r_on {
+                    assert!(
+                        relative(&ref_l[0][frames / 3..], &ref_r[0][frames / 3..]) > 0.03,
+                        "rate={rate} ({l_on},{r_on}): symmetric references must differ"
+                    );
+                }
+                assert!(
+                    bits_eq(&asym[0], &ref_l[0]),
+                    "rate={rate} ({l_on},{r_on}): Left channel did not match Left symmetric reference"
+                );
+                assert!(
+                    bits_eq(&asym[1], &ref_r[1]),
+                    "rate={rate} ({l_on},{r_on}): Right channel did not match Right symmetric reference"
+                );
+            }
+        }
+    }
+
+    // Every voicing paired with a different voicing, plus level extremes including 0 dB.
+    let rate = 48000.;
+    let x = bright_chord(rate as f32, 6000);
+    for l_kind in 0..5 {
+        let r_kind = (l_kind + 2) % 5;
+        for (l_lvl, r_lvl) in [(0., 18.), (24., 0.), (12., 19.5)] {
+            let l = (true, l_kind, l_lvl);
+            let r = (true, r_kind, r_lvl);
+            let asym = run_pair(rate, l, r, &x);
+            let ref_l = run_pair(rate, l, l, &x);
+            let ref_r = run_pair(rate, r, r, &x);
+            assert!(
+                relative(&ref_l[0][2000..], &ref_r[0][2000..]) > 0.02,
+                "kinds ({l_kind},{r_kind}) levels ({l_lvl},{r_lvl}): references must differ"
+            );
+            assert!(
+                bits_eq(&asym[0], &ref_l[0]),
+                "kinds ({l_kind},{r_kind}) levels ({l_lvl},{r_lvl}): ch 0 mismatch"
+            );
+            assert!(
+                bits_eq(&asym[1], &ref_r[1]),
+                "kinds ({l_kind},{r_kind}) levels ({l_lvl},{r_lvl}): ch 1 mismatch"
+            );
+        }
+    }
+}
+
+#[test]
+fn boost_automation_is_independent() {
+    let rate = 48000.;
+    let x = bright_chord(rate as f32, 16000);
+    let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+    let build = |l: (f64, f64, f64), r: (f64, f64, f64)| {
+        amp()
+            .sample_rate(rate)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", l.0)
+            .parameter("boostType", l.1)
+            .parameter("boostLevel", l.2)
+            .parameter("rightInputBoost", r.0)
+            .parameter("rightBoostType", r.1)
+            .parameter("rightBoostLevel", r.2)
+            .build()
+    };
+
+    // Case A: Left fixed, Right automated across enable, type and level.
+    let fixed_l = (1., 1., 12.); // On, T808, 12 dB
+    let r_steps = [
+        (0., 0., 0.),
+        (1., 4., 20.),
+        (1., 2., 6.),
+        (1., 3., 24.),
+        (0., 1., 15.),
+    ];
+    let mut asym = build(fixed_l, r_steps[0]);
+    let mut ref_l = build(fixed_l, fixed_l);
+    let mut ref_r = build(r_steps[0], r_steps[0]);
+    let mut fixed_r_ref = build(r_steps[0], r_steps[0]);
+    let (mut asym_out, mut refl_out, mut refr_out, mut fixedr_out) = (
+        [Vec::new(), Vec::new()],
+        [Vec::new(), Vec::new()],
+        [Vec::new(), Vec::new()],
+        [Vec::new(), Vec::new()],
+    );
+    let chunk = x.len() / r_steps.len();
+    for (i, &(on, kind, level)) in r_steps.iter().enumerate() {
+        if i > 0 {
+            asym.set_parameter("rightInputBoost", on);
+            asym.set_parameter("rightBoostType", kind);
+            asym.set_parameter("rightBoostLevel", level);
+            for (l_id, r_id, v) in [
+                ("inputBoost", "rightInputBoost", on),
+                ("boostType", "rightBoostType", kind),
+                ("boostLevel", "rightBoostLevel", level),
+            ] {
+                ref_r.set_parameter(l_id, v);
+                ref_r.set_parameter(r_id, v);
+            }
+        }
+        let slice = &x[i * chunk..(i + 1) * chunk];
+        for (dst, y) in [
+            (&mut asym_out, asym.process(&[slice])),
+            (&mut refl_out, ref_l.process(&[slice])),
+            (&mut refr_out, ref_r.process(&[slice])),
+            (&mut fixedr_out, fixed_r_ref.process(&[slice])),
+        ] {
+            dst[0].extend(&y[0]);
+            dst[1].extend(&y[1]);
+        }
+    }
+    assert!(relative(&refr_out[1], &fixedr_out[1]) > 0.05);
+    assert!(
+        bits_eq(&asym_out[0], &refl_out[0]),
+        "Case A: Right automation perturbed fixed Left channel"
+    );
+    assert!(
+        bits_eq(&asym_out[1], &refr_out[1]),
+        "Case A: automated Right channel did not match moving symmetric reference"
+    );
+
+    // Case B: Right fixed, Left automated across enable, type and level.
+    let fixed_r = (1., 2., 15.); // On, Super OD, 15 dB
+    let l_steps = [
+        (0., 0., 0.),
+        (1., 3., 21.),
+        (1., 4., 3.),
+        (1., 1., 18.),
+        (0., 2., 9.),
+    ];
+    let mut asym = build(l_steps[0], fixed_r);
+    let mut ref_l = build(l_steps[0], l_steps[0]);
+    let mut ref_r = build(fixed_r, fixed_r);
+    let mut fixed_l_ref = build(l_steps[0], l_steps[0]);
+    let (mut asym_out, mut refl_out, mut refr_out, mut fixedl_out) = (
+        [Vec::new(), Vec::new()],
+        [Vec::new(), Vec::new()],
+        [Vec::new(), Vec::new()],
+        [Vec::new(), Vec::new()],
+    );
+    for (i, &(on, kind, level)) in l_steps.iter().enumerate() {
+        if i > 0 {
+            asym.set_parameter("inputBoost", on);
+            asym.set_parameter("boostType", kind);
+            asym.set_parameter("boostLevel", level);
+            for (l_id, r_id, v) in [
+                ("inputBoost", "rightInputBoost", on),
+                ("boostType", "rightBoostType", kind),
+                ("boostLevel", "rightBoostLevel", level),
+            ] {
+                ref_l.set_parameter(l_id, v);
+                ref_l.set_parameter(r_id, v);
+            }
+        }
+        let slice = &x[i * chunk..(i + 1) * chunk];
+        for (dst, y) in [
+            (&mut asym_out, asym.process(&[slice])),
+            (&mut refl_out, ref_l.process(&[slice])),
+            (&mut refr_out, ref_r.process(&[slice])),
+            (&mut fixedl_out, fixed_l_ref.process(&[slice])),
+        ] {
+            dst[0].extend(&y[0]);
+            dst[1].extend(&y[1]);
+        }
+    }
+    assert!(relative(&refl_out[0], &fixedl_out[0]) > 0.05);
+    assert!(
+        bits_eq(&asym_out[1], &refr_out[1]),
+        "Case B: Left automation perturbed fixed Right channel"
+    );
+    assert!(
+        bits_eq(&asym_out[0], &refl_out[0]),
+        "Case B: automated Left channel did not match moving symmetric reference"
+    );
+}
+
+#[test]
+fn double_off_ignores_right_boost_edits() {
+    let x = bright_chord(48000., 12000);
+    for left_on in [0., 1.] {
+        let mut base = amp()
+            .sample_rate(48000.)
+            .parameter("double", 0.)
+            .parameter("gate", -40.)
+            .parameter("inputBoost", left_on)
+            .parameter("boostType", 1.)
+            .parameter("boostLevel", 12.)
+            .parameter("rightInputBoost", 0.)
+            .parameter("rightBoostType", 0.)
+            .parameter("rightBoostLevel", 0.)
+            .build();
+        let mut edited = amp()
+            .sample_rate(48000.)
+            .parameter("double", 0.)
+            .parameter("gate", -40.)
+            .parameter("inputBoost", left_on)
+            .parameter("boostType", 1.)
+            .parameter("boostLevel", 12.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", 4.)
+            .parameter("rightBoostLevel", 24.)
+            .build();
+
+        let edits = [
+            (1., 1., 24.),
+            (1., 2., 0.),
+            (0., 3., 18.),
+            (1., 4., 24.),
+            (1., 0., 21.),
+            (1., 4., 18.),
+        ];
+        let step_len = x.len() / edits.len();
+        for (i, &(on, kind, level)) in edits.iter().enumerate() {
+            edited.set_parameter("rightInputBoost", on);
+            edited.set_parameter("rightBoostType", kind);
+            edited.set_parameter("rightBoostLevel", level);
+            let chunk = &x[i * step_len..(i + 1) * step_len];
+            let a = base.process(&[chunk]);
+            let b = edited.process(&[chunk]);
+            assert!(rms(&a[0]) > 0.01);
+            for ch in 0..2 {
+                assert!(
+                    a[ch]
+                        .iter()
+                        .zip(&b[ch])
+                        .all(|(u, v)| u.to_bits() == v.to_bits()),
+                    "left_on={left_on} step={i} ch={ch}: Right edit audible while Double off"
+                );
+            }
+            assert_eq!(base.stream("inputPeak"), edited.stream("inputPeak"));
+            assert_eq!(base.stream("outputPeak"), edited.stream("outputPeak"));
+            assert_eq!(base.stream("gateGain"), edited.stream("gateGain"));
+        }
+
+        // Enabling Double now proves the stored Right edits were actually applied to Right.
+        base.set_parameter("double", 1.);
+        edited.set_parameter("double", 1.);
+        let after_base = base.process(&[&x[..4800]]);
+        let after_edited = edited.process(&[&x[..4800]]);
+        assert!(
+            relative(&after_base[1][2000..], &after_edited[1][2000..]) > 0.05,
+            "left_on={left_on}: Right edits did not take effect after Double enabled"
+        );
+    }
+}
+
+#[test]
+fn double_wakes_with_its_own_boost_history() {
+    let rate = 48000_f64;
+    let x = bright_chord(rate as f32, 24000);
+    let alpha = 1_f32 - (-1_f32 / (rate as f32 * 0.006)).exp();
+    let out_gain = 10_f32.powf(-12. / 20.);
+
+    // Check that the second voice's isolated output `two` matches `ref_r`'s `two` at every
+    // sample starting from the very first sample after wake (including samples emerging from
+    // SecondTake's ~17.7 ms pre-wake delay ring buffer at spread = 20 ms).
+    let assert_wake_matches_independent_history = |label: &str,
+                                                   asym_wake: &[Vec<f32>],
+                                                   ref_r_wake: &[Vec<f32>],
+                                                   check_early_diff_vs_left: Option<
+        &[Vec<f32>],
+    >| {
+        assert_eq!(asym_wake[0].len(), ref_r_wake[0].len());
+        let mut blend = 0_f32;
+        let mut max_err = 0_f32;
+        let mut worst_k = 0usize;
+        for k in 0..asym_wake[0].len() {
+            let d = 1. - blend;
+            blend = if d.abs() < 1e-5 {
+                1.
+            } else {
+                blend + alpha * d
+            };
+            // Ensure output limiter stayed strictly linear (< 0.8) so inversion is exact.
+            assert!(
+                asym_wake[0][k].abs() < 0.79
+                    && asym_wake[1][k].abs() < 0.79
+                    && ref_r_wake[0][k].abs() < 0.79
+                    && ref_r_wake[1][k].abs() < 0.79,
+                "{label} k={k}: output hit limiter"
+            );
+            let norm = (1. - 2. * blend * (1. - blend)).sqrt();
+            let one_asym = asym_wake[0][k] / out_gain;
+            let one_ref = ref_r_wake[0][k] / out_gain;
+            let two_asym = ((asym_wake[1][k] / out_gain) * norm - (1. - blend) * one_asym) / blend;
+            let two_ref = ((ref_r_wake[1][k] / out_gain) * norm - (1. - blend) * one_ref) / blend;
+            let err = (two_asym - two_ref).abs();
+            if err > max_err {
+                max_err = err;
+                worst_k = k;
+            }
+            // Exact to f32 arithmetic once blend is non-tiny, and bit-identical once settled.
+            if k >= 8 {
+                assert!(
+                    err < 5e-5,
+                    "{label}: sample {k} after wake diverged from independent Right history: two_asym={two_asym} two_ref={two_ref} err={err}"
+                );
+            }
+            if blend == 1. {
+                assert_eq!(
+                    asym_wake[1][k].to_bits(),
+                    ref_r_wake[1][k].to_bits(),
+                    "{label}: settled sample {k} not bit-identical to Right reference"
+                );
+            }
+        }
+        assert!(
+            max_err < 1e-3,
+            "{label}: worst err {max_err} at k={worst_k}"
+        );
+        // Verify early pre-wake delay window (frames 100..750, well inside 850-sample delay)
+        // actually distinguishes Right's history from Left's history when they differ.
+        if let Some(ref_l_wake) = check_early_diff_vs_left {
+            let mut blend = 0_f32;
+            let mut early_r = Vec::new();
+            let mut early_l = Vec::new();
+            for k in 0..750 {
+                let d = 1. - blend;
+                blend = if d.abs() < 1e-5 {
+                    1.
+                } else {
+                    blend + alpha * d
+                };
+                if k >= 100 {
+                    let norm = (1. - 2. * blend * (1. - blend)).sqrt();
+                    let two_asym = ((asym_wake[1][k] / out_gain) * norm
+                        - (1. - blend) * (asym_wake[0][k] / out_gain))
+                        / blend;
+                    let two_l = ((ref_l_wake[1][k] / out_gain) * norm
+                        - (1. - blend) * (ref_l_wake[0][k] / out_gain))
+                        / blend;
+                    early_r.push(two_asym);
+                    early_l.push(two_l);
+                }
+            }
+            assert!(
+                relative(&early_r, &early_l) > 0.05,
+                "{label}: early pre-wake delay window did not separate Right from Left"
+            );
+        }
+    };
+
+    let make = |l: (f64, f64, f64), r: (f64, f64, f64)| {
+        amp()
+            .sample_rate(rate)
+            .parameter("double", 0.)
+            .parameter("spread", 20.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", l.0)
+            .parameter("boostType", l.1)
+            .parameter("boostLevel", l.2)
+            .parameter("rightInputBoost", r.0)
+            .parameter("rightBoostType", r.1)
+            .parameter("rightBoostLevel", r.2)
+            .build()
+    };
+
+    // 1. Equal moving settings during sleep and across wake remain bit-identical.
+    {
+        let mut a = make((1., 1., 4.), (1., 1., 4.));
+        let mut b = make((1., 1., 4.), (1., 1., 4.));
+        for step in 0..10 {
+            let lvl = 4. + 2. * step as f64;
+            for p in [&mut a, &mut b] {
+                p.set_parameter("boostLevel", lvl);
+                p.set_parameter("rightBoostLevel", lvl);
+                if step == 4 {
+                    p.set_parameter("double", 1.);
+                }
+                if step == 5 {
+                    p.set_parameter("boostType", 4.);
+                    p.set_parameter("rightBoostType", 4.);
+                }
+            }
+            let chunk = &x[step * 1000..(step + 1) * 1000];
+            let ya = a.process(&[chunk]);
+            let yb = b.process(&[chunk]);
+            assert_eq!(ya, yb, "equal moving wake step {step}");
+        }
+    }
+
+    // 2. Differing type and level during sleep, wake directly into those settings.
+    {
+        let l = (1., 0., 0.);
+        let r = (1., 1., 24.);
+        let mut asym = make(l, r);
+        let mut ref_r = make(r, r);
+        let mut ref_l = make(l, l);
+        asym.process(&[&x[..4000]]);
+        ref_r.process(&[&x[..4000]]);
+        ref_l.process(&[&x[..4000]]);
+        asym.set_parameter("double", 1.);
+        ref_r.set_parameter("double", 1.);
+        ref_l.set_parameter("double", 1.);
+        let wa = asym.process(&[&x[4000..12000]]);
+        let wr = ref_r.process(&[&x[4000..12000]]);
+        let wl = ref_l.process(&[&x[4000..12000]]);
+        assert_wake_matches_independent_history("differing_type_level", &wa, &wr, Some(&wl));
+    }
+
+    // 3. Opposing enables during sleep (Left On / Right Off, and Left Off / Right On).
+    for (label, l, r) in [
+        ("left_on_right_off", (1., 1., 24.), (0., 4., 24.)),
+        ("left_off_right_on", (0., 1., 24.), (1., 4., 24.)),
+    ] {
+        let mut asym = make(l, r);
+        let mut ref_r = make(r, r);
+        let mut ref_l = make(l, l);
+        asym.process(&[&x[..4000]]);
+        ref_r.process(&[&x[..4000]]);
+        ref_l.process(&[&x[..4000]]);
+        asym.set_parameter("double", 1.);
+        ref_r.set_parameter("double", 1.);
+        ref_l.set_parameter("double", 1.);
+        let wa = asym.process(&[&x[4000..12000]]);
+        let wr = ref_r.process(&[&x[4000..12000]]);
+        let wl = ref_l.process(&[&x[4000..12000]]);
+        assert_wake_matches_independent_history(label, &wa, &wr, Some(&wl));
+    }
+
+    // 4. Earlier divergence during sleep followed by equal targets right before wake:
+    // Left was On T808 24 dB while Right was Off; then both target On T808 24 dB on wake.
+    // Right must NOT copy Left's warm filter history on wake.
+    {
+        let mut asym = make((1., 1., 24.), (0., 1., 24.));
+        let mut ref_r = make((0., 1., 24.), (0., 1., 24.));
+        asym.process(&[&x[..4000]]);
+        ref_r.process(&[&x[..4000]]);
+        asym.set_parameter("rightInputBoost", 1.);
+        asym.set_parameter("double", 1.);
+        ref_r.set_parameter("inputBoost", 1.);
+        ref_r.set_parameter("rightInputBoost", 1.);
+        ref_r.set_parameter("double", 1.);
+        let wa = asym.process(&[&x[4000..12000]]);
+        let wr = ref_r.process(&[&x[4000..12000]]);
+        assert_wake_matches_independent_history("diverge_then_equal_on_wake", &wa, &wr, None);
+    }
+
+    // 5. Edits to Right during sleep (changing enable, type and level before wake).
+    {
+        let l = (1., 0., 6.);
+        let mut asym = make(l, (0., 0., 0.));
+        let mut ref_r = make((0., 0., 0.), (0., 0., 0.));
+        let mut ref_l = make(l, l);
+        for (i, (on, kind, level)) in [(1., 1., 20.), (1., 2., 14.), (1., 4., 22.)]
+            .into_iter()
+            .enumerate()
+        {
+            let slice = &x[i * 1500..(i + 1) * 1500];
+            asym.set_parameter("rightInputBoost", on);
+            asym.set_parameter("rightBoostType", kind);
+            asym.set_parameter("rightBoostLevel", level);
+            ref_r.set_parameter("inputBoost", on);
+            ref_r.set_parameter("boostType", kind);
+            ref_r.set_parameter("boostLevel", level);
+            ref_r.set_parameter("rightInputBoost", on);
+            ref_r.set_parameter("rightBoostType", kind);
+            ref_r.set_parameter("rightBoostLevel", level);
+            asym.process(&[slice]);
+            ref_r.process(&[slice]);
+            ref_l.process(&[slice]);
+        }
+        asym.set_parameter("double", 1.);
+        ref_r.set_parameter("double", 1.);
+        ref_l.set_parameter("double", 1.);
+        let wa = asym.process(&[&x[4500..12500]]);
+        let wr = ref_r.process(&[&x[4500..12500]]);
+        let wl = ref_l.process(&[&x[4500..12500]]);
+        assert_wake_matches_independent_history("edits_during_sleep", &wa, &wr, Some(&wl));
+    }
+}
+
+#[test]
+fn boost_is_before_the_second_take() {
+    let rate = 48000_f64;
+    let x = bright_chord(rate as f32, 12000);
+    // At spread = 20 ms, SecondTake starts at ~17.7 ms (~849 samples) of delay.
+    // Switching both boosts from Off to Treble Boost +24 dB at frame 4000 must leave
+    // channel 1 bit-identical to an Off processor for the first 600 frames (still inside
+    // the pre-boost delay ring buffer), while channel 0 changes immediately and channel 1
+    // changes strongly once the delayed boosted audio exits SecondTake.
+    let build_off = || {
+        amp()
+            .sample_rate(rate)
+            .parameter("double", 1.)
+            .parameter("spread", 20.)
+            .parameter("output", -12.)
+            .parameter("inputBoost", 0.)
+            .parameter("boostType", 4.)
+            .parameter("boostLevel", 24.)
+            .parameter("rightInputBoost", 0.)
+            .parameter("rightBoostType", 4.)
+            .parameter("rightBoostLevel", 24.)
+            .build()
+    };
+    let mut steady_off = build_off();
+    let mut switched = build_off();
+    let head_off = steady_off.process(&[&x[..4000]]);
+    let head_sw = switched.process(&[&x[..4000]]);
+    assert_eq!(head_off, head_sw);
+
+    switched.set_parameter("inputBoost", 1.);
+    switched.set_parameter("rightInputBoost", 1.);
+    let tail_off = steady_off.process(&[&x[4000..]]);
+    let tail_sw = switched.process(&[&x[4000..]]);
+
+    // Channel 0 changes immediately inside frames 0..600.
+    assert!(relative(&tail_off[0][..600], &tail_sw[0][..600]) > 0.1);
+    // Channel 1 MUST remain bit-identical during frames 0..600 because Right boost is
+    // strictly before SecondTake's ~849-sample delay.
+    assert!(
+        tail_off[1][..600]
+            .iter()
+            .zip(&tail_sw[1][..600])
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "channel 1 changed before SecondTake's delay elapsed: Right boost is after extra.tick"
+    );
+    // Once the delayed boosted samples exit SecondTake, channel 1 changes strongly.
+    assert!(relative(&tail_off[1][2000..], &tail_sw[1][2000..]) > 0.1);
+}
+
+#[test]
+fn independent_boost_reset_reprepare_and_layouts() {
+    let rate = 48000_f64;
+    let x = bright_chord(rate as f32, 6000);
+    let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+    let asym_builder = |r: f64, layout: &str, os: f64| {
+        amp()
+            .sample_rate(r)
+            .named_layout(layout)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("oversampling", os)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", 1.) // T808
+            .parameter("boostLevel", 18.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", 4.) // Treble Boost
+            .parameter("rightBoostLevel", 9.)
+    };
+
+    // 1. Reset during opposite mid-fades + empty block must match fresh target bit-for-bit.
+    {
+        let mut p = asym_builder(rate, "guitar", 1.).build();
+        p.process(&[&x[..2000]]);
+        p.set_parameter("boostType", 3.); // AC Boost
+        p.set_parameter("boostLevel", 6.);
+        p.set_parameter("rightBoostType", 2.); // Super OD
+        p.set_parameter("rightBoostLevel", 21.);
+        p.process(&[&x[2000..2064]]); // mid-fade on both boosts
+        assert_eq!(p.reset(), soundor::testing::Status::Ok);
+        // Empty block with intermediate settings must not consume pending restart.
+        p.set_parameter("boostType", 0.);
+        p.set_parameter("rightBoostType", 0.);
+        p.process(&[Vec::<f32>::new()]);
+        p.set_parameter("boostType", 3.);
+        p.set_parameter("rightBoostType", 2.);
+        let restarted = p.process(&[&x]);
+
+        let fresh = amp()
+            .sample_rate(rate)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("oversampling", 1.)
+            .parameter("inputBoost", 1.)
+            .parameter("boostType", 3.)
+            .parameter("boostLevel", 6.)
+            .parameter("rightInputBoost", 1.)
+            .parameter("rightBoostType", 2.)
+            .parameter("rightBoostLevel", 21.)
+            .build()
+            .process(&[&x]);
+        assert!(bits_eq(&restarted[0], &fresh[0]), "reset Left mismatch");
+        assert!(bits_eq(&restarted[1], &fresh[1]), "reset Right mismatch");
+    }
+
+    // 2. Sample-rate change via reprepare matches fresh instance bit-for-bit.
+    {
+        let mut p = asym_builder(44100., "guitar", 1.).build();
+        p.process(&[&bright_chord(44100., 2048)]);
+        for next_rate in [96000., 48000.] {
+            let y_x = bright_chord(next_rate as f32, 4096);
+            p.prepare(next_rate, 512);
+            let got = p.process(&[&y_x]);
+            let fresh = asym_builder(next_rate, "guitar", 1.)
+                .build()
+                .process(&[&y_x]);
+            assert!(bits_eq(&got[0], &fresh[0]), "reprepare {next_rate} Left");
+            assert!(bits_eq(&got[1], &fresh[1]), "reprepare {next_rate} Right");
+        }
+    }
+
+    // 3. Oversampling 4x/8x/16x: both boosts must be prepared at session rate, not oversampled rate.
+    {
+        let bass = sine(rate as f32, 400., 0.12, 8000);
+        let mut ch1_4x = Vec::new();
+        let mut ch1_16x = Vec::new();
+        for os in [0., 1., 2.] {
+            let asym = asym_builder(rate, "guitar", os).build().process(&[&x]);
+            let ref_l = amp()
+                .sample_rate(rate)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("oversampling", os)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", 1.)
+                .parameter("boostLevel", 18.)
+                .parameter("rightInputBoost", 1.)
+                .parameter("rightBoostType", 1.)
+                .parameter("rightBoostLevel", 18.)
+                .build()
+                .process(&[&x]);
+            let ref_r = amp()
+                .sample_rate(rate)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("oversampling", os)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", 4.)
+                .parameter("boostLevel", 9.)
+                .parameter("rightInputBoost", 1.)
+                .parameter("rightBoostType", 4.)
+                .parameter("rightBoostLevel", 9.)
+                .build()
+                .process(&[&x]);
+            assert!(bits_eq(&asym[0], &ref_l[0]), "os={os} ch 0");
+            assert!(bits_eq(&asym[1], &ref_r[1]), "os={os} ch 1");
+
+            // Measure clean 400 Hz through Treble Boost (2650 Hz HPF): preparing at oversampled
+            // rate shifts the corner up by 4x/16x and slashes 400 Hz level between 4x and 16x.
+            let clean_tb = amp()
+                .sample_rate(rate)
+                .parameter("lead", 0.)
+                .parameter("volume", 1.)
+                .parameter("cab", 0.)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("oversampling", os)
+                .parameter("inputBoost", 1.)
+                .parameter("boostType", 4.)
+                .parameter("boostLevel", 12.)
+                .parameter("rightInputBoost", 1.)
+                .parameter("rightBoostType", 4.)
+                .parameter("rightBoostLevel", 12.)
+                .build()
+                .process(&[&bass]);
+            if os == 0. {
+                ch1_4x = clean_tb[1][4000..].to_vec();
+            } else if os == 2. {
+                ch1_16x = clean_tb[1][4000..].to_vec();
+            }
+        }
+        let ratio_db = 20. * (rms(&ch1_16x) / rms(&ch1_4x)).log10();
+        assert!(
+            ratio_db.abs() < 0.5,
+            "Treble Boost 400 Hz response shifted by {ratio_db:.2} dB between 4x and 16x (boost prepared at oversampled rate)"
+        );
+    }
+
+    // 4. Mono fold preserves level-compensated sum of asymmetric voices; genuine stereo input averages L/R.
+    {
+        let guitar = asym_builder(rate, "guitar", 1.).build().process(&[&x]);
+        let mono = asym_builder(rate, "mono", 1.).build().process(&[&x]);
+        assert!(peak(&guitar[0]) + peak(&guitar[1]) < 0.8 * 2_f32.sqrt());
+        for i in 0..x.len() {
+            let expected = (guitar[0][i] + guitar[1][i]) * FRAC_1_SQRT_2;
+            assert!(
+                (mono[0][i] - expected).abs() < 1e-5,
+                "mono fold mismatch at {i}: {} vs {expected}",
+                mono[0][i]
+            );
+        }
+
+        let in_l = bright_chord(rate as f32, 4096);
+        let in_r = sine(rate as f32, 330., 0.14, 4096);
+        let avg: Vec<f32> = in_l.iter().zip(&in_r).map(|(a, b)| (a + b) * 0.5).collect();
+        let stereo_out = asym_builder(rate, "stereo", 1.)
+            .build()
+            .process(&[&in_l, &in_r]);
+        let avg_out = asym_builder(rate, "guitar", 1.).build().process(&[&avg]);
+        assert!(bits_eq(&stereo_out[0], &avg_out[0]), "stereo avg ch 0");
+        assert!(bits_eq(&stereo_out[1], &avg_out[1]), "stereo avg ch 1");
+    }
 }
 
 #[test]
