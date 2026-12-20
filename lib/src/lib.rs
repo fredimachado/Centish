@@ -5,6 +5,7 @@ mod double;
 mod filters;
 mod gate;
 mod graphic;
+mod input_eq;
 mod network;
 mod one_pole;
 mod preamp;
