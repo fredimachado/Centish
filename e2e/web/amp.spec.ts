@@ -31,18 +31,45 @@ test('marker wheel remains usable at supported sizes', async ({ page }) => {
       await page.keyboard.down('Shift'); await page.mouse.wheel(0, 1000); await page.keyboard.up('Shift');
       await expect(q).not.toHaveAttribute('aria-valuenow', coarse!);
       const final = await q.getAttribute('aria-valuenow');
+      console.log('browser marker wheel', { width, height, side, double, eq: 'off', before, coarse, final });
       await expect(page.getByRole('slider', { name: `EQ Frequency${suffix}`, exact: true })).toHaveAttribute('aria-valuenow', frequency!);
       await expect(page.getByRole('slider', { name: `EQ Gain${suffix}`, exact: true })).toHaveAttribute('aria-valuenow', gain!);
       await expect(page.getByRole('button', { name: `Input EQ${suffix}`, exact: true })).toHaveAttribute('aria-pressed', 'false');
+      await page.getByRole('button', { name: 'Undo', exact: true }).hover();
+      await expect(page.getByText(`Undo: Change EQ Q${suffix}`, { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Undo', exact: true }).click();
       await expect(q).toHaveAttribute('aria-valuenow', before!);
       await page.getByRole('button', { name: 'Redo', exact: true }).click();
       await expect(q).toHaveAttribute('aria-valuenow', final!);
       await page.getByRole('button', { name: 'Undo', exact: true }).click();
       const plot = page.getByRole('img', { name: `Input EQ response${suffix}`, exact: true });
-      await plot.hover({ position: { x: 20, y: 20 } }); await page.mouse.wheel(0, -10);
+      const bounds = await plot.boundingBox(); if (!bounds) throw new Error('Missing plot bounds');
+      await page.mouse.move(bounds.x + 20, bounds.y + 20); await page.mouse.wheel(0, -10);
       await expect(q).toHaveAttribute('aria-valuenow', before!);
     }
+  }
+});
+
+test('wheel outside the selected marker leaves Q alone', async ({ page }) => {
+  for (const [width, height] of [[900, 540], [1200, 720], [3600, 2160]] as const) {
+    await page.setViewportSize({ width, height }); await page.goto('./?embed');
+    await page.getByRole('radio', { name: 'Input', exact: true }).click();
+    await page.getByRole('radio', { name: 'R', exact: true }).click();
+    await page.getByRole('button', { name: 'Input EQ R', exact: true }).click();
+    const marker = page.getByRole('slider', { name: 'Input EQ band R', exact: true });
+    for (let index = 0; index < 20; index++) await marker.press('ArrowUp');
+    const faintPoint = await marker.boundingBox(); if (!faintPoint) throw new Error('Missing reference position');
+    const rightQ = await page.getByRole('slider', { name: 'EQ Q R', exact: true }).getAttribute('aria-valuenow');
+    await page.getByRole('radio', { name: 'L', exact: true }).click();
+    const q = page.getByRole('slider', { name: 'EQ Q', exact: true });
+    const leftQ = await q.getAttribute('aria-valuenow');
+    await page.mouse.move(faintPoint.x + faintPoint.width / 2, faintPoint.y + faintPoint.height / 2);
+    await page.mouse.wheel(0, -10);
+    await expect(q).toHaveAttribute('aria-valuenow', leftQ!);
+    await page.getByRole('radio', { name: 'R', exact: true }).click();
+    await expect(page.getByRole('slider', { name: 'EQ Q R', exact: true })).toHaveAttribute('aria-valuenow', rightQ!);
+    await page.getByRole('radio', { name: 'L', exact: true }).click();
+    await expect(q).toHaveAttribute('aria-valuenow', leftQ!);
   }
 });
 

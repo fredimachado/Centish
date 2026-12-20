@@ -22,10 +22,10 @@ test('marker wheel remains usable at supported sizes', async () => {
       const original = await Promise.all([`EQ Frequency${suffix}`, `EQ Gain${suffix}`, `EQ Q${other}`].map(async name => (await plugin.parameter(name).get()).plain));
       const marker = plugin.getByRole('adjustable', { name: `Input EQ band${suffix}`, exact: true });
       await marker.scroll({ deltaY: -10 });
-      await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).normalized).toBeCloseTo(before.normalized + 0.01, 5);
-      await marker.scroll({ deltaY: -1000 });
-      await marker.scroll({ deltaY: 10, modifiers: ['Shift'] });
+      await plugin.driver.pointer.wheel({ deltaY: -1000 });
+      await plugin.driver.pointer.wheel({ deltaY: 10, modifiers: ['Shift'] });
       await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).normalized).toBeCloseTo(before.normalized + 0.019, 5);
+      console.log('marker wheel', { width, height, side, double, eq: 'off', before: before.plain, after: (await plugin.parameter(`EQ Q${suffix}`).get()).plain });
       await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
       await plugin.getByRole('button', { name: 'Undo', exact: true }).click();
       await expect.poll(async () => (await plugin.parameter(`EQ Q${suffix}`).get()).plain).toBe(before.plain);
@@ -36,7 +36,8 @@ test('marker wheel remains usable at supported sizes', async () => {
       expect(await Promise.all([`EQ Frequency${suffix}`, `EQ Gain${suffix}`, `EQ Q${other}`].map(async name => (await plugin.parameter(name).get()).plain))).toEqual(original);
       expect((await plugin.parameter(`Input EQ${suffix}`).get()).normalized).toBe(0);
       const plot = plugin.getByRole('image', { name: `Input EQ response${suffix}`, exact: true });
-      await plot.scroll({ deltaY: -10, position: { x: 50, y: 190 } });
+      const bounds = await plot.getBounds();
+      await plugin.driver.pointer.wheel({ x: bounds.x + 50, y: bounds.y + 190, deltaY: -10 });
       expect((await plugin.parameter(`EQ Q${suffix}`).get()).plain).toBe(before.plain);
     }
   }

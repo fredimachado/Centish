@@ -21,6 +21,7 @@ function unrelatedToQ(input: SelectedInput) {
 }
 
 test('marker wheel adjusts only the selected Q like its knob', async () => {
+  vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   await render(<App />); const user = userEvent.setup(); await openInput(user);
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
@@ -42,6 +43,7 @@ test('marker wheel adjusts only the selected Q like its knob', async () => {
 });
 
 test('marker wheel uses normalized fine steps and clamps at the endpoints', async () => {
+  vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   await render(<App />); const user = userEvent.setup(); await openInput(user);
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
@@ -70,6 +72,7 @@ test('marker wheel uses normalized fine steps and clamps at the endpoints', asyn
 });
 
 test('marker wheel prefers vertical motion and ignores zero', async () => {
+  vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   await render(<App />); const user = userEvent.setup(); await openInput(user);
   const marker = bandMarker(), input = inputSides.left;
   testParameters.set('inEqQ', 1.5); history.clear();
@@ -88,25 +91,25 @@ test('marker wheel prefers vertical motion and ignores zero', async () => {
 });
 
 test('marker wheel produces one undo step per gesture', async () => {
+  vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   await render(<App />); const user = userEvent.setup(); await openInput(user);
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
     const input = inputSides[side], suffix = side === 'left' ? '' : ' R';
-    const begin = vi.spyOn(input.inEqQ, 'beginGesture'), end = vi.spyOn(input.inEqQ, 'endGesture');
-    onTestFinished(() => { begin.mockRestore(); end.mockRestore(); });
     for (const name of [`Input EQ band${suffix}`, `EQ Q${suffix}`]) {
-      testParameters.set(input.inEqQ.info.id, 1.5); history.clear(); begin.mockClear(); end.mockClear();
+      testParameters.set(input.inEqQ.info.id, 1.5); history.clear();
       const target = screen.getByRole('adjustable', { name, exact: true });
       for (let index = 0; index < 3; index++) {
         await user.wheel(target, { deltaY: -10 });
         await advanceTime(index === 2 ? 249 : 200);
-        expect(begin).toHaveBeenCalledTimes(1); expect(end).not.toHaveBeenCalled();
+        expect(() => history.transaction('Q gesture probe', () => input.inEqQ.set(input.inEqQ.get()))).toThrow('belongs to a History gesture');
         expect(history.canUndo()).toBe(false);
       }
       const final = input.inEqQ.get();
       expect(final).toBeGreaterThan(1.5);
-      await advanceTime(1); expect(end).toHaveBeenCalledTimes(1);
-      expect(begin).toHaveBeenCalledWith({ history: true });
+      await advanceTime(1);
+      expect(() => history.transaction('Q gesture probe', () => input.inEqQ.set(input.inEqQ.get()))).not.toThrow();
+
       history.undo(); expect(input.inEqQ.get()).toBe(1.5); expect(history.canUndo()).toBe(false);
       history.redo(); expect(input.inEqQ.get()).toBe(final);
       await user.wheel(target, { deltaY: 10 }); await advanceTime(250);
@@ -117,6 +120,7 @@ test('marker wheel produces one undo step per gesture', async () => {
 });
 
 test('marker wheel edits stored Q while EQ is off', async () => {
+  vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   const lines = observeMountedLines(); await render(<App />);
   const user = userEvent.setup(); await openInput(user); seedResponses();
   for (const side of ['left', 'right'] as const) for (const double of [false, true]) {
@@ -133,6 +137,7 @@ test('marker wheel edits stored Q while EQ is off', async () => {
 });
 
 test('changing Input side closes the old Q wheel gesture', async () => {
+  vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   await render(<App />); const user = userEvent.setup(); await openInput(user);
   for (const pageChange of [false, true]) {
     fireEvent.click(screen.getByRole('radio', { name: 'L', exact: true }));
@@ -154,6 +159,7 @@ test('changing Input side closes the old Q wheel gesture', async () => {
 });
 
 test('wheel outside the selected marker leaves Q alone', async () => {
+  vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   await render(<App />); const user = userEvent.setup(); await openInput(user); seedResponses(); history.clear();
   const values = unrelatedToQ(inputSides.left), q = p.inEqQ.get(), snapshot = history.snapshot();
   const plot = screen.getByRole('image', { name: 'Input EQ response', exact: true });
