@@ -8,7 +8,7 @@ use crate::graphic::Graphic;
 use crate::input_eq::{BandKind, InputEq, Settings as EqSettings};
 use crate::lead_tail::LeadTail;
 use crate::preamp::{Knobs, Preamp};
-use soundor::choices::{BoostType, Eq, InEqType, Oversampling};
+use soundor::choices::{BoostType, Eq, InEqType, Oversampling, RightInEqType};
 use soundor::prelude::*;
 
 /// Volts at the amp's input jack for a full scale sample: a hot humbucker
@@ -101,21 +101,21 @@ impl Amp {
     }
 
     /// A control moved: bring the circuit up to date.
-    fn refresh(&mut self, controls: &Controls) {
-        if controls.input_eq_mix > 0. {
-            self.input_eq.set(controls.input_eq);
+    fn refresh(&mut self, controls: &Controls, eq: &EqControls) {
+        if eq.mix > 0. {
+            self.input_eq.set(eq.settings);
         }
         self.preamp.set(controls.knobs);
         self.preamp.flush();
         self.graphic.set(controls.sliders);
     }
 
-    fn tick(&mut self, sample: f32, controls: &Controls, send: f32) -> f32 {
-        let mix = controls.input_eq_mix;
+    fn tick(&mut self, sample: f32, controls: &Controls, send: f32, eq: &EqControls) -> f32 {
+        let mix = eq.mix;
         if mix == 0. {
             self.input_eq.rest();
         } else if self.input_eq.is_resting() {
-            self.input_eq.set(controls.input_eq);
+            self.input_eq.set(eq.settings);
         }
         let step = (sample - self.previous) / self.oversample as f32;
         let eq = f64::from(controls.eq);
@@ -210,6 +210,22 @@ fn step_f64(x: &mut f64, to: f64, a: f32) {
 }
 
 impl EqSettings {
+    fn right(p: &Parameters) -> Self {
+        Self {
+            kind: match p.right_in_eq_type {
+                RightInEqType::Peaking => BandKind::Peaking,
+                RightInEqType::LowShelf => BandKind::LowShelf,
+                RightInEqType::HighShelf => BandKind::HighShelf,
+            },
+            frequency: f64::from(p.right_in_eq_freq),
+            q: f64::from(p.right_in_eq_q),
+            gain: f64::from(p.right_in_eq_gain),
+            low_cut: f64::from(p.right_in_low_cut),
+            high_cut: f64::from(p.right_in_high_cut),
+            definition: f64::from(p.right_definition),
+        }
+    }
+
     fn band_move(&self, target: &Self) -> BandMove {
         if self.kind == target.kind {
             BandMove::Follow(target.gain)
@@ -270,12 +286,35 @@ impl BoostControls {
 }
 
 #[derive(Clone, Copy, Default)]
+struct EqControls {
+    settings: EqSettings,
+    mix: f64,
+}
+
+impl EqControls {
+    fn slide(&mut self, target: &Self, a: f32) {
+        if self.mix == 0. {
+            self.settings = target.settings;
+            if target.mix > 0. {
+                step_f64(&mut self.mix, target.mix, a);
+            }
+        } else {
+            step_f64(&mut self.mix, target.mix, a);
+            if self.mix == 0. {
+                self.settings = target.settings;
+            } else {
+                self.settings.slide(&target.settings, a);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 struct Controls {
     input: f32,
     threshold: f32,
     boost: [BoostControls; 2],
-    input_eq: EqSettings,
-    input_eq_mix: f64,
+    input_eq: [EqControls; 2],
     knobs: Knobs,
     eq: f32,
     sliders: [f32; 5],
@@ -301,8 +340,16 @@ impl Controls {
                     p.right_boost_type.index(),
                 ),
             ],
-            input_eq: EqSettings::from(p),
-            input_eq_mix: if p.in_eq { 1. } else { 0. },
+            input_eq: [
+                EqControls {
+                    settings: EqSettings::from(p),
+                    mix: if p.in_eq { 1. } else { 0. },
+                },
+                EqControls {
+                    settings: EqSettings::right(p),
+                    mix: if p.right_in_eq { 1. } else { 0. },
+                },
+            ],
             knobs: Knobs {
                 volume: p.volume / 10.,
                 treble: p.treble / 10.,
@@ -360,18 +407,8 @@ impl Controls {
         for (boost, to) in self.boost.iter_mut().zip(&target.boost) {
             boost.slide(to, a);
         }
-        if self.input_eq_mix == 0. {
-            self.input_eq = target.input_eq;
-            if target.input_eq_mix > 0. {
-                step_f64(&mut self.input_eq_mix, target.input_eq_mix, a);
-            }
-        } else {
-            step_f64(&mut self.input_eq_mix, target.input_eq_mix, a);
-            if self.input_eq_mix == 0. {
-                self.input_eq = target.input_eq;
-            } else {
-                self.input_eq.slide(&target.input_eq, a);
-            }
+        for (eq, to) in self.input_eq.iter_mut().zip(&target.input_eq) {
+            eq.slide(to, a);
         }
     }
 }
@@ -442,8 +479,8 @@ impl PluginProcessor {
         let voices = if self.resting { 1 } else { 2 };
         if self.wait == 0 {
             self.wait = REFRESH;
-            for amp in &mut self.amps[..voices] {
-                amp.refresh(&self.controls);
+            for (amp, eq) in self.amps[..voices].iter_mut().zip(&self.controls.input_eq) {
+                amp.refresh(&self.controls, eq);
             }
             self.send = (self.voiced / self.controls.knobs.passed()) as f32;
         }
@@ -460,15 +497,16 @@ impl PluginProcessor {
             right_boost.gain,
             right_boost.weights,
         );
-        let one = self.amps[0].tick(first * self.audible, c, self.send) * self.audible;
+        let one =
+            self.amps[0].tick(first * self.audible, c, self.send, &c.input_eq[0]) * self.audible;
         let other = self.extra.tick(second, c.spread);
         let two = if c.double > 0. {
             if self.resting {
                 self.resting = false;
-                self.amps[1].refresh(c);
+                self.amps[1].refresh(c, &c.input_eq[1]);
                 self.amps[1].reset();
             }
-            self.amps[1].tick(other * self.audible, c, self.send) * self.audible
+            self.amps[1].tick(other * self.audible, c, self.send, &c.input_eq[1]) * self.audible
         } else {
             if !self.resting {
                 self.resting = true;
@@ -558,8 +596,8 @@ impl Processor for PluginProcessor {
                     amp.resample(self.factor, &self.controls);
                 }
             }
-            if self.controls.input_eq_mix == 0. {
-                for amp in &mut self.amps {
+            for (amp, eq) in self.amps.iter_mut().zip(&self.controls.input_eq) {
+                if eq.mix == 0. {
                     amp.input_eq.rest();
                 }
             }
@@ -573,7 +611,9 @@ impl Processor for PluginProcessor {
             if !restarting {
                 self.controls.slide(&target, self.smoothing);
                 if self.wait == 0 {
-                    self.controls.input_eq.switch_at_zero(&target.input_eq);
+                    for (eq, to) in self.controls.input_eq.iter_mut().zip(&target.input_eq) {
+                        eq.settings.switch_at_zero(&to.settings);
+                    }
                 }
             }
             let dry_l = clean(*l);
@@ -1121,7 +1161,10 @@ mod tests {
                 // Complete the first non-empty restart block before live movement.
                 let warm: Vec<f32> = (0..64).map(|i| signal(rate, i)).collect();
                 proc.process(&[warm]);
-                assert_eq!(eq_fields(proc.processor().controls.input_eq), initial);
+                assert_eq!(
+                    eq_fields(proc.processor().controls.input_eq[0].settings),
+                    initial
+                );
 
                 let mut ref_vals = initial;
                 let mut sample_idx = 64usize;
@@ -1153,7 +1196,7 @@ mod tests {
                         advance_ref(&mut ref_vals, &target1, alpha);
                     }
                     elapsed = off;
-                    let got = eq_fields(proc.processor().controls.input_eq);
+                    let got = eq_fields(proc.processor().controls.input_eq[0].settings);
                     for j in 0..6 {
                         let scale = (target1[j] - leg1_start[j]).abs().max(1.);
                         let err = (got[j] - ref_vals[j]).abs();
@@ -1206,7 +1249,7 @@ mod tests {
                         advance_ref(&mut ref_vals, &target2, alpha);
                     }
                     elapsed2 = off;
-                    let got = eq_fields(proc.processor().controls.input_eq);
+                    let got = eq_fields(proc.processor().controls.input_eq[0].settings);
                     for j in 0..6 {
                         let scale = (target2[j] - leg2_start[j]).abs().max(1.);
                         let err = (got[j] - ref_vals[j]).abs();
@@ -1237,7 +1280,7 @@ mod tests {
                     .collect();
                 proc.process(&[tail]);
                 assert_eq!(
-                    eq_fields(proc.processor().controls.input_eq),
+                    eq_fields(proc.processor().controls.input_eq[0].settings),
                     target2,
                     "rate={rate} os={os} did not land exactly on target2"
                 );
@@ -1295,16 +1338,18 @@ mod tests {
                 let target = Controls::from(&to_p);
                 for _ in 0..max_samples {
                     cur.slide(&target, a);
-                    if cur.input_eq == target.input_eq && cur.input_eq_mix == target.input_eq_mix {
+                    if cur.input_eq[0].settings == target.input_eq[0].settings
+                        && cur.input_eq[0].mix == target.input_eq[0].mix
+                    {
                         break;
                     }
                 }
                 assert_eq!(
-                    cur.input_eq, target.input_eq,
+                    cur.input_eq[0].settings, target.input_eq[0].settings,
                     "rate={rate}: settings did not reach exact endpoint"
                 );
                 assert_eq!(
-                    cur.input_eq_mix, target.input_eq_mix,
+                    cur.input_eq[0].mix, target.input_eq[0].mix,
                     "rate={rate}: mix did not reach exact endpoint"
                 );
             }
@@ -1334,10 +1379,10 @@ mod tests {
         p.set_parameter("inEqGain", 9.);
         for i in 0..5000 {
             p.process(&[make_block(64 + i, 1)]);
-            let g = p.processor().controls.input_eq.gain;
+            let g = p.processor().controls.input_eq[0].settings.gain;
             assert!(g >= 6., "same-type move dipped gain to {g}");
         }
-        assert_eq!(p.processor().controls.input_eq.gain, 9.);
+        assert_eq!(p.processor().controls.input_eq[0].settings.gain, 9.);
 
         // 2. Positive & negative gain at every refresh offset through PluginProcessor:
         //    shape swaps only at a scheduled refresh with gain == 0, clearing the band before rising.
@@ -1366,7 +1411,7 @@ mod tests {
                 for k in 0..20_000 {
                     let was_refresh = p.processor().wait == 0;
                     p.process(&[make_block(pad + k, 1)]);
-                    let eq = p.processor().controls.input_eq;
+                    let eq = p.processor().controls.input_eq[0].settings;
                     if eq.kind == BandKind::LowShelf && !saw_zero_refresh_with_new_kind {
                         assert!(
                             was_refresh,
@@ -1387,8 +1432,11 @@ mod tests {
                     saw_zero_refresh_with_new_kind,
                     "gain={gain} offset={offset}: never switched at neutral refresh"
                 );
-                assert_eq!(p.processor().controls.input_eq.kind, BandKind::LowShelf);
-                assert_eq!(p.processor().controls.input_eq.gain, gain);
+                assert_eq!(
+                    p.processor().controls.input_eq[0].settings.kind,
+                    BandKind::LowShelf
+                );
+                assert_eq!(p.processor().controls.input_eq[0].settings.gain, gain);
             }
         }
 
@@ -1409,15 +1457,21 @@ mod tests {
         p.set_parameter("inEqGain", 7.);
         for k in 0..5 {
             p.process(&[make_block(27 + k, 1)]);
-            assert_eq!(p.processor().controls.input_eq.kind, BandKind::Peaking);
-            assert_eq!(p.processor().controls.input_eq.gain, 0.);
+            assert_eq!(
+                p.processor().controls.input_eq[0].settings.kind,
+                BandKind::Peaking
+            );
+            assert_eq!(p.processor().controls.input_eq[0].settings.gain, 0.);
         }
         // Sample at wait == 0 switches shape at gain == 0; next sample begins rising.
         p.process(&[make_block(32, 1)]);
-        assert_eq!(p.processor().controls.input_eq.kind, BandKind::HighShelf);
-        assert_eq!(p.processor().controls.input_eq.gain, 0.);
+        assert_eq!(
+            p.processor().controls.input_eq[0].settings.kind,
+            BandKind::HighShelf
+        );
+        assert_eq!(p.processor().controls.input_eq[0].settings.gain, 0.);
         p.process(&[make_block(33, 1)]);
-        assert!(p.processor().controls.input_eq.gain > 0.);
+        assert!(p.processor().controls.input_eq[0].settings.gain > 0.);
 
         // 4. Cancellation mid-fade returns directly to original shape without hitting zero.
         let mut p = soundor::testing::TestProcessor::<PluginProcessor>::new()
@@ -1432,15 +1486,18 @@ mod tests {
         p.process(&[make_block(0, 64)]);
         p.set_parameter("inEqType", 1.);
         p.process(&[make_block(64, 100)]);
-        let mid_gain = p.processor().controls.input_eq.gain;
+        let mid_gain = p.processor().controls.input_eq[0].settings.gain;
         assert!(mid_gain > 0. && mid_gain < 9.);
         p.set_parameter("inEqType", 0.);
         for k in 0..5000 {
             p.process(&[make_block(164 + k, 1)]);
-            assert!(p.processor().controls.input_eq.gain >= mid_gain);
+            assert!(p.processor().controls.input_eq[0].settings.gain >= mid_gain);
         }
-        assert_eq!(p.processor().controls.input_eq.kind, BandKind::Peaking);
-        assert_eq!(p.processor().controls.input_eq.gain, 9.);
+        assert_eq!(
+            p.processor().controls.input_eq[0].settings.kind,
+            BandKind::Peaking
+        );
+        assert_eq!(p.processor().controls.input_eq[0].settings.gain, 9.);
 
         // 5. Retargeting mid-fade (Peaking -> LowShelf -> HighShelf) and changing target gain
         //    supersedes LowShelf and lands on HighShelf with the new gain.
@@ -1462,7 +1519,7 @@ mod tests {
         for k in 0..20_000 {
             let was_refresh = p.processor().wait == 0;
             p.process(&[make_block(164 + k, 1)]);
-            let eq = p.processor().controls.input_eq;
+            let eq = p.processor().controls.input_eq[0].settings;
             if eq.kind == BandKind::HighShelf && !switched {
                 assert!(was_refresh);
                 assert_eq!(eq.gain, 0.);
@@ -1478,8 +1535,11 @@ mod tests {
             }
         }
         assert!(switched);
-        assert_eq!(p.processor().controls.input_eq.kind, BandKind::HighShelf);
-        assert_eq!(p.processor().controls.input_eq.gain, -5.);
+        assert_eq!(
+            p.processor().controls.input_eq[0].settings.kind,
+            BandKind::HighShelf
+        );
+        assert_eq!(p.processor().controls.input_eq[0].settings.gain, -5.);
     }
 
     /// Independent single-voice amp pipeline shared by the placement, switch-fade
@@ -1649,6 +1709,14 @@ mod tests {
                     voices[1].set_eq(eq);
                 }
             }
+            assert_eq!(
+                controls.input_eq[0].settings, controls.input_eq[1].settings,
+                "RefChain requires equal paired EQ settings"
+            );
+            assert_eq!(
+                controls.input_eq[0].mix, controls.input_eq[1].mix,
+                "RefChain requires equal paired EQ mixes"
+            );
             Self {
                 gate,
                 extra,
@@ -1656,7 +1724,7 @@ mod tests {
                 controls,
                 send,
                 alpha: approach(rate as f32, 0.006),
-                eq_mix: controls.input_eq_mix,
+                eq_mix: controls.input_eq[0].mix,
                 double: controls.double,
                 voice1_resting,
             }
@@ -1865,12 +1933,12 @@ mod tests {
             }
             match stage_name {
                 "enable_partial" => {
-                    assert!(p.processor().controls.input_eq_mix > 0.1);
-                    assert!(p.processor().controls.input_eq_mix < 0.9);
+                    assert!(p.processor().controls.input_eq[0].mix > 0.1);
+                    assert!(p.processor().controls.input_eq[0].mix < 0.9);
                     clears_after_enable = p.processor().amps[0].input_eq.work().history_clears;
                 }
                 "reverse_to_off" | "disable_partial" => {
-                    assert!(p.processor().controls.input_eq_mix > 0.05);
+                    assert!(p.processor().controls.input_eq[0].mix > 0.05);
                     assert_eq!(
                         p.processor().amps[0].input_eq.work().history_clears,
                         clears_after_enable,
@@ -1878,14 +1946,14 @@ mod tests {
                     );
                 }
                 "reverse_to_on_settle" | "reverse_from_disable_to_on" => {
-                    assert_eq!(p.processor().controls.input_eq_mix, 1.);
+                    assert_eq!(p.processor().controls.input_eq[0].mix, 1.);
                     assert_eq!(
                         p.processor().amps[0].input_eq.work().history_clears,
                         clears_after_enable
                     );
                 }
                 "disable_full" => {
-                    assert_eq!(p.processor().controls.input_eq_mix, 0.);
+                    assert_eq!(p.processor().controls.input_eq[0].mix, 0.);
                     assert!(p.processor().amps[0].input_eq.is_resting());
                     assert_eq!(
                         p.processor().amps[0].input_eq.work().history_clears,
@@ -1926,18 +1994,19 @@ mod tests {
             definition: 4.,
         };
         let wake_edits = [
-            ("inEqType", 1.),
-            ("inEqFreq", WAKE_SETTINGS.frequency),
-            ("inEqQ", WAKE_SETTINGS.q),
-            ("inEqGain", WAKE_SETTINGS.gain),
-            ("inLowCut", WAKE_SETTINGS.low_cut),
-            ("inHighCut", WAKE_SETTINGS.high_cut),
-            ("definition", WAKE_SETTINGS.definition),
+            ("inEqType", "rightInEqType", 1.),
+            ("inEqFreq", "rightInEqFreq", WAKE_SETTINGS.frequency),
+            ("inEqQ", "rightInEqQ", WAKE_SETTINGS.q),
+            ("inEqGain", "rightInEqGain", WAKE_SETTINGS.gain),
+            ("inLowCut", "rightInLowCut", WAKE_SETTINGS.low_cut),
+            ("inHighCut", "rightInHighCut", WAKE_SETTINGS.high_cut),
+            ("definition", "rightDefinition", WAKE_SETTINGS.definition),
         ];
 
         let base_params = Parameters {
             double: true,
             in_eq: true,
+            right_in_eq: true,
             ..Default::default()
         };
 
@@ -1954,6 +2023,14 @@ mod tests {
                 .parameter("inLowCut", BEFORE_REST.low_cut)
                 .parameter("inHighCut", BEFORE_REST.high_cut)
                 .parameter("definition", BEFORE_REST.definition)
+                .parameter("rightInEq", 1.)
+                .parameter("rightInEqType", 0.)
+                .parameter("rightInEqFreq", BEFORE_REST.frequency)
+                .parameter("rightInEqQ", BEFORE_REST.q)
+                .parameter("rightInEqGain", BEFORE_REST.gain)
+                .parameter("rightInLowCut", BEFORE_REST.low_cut)
+                .parameter("rightInHighCut", BEFORE_REST.high_cut)
+                .parameter("rightDefinition", BEFORE_REST.definition)
                 .build()
         };
 
@@ -1985,12 +2062,14 @@ mod tests {
                 p.processor().amps[1].input_eq.work(),
             ];
             p.set_parameter("inEq", 0.);
+            p.set_parameter("rightInEq", 0.);
             // Process 100 samples: intermediate positive mix; both voices tick, neither clears.
             let b1 = make_block(pos, 100);
             p.process(&[&b1]);
             ref_chain.process(&b1, 0., 1., BEFORE_REST);
             pos += 100;
-            assert!(p.processor().controls.input_eq_mix > 0.);
+            assert!(p.processor().controls.input_eq[0].mix > 0.);
+            assert!(p.processor().controls.input_eq[1].mix > 0.);
             for (v, &prev) in before_disable.iter().enumerate() {
                 let w = p.processor().amps[v].input_eq.work();
                 assert!(w.ticks > prev.ticks, "voice {v} must tick during fade");
@@ -2007,7 +2086,9 @@ mod tests {
                 p.process(&[&b]);
                 ref_chain.process(&b, 0., 1., BEFORE_REST);
                 pos += 1;
-                if p.processor().controls.input_eq_mix == 0. {
+                if p.processor().controls.input_eq[0].mix == 0.
+                    && p.processor().controls.input_eq[1].mix == 0.
+                {
                     landed = true;
                     break;
                 }
@@ -2033,8 +2114,9 @@ mod tests {
 
             // Sustained nonzero input and edits to all seven controls while disabled:
             // zero additional clears, ticks or designs, and histories stay zero.
-            for &(id, val) in &wake_edits {
-                p.set_parameter(id, val);
+            for &(l_id, r_id, val) in &wake_edits {
+                p.set_parameter(l_id, val);
+                p.set_parameter(r_id, val);
                 let b = make_block(pos, 128);
                 p.process(&[&b]);
                 ref_chain.process(&b, 0., 1., WAKE_SETTINGS);
@@ -2067,11 +2149,13 @@ mod tests {
             // the literal WAKE_SETTINGS and audio must match the independent RefChain
             // through the entire fade.
             p.set_parameter("inEq", 1.);
+            p.set_parameter("rightInEq", 1.);
             let first = make_block(pos, 1);
             let got_first = p.process(&[&first]);
             let ref_first = ref_chain.process(&first, 1., 1., WAKE_SETTINGS);
             pos += 1;
-            assert!(p.processor().controls.input_eq_mix > 0.);
+            assert!(p.processor().controls.input_eq[0].mix > 0.);
+            assert!(p.processor().controls.input_eq[1].mix > 0.);
             for v in 0..2 {
                 assert_eq!(
                     p.processor().amps[v].input_eq.applied(),
@@ -2092,7 +2176,8 @@ mod tests {
             let got_wake = p.process(&[&wake_rest]);
             let ref_wake = ref_chain.process(&wake_rest, 1., 1., WAKE_SETTINGS);
             pos += 4095;
-            assert_eq!(p.processor().controls.input_eq_mix, 1.);
+            assert_eq!(p.processor().controls.input_eq[0].mix, 1.);
+            assert_eq!(p.processor().controls.input_eq[1].mix, 1.);
             assert_eq!(ref_chain.eq_mix, 1.);
             assert_eq!(
                 got_wake[0], ref_wake[0],
@@ -2114,8 +2199,10 @@ mod tests {
                     p.processor().amps[1].input_eq.work(),
                 ];
                 p.set_parameter("inEq", 0.);
+                p.set_parameter("rightInEq", 0.);
                 p.process(&[make_block(pos, 6000)]);
-                assert_eq!(p.processor().controls.input_eq_mix, 0.);
+                assert_eq!(p.processor().controls.input_eq[0].mix, 0.);
+                assert_eq!(p.processor().controls.input_eq[1].mix, 0.);
                 for (v, &prev) in before_second_disable.iter().enumerate() {
                     assert_eq!(
                         p.processor().amps[v].input_eq.work().history_clears,
@@ -2186,6 +2273,7 @@ mod tests {
                 p.processor().amps[1].input_eq.work(),
             ];
             p.set_parameter("inEq", 0.);
+            p.set_parameter("rightInEq", 0.);
             let b_goff = make_block(pos, 6000);
             p.process(&[&b_goff]);
             ref_chain.process(&b_goff, 0., 0., BEFORE_REST);
@@ -2208,8 +2296,9 @@ mod tests {
             assert_eq!(p.processor().amps[1].input_eq.applied(), None);
 
             // Change all seven EQ controls while both voices rest: zero work added.
-            for &(id, val) in &wake_edits {
-                p.set_parameter(id, val);
+            for &(l_id, r_id, val) in &wake_edits {
+                p.set_parameter(l_id, val);
+                p.set_parameter(r_id, val);
                 let b_edit = make_block(pos, 128);
                 p.process(&[&b_edit]);
                 ref_chain.process(&b_edit, 0., 0., WAKE_SETTINGS);
@@ -2234,11 +2323,13 @@ mod tests {
             // and matches independent RefChain from the first wet sample across the fade;
             // voice 1 stays asleep.
             p.set_parameter("inEq", 1.);
+            p.set_parameter("rightInEq", 1.);
             let b_wake0_first = make_block(pos, 1);
             let got_wake0_first = p.process(&[&b_wake0_first]);
             let ref_wake0_first = ref_chain.process(&b_wake0_first, 1., 0., WAKE_SETTINGS);
             pos += 1;
-            assert!(p.processor().controls.input_eq_mix > 0.);
+            assert!(p.processor().controls.input_eq[0].mix > 0.);
+            assert!(p.processor().controls.input_eq[1].mix > 0.);
             assert_eq!(
                 p.processor().amps[0].input_eq.applied(),
                 Some(WAKE_SETTINGS),
@@ -2342,25 +2433,29 @@ mod tests {
             .parameter("inEq", 0.)
             .parameter("inEqGain", 9.)
             .parameter("inLowCut", 300.)
+            .parameter("rightInEq", 0.)
+            .parameter("rightInEqGain", 9.)
+            .parameter("rightInLowCut", 300.)
             .build();
         p.process(&[make_block(0, 128)]);
         let baseline = [
             p.processor().amps[0].input_eq.work(),
             p.processor().amps[1].input_eq.work(),
         ];
-        for (i, &(id, val)) in [
-            ("inEqType", 2.),
-            ("inEqFreq", 3000.),
-            ("inEqQ", 3.5),
-            ("inEqGain", -11.),
-            ("inLowCut", 450.),
-            ("inHighCut", 3500.),
-            ("definition", 8.),
+        for (i, &(l_id, r_id, val)) in [
+            ("inEqType", "rightInEqType", 2.),
+            ("inEqFreq", "rightInEqFreq", 3000.),
+            ("inEqQ", "rightInEqQ", 3.5),
+            ("inEqGain", "rightInEqGain", -11.),
+            ("inLowCut", "rightInLowCut", 450.),
+            ("inHighCut", "rightInHighCut", 3500.),
+            ("definition", "rightDefinition", 8.),
         ]
         .iter()
         .enumerate()
         {
-            p.set_parameter(id, val);
+            p.set_parameter(l_id, val);
+            p.set_parameter(r_id, val);
             p.process(&[make_block(128 + i * 128, 128)]);
         }
         for (v, &base_work) in baseline.iter().enumerate() {
@@ -2392,6 +2487,14 @@ mod tests {
             .parameter("inLowCut", 200.)
             .parameter("inHighCut", 6000.)
             .parameter("definition", 4.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 0.)
+            .parameter("rightInEqFreq", 800.)
+            .parameter("rightInEqQ", 1.5)
+            .parameter("rightInEqGain", 6.)
+            .parameter("rightInLowCut", 200.)
+            .parameter("rightInHighCut", 6000.)
+            .parameter("rightDefinition", 4.)
             .build();
 
         let mut pos = 0usize;
@@ -2419,15 +2522,15 @@ mod tests {
 
         // 2. Move one continuous control at a time: only its section redesigns, only at refresh boundaries,
         //    and 0 designs once settled.
-        let single_moves: &[(&str, f64, usize)] = &[
-            ("inEqFreq", 1400., 0),
-            ("inEqQ", 2.8, 0),
-            ("inEqGain", 9., 0),
-            ("inLowCut", 350., 1),
-            ("inHighCut", 4000., 2),
-            ("definition", -5., 3),
+        let single_moves: &[(&str, &str, f64, usize)] = &[
+            ("inEqFreq", "rightInEqFreq", 1400., 0),
+            ("inEqQ", "rightInEqQ", 2.8, 0),
+            ("inEqGain", "rightInEqGain", 9., 0),
+            ("inLowCut", "rightInLowCut", 350., 1),
+            ("inHighCut", "rightInHighCut", 4000., 2),
+            ("definition", "rightDefinition", -5., 3),
         ];
-        for &(id, val, section) in single_moves {
+        for &(id, r_id, val, section) in single_moves {
             // Ensure aligned to wait == 0, process 1 sample to enter mid-refresh window (wait == REFRESH - 1).
             assert_eq!(p.processor().wait, 0);
             p.process(&[make_block(pos, 1)]);
@@ -2437,6 +2540,7 @@ mod tests {
                 p.processor().amps[1].input_eq.work(),
             ];
             p.set_parameter(id, val);
+            p.set_parameter(r_id, val);
             // Process remaining REFRESH - 1 samples before next scheduled refresh: 0 designs!
             p.process(&[make_block(pos, (REFRESH - 1) as usize)]);
             pos += (REFRESH - 1) as usize;
@@ -2497,6 +2601,7 @@ mod tests {
             p.processor().amps[1].input_eq.work(),
         ];
         p.set_parameter("inEqType", 1.);
+        p.set_parameter("rightInEqType", 1.);
         let type_frames = ((0.3 * rate) as usize / REFRESH as usize) * REFRESH as usize;
         p.process(&[make_block(pos, type_frames)]);
         for (v, &prev) in before_type.iter().enumerate() {
@@ -2539,13 +2644,15 @@ mod tests {
         //    [1, 1, 1, 1] per waking voice, and next unchanged refresh adds [0, 0, 0, 0].
         for mid_refresh in [false, true] {
             p.set_parameter("inEq", 0.);
+            p.set_parameter("rightInEq", 0.);
             let rest_n = ((0.2 * 96000.) as usize / REFRESH as usize) * REFRESH as usize;
             p.process(&[vec![0.05; rest_n]]);
             let align = p.processor().wait as usize;
             if align > 0 {
                 p.process(&[vec![0.05; align]]);
             }
-            assert_eq!(p.processor().controls.input_eq_mix, 0.);
+            assert_eq!(p.processor().controls.input_eq[0].mix, 0.);
+            assert_eq!(p.processor().controls.input_eq[1].mix, 0.);
             assert_eq!(p.processor().wait, 0);
             if mid_refresh {
                 p.process(&[vec![0.05; 5]]);
@@ -2556,6 +2663,7 @@ mod tests {
                 p.processor().amps[1].input_eq.work(),
             ];
             p.set_parameter("inEq", 1.);
+            p.set_parameter("rightInEq", 1.);
             p.process(&[vec![0.05; 1]]);
             let after_wake = [
                 p.processor().amps[0].input_eq.work(),
@@ -2623,20 +2731,1045 @@ mod tests {
 
         let mut amp = Amp::default();
         amp.prepare(rate, false, oversample, &controls);
-        amp.refresh(&controls);
+        amp.refresh(&controls, &controls.input_eq[0]);
 
         let mut ref_voice = RefVoice::new(rate, false, oversample, &controls);
-        ref_voice.set_eq(controls.input_eq);
+        ref_voice.set_eq(controls.input_eq[0].settings);
         let send = 1_f32;
 
         for n in 0..256 {
             let sample = signal(f64::from(rate), n);
-            let got = amp.tick(sample, &controls, send);
+            let got = amp.tick(sample, &controls, send, &controls.input_eq[0]);
             let expected = ref_voice.tick(sample, &controls, send, 1.);
             assert_eq!(
                 got, expected,
                 "sample {n}: Amp::tick differed from image->InputEq->Preamp"
             );
         }
+    }
+
+    #[test]
+    fn left_and_right_eq_controls_follow_their_own_trajectories() {
+        let advance_ref = |vals: &mut [f64; 6], targets: &[f64; 6], alpha: f64| {
+            for (v, &to) in vals.iter_mut().zip(targets) {
+                let d = to - *v;
+                *v = if d.abs() < 1e-5 * to.abs().max(1.) {
+                    to
+                } else {
+                    *v + alpha * d
+                };
+            }
+        };
+        let step_ref = |val: &mut f64, to: f64, alpha: f64| {
+            let d = to - *val;
+            *val = if d.abs() < 1e-5 * to.abs().max(1.) {
+                to
+            } else {
+                *val + alpha * d
+            };
+        };
+
+        let left_ids = [
+            "inEqFreq",
+            "inEqQ",
+            "inEqGain",
+            "inLowCut",
+            "inHighCut",
+            "definition",
+        ];
+        let right_ids = [
+            "rightInEqFreq",
+            "rightInEqQ",
+            "rightInEqGain",
+            "rightInLowCut",
+            "rightInHighCut",
+            "rightDefinition",
+        ];
+
+        for &rate in &[32000_f64, 48000., 192000.] {
+            let alpha = 1. - (-1. / (0.006 * rate)).exp();
+            let init_l = [240., 0.5, 4., 80., 18_000., 2.];
+            let init_r = [5500., 3.25, -5., 420., 3500., -6.];
+            let targ_l = [4800., 3.5, 10., 600., 2400., 8.];
+            let targ_r = [360., 0.25, 9., 20., 20_000., 0.];
+
+            let mut proc = soundor::testing::TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate)
+                .block_size(4096)
+                .parameter("double", 1.)
+                .parameter("inEq", 1.)
+                .parameter("inEqType", 0.)
+                .parameter("inEqFreq", init_l[0])
+                .parameter("inEqQ", init_l[1])
+                .parameter("inEqGain", init_l[2])
+                .parameter("inLowCut", init_l[3])
+                .parameter("inHighCut", init_l[4])
+                .parameter("definition", init_l[5])
+                .parameter("rightInEq", 1.)
+                .parameter("rightInEqType", 2.)
+                .parameter("rightInEqFreq", init_r[0])
+                .parameter("rightInEqQ", init_r[1])
+                .parameter("rightInEqGain", init_r[2])
+                .parameter("rightInLowCut", init_r[3])
+                .parameter("rightInHighCut", init_r[4])
+                .parameter("rightDefinition", init_r[5])
+                .build();
+
+            let mut idx = 0usize;
+            let warm: Vec<f32> = (0..64).map(|i| signal(rate, i)).collect();
+            proc.process(&[&warm]);
+            idx += 64;
+            assert_eq!(
+                eq_fields(proc.processor().controls.input_eq[0].settings),
+                init_l
+            );
+            assert_eq!(
+                eq_fields(proc.processor().controls.input_eq[1].settings),
+                init_r
+            );
+
+            // Drive all six continuous fields in opposite directions on Left and Right across unequal blocks.
+            for (&id, &v) in left_ids.iter().zip(&targ_l) {
+                proc.set_parameter(id, v);
+            }
+            for (&id, &v) in right_ids.iter().zip(&targ_r) {
+                proc.set_parameter(id, v);
+            }
+            let mut ref_l = init_l;
+            let mut ref_r = init_r;
+            let mut offsets = vec![
+                1usize,
+                7,
+                16,
+                17,
+                (0.002 * rate).round() as usize,
+                (0.006 * rate).round() as usize,
+            ];
+            offsets.sort_unstable();
+            offsets.dedup();
+            let mut elapsed = 0usize;
+            for &off in &offsets {
+                let n = off - elapsed;
+                let chunk: Vec<f32> = (idx..idx + n).map(|i| signal(rate, i)).collect();
+                proc.process(&[&chunk]);
+                idx += n;
+                for _ in 0..n {
+                    advance_ref(&mut ref_l, &targ_l, alpha);
+                    advance_ref(&mut ref_r, &targ_r, alpha);
+                }
+                elapsed = off;
+                let got_l = eq_fields(proc.processor().controls.input_eq[0].settings);
+                let got_r = eq_fields(proc.processor().controls.input_eq[1].settings);
+                for j in 0..6 {
+                    let scale_l = (targ_l[j] - init_l[j]).abs().max(1.);
+                    let scale_r = (targ_r[j] - init_r[j]).abs().max(1.);
+                    assert!(
+                        (got_l[j] - ref_l[j]).abs() <= 1e-6 * scale_l,
+                        "rate={rate} off={off} L[{}]: got={} ref={}",
+                        left_ids[j],
+                        got_l[j],
+                        ref_l[j]
+                    );
+                    assert!(
+                        (got_r[j] - ref_r[j]).abs() <= 1e-6 * scale_r,
+                        "rate={rate} off={off} R[{}]: got={} ref={}",
+                        right_ids[j],
+                        got_r[j],
+                        ref_r[j]
+                    );
+                }
+            }
+
+            // Settle to exact endpoints including Off cut endpoints (20 Hz / 20000 Hz) and 0 Definition on Right.
+            let settle_n = (0.25 * rate) as usize;
+            let tail: Vec<f32> = (idx..idx + settle_n).map(|i| signal(rate, i)).collect();
+            proc.process(&[&tail]);
+            idx += settle_n;
+            assert_eq!(
+                eq_fields(proc.processor().controls.input_eq[0].settings),
+                targ_l
+            );
+            assert_eq!(
+                eq_fields(proc.processor().controls.input_eq[1].settings),
+                targ_r
+            );
+
+            // Independent mix trajectories: fade Right Off while Left stays On, checking 6 ms mix steps.
+            proc.set_parameter("rightInEq", 0.);
+            let mut ref_rmix = 1.0_f64;
+            for step_n in [1usize, 15, 64, (0.004 * rate).round() as usize] {
+                let chunk: Vec<f32> = (idx..idx + step_n).map(|i| signal(rate, i)).collect();
+                proc.process(&[&chunk]);
+                idx += step_n;
+                for _ in 0..step_n {
+                    step_ref(&mut ref_rmix, 0., alpha);
+                }
+                assert_eq!(proc.processor().controls.input_eq[0].mix, 1.);
+                assert!(
+                    (proc.processor().controls.input_eq[1].mix - ref_rmix).abs() < 1e-6,
+                    "rate={rate} right mix {} vs {ref_rmix}",
+                    proc.processor().controls.input_eq[1].mix
+                );
+            }
+            let rest_chunk: Vec<f32> = (idx..idx + settle_n).map(|i| signal(rate, i)).collect();
+            proc.process(&[&rest_chunk]);
+            idx += settle_n;
+            assert_eq!(proc.processor().controls.input_eq[0].mix, 1.);
+            assert_eq!(proc.processor().controls.input_eq[1].mix, 0.);
+
+            // Independent neutral shape switch: turn Right back On, then change ONLY Right's type
+            // from HighShelf to LowShelf while Left stays Peaking at +10 dB. Left must NOT fade or switch!
+            proc.set_parameter("rightInEq", 1.);
+            let wake_chunk: Vec<f32> = (idx..idx + settle_n).map(|i| signal(rate, i)).collect();
+            proc.process(&[&wake_chunk]);
+            idx += settle_n;
+            assert_eq!(
+                proc.processor().controls.input_eq[0].settings.kind,
+                BandKind::Peaking
+            );
+            assert_eq!(
+                proc.processor().controls.input_eq[1].settings.kind,
+                BandKind::HighShelf
+            );
+
+            proc.set_parameter("rightInEqType", 1.);
+            let mut right_switched_at_zero = false;
+            for k in 0..((0.35 * rate) as usize) {
+                let was_refresh = proc.processor().wait == 0;
+                let s = [signal(rate, idx + k)];
+                proc.process(&[&s]);
+                // Left must never dip gain or change kind while Right switches!
+                assert_eq!(
+                    proc.processor().controls.input_eq[0].settings.kind,
+                    BandKind::Peaking
+                );
+                assert_eq!(proc.processor().controls.input_eq[0].settings.gain, 10.);
+                let req = proc.processor().controls.input_eq[1].settings;
+                if req.kind == BandKind::LowShelf && !right_switched_at_zero {
+                    assert!(
+                        was_refresh,
+                        "rate={rate}: Right switched off refresh boundary"
+                    );
+                    assert_eq!(
+                        req.gain, 0.,
+                        "rate={rate}: Right switched with nonzero gain {}",
+                        req.gain
+                    );
+                    right_switched_at_zero = true;
+                }
+                if right_switched_at_zero && req.gain == 9. {
+                    break;
+                }
+            }
+            assert!(
+                right_switched_at_zero,
+                "rate={rate}: Right never switched at zero refresh"
+            );
+            assert_eq!(
+                proc.processor().controls.input_eq[0].settings.kind,
+                BandKind::Peaking
+            );
+            assert_eq!(
+                proc.processor().controls.input_eq[1].settings.kind,
+                BandKind::LowShelf
+            );
+            assert_eq!(proc.processor().controls.input_eq[1].settings.gain, 9.);
+        }
+    }
+
+    #[test]
+    fn one_eq_rests_while_the_other_moves() {
+        let rate = 48000.;
+        let make_block = |start: usize, n: usize| -> Vec<f32> {
+            (start..start + n).map(|i| signal(rate, i)).collect()
+        };
+
+        for resting_side in [0usize, 1usize] {
+            let active_side = 1 - resting_side;
+            let (
+                rest_on_id,
+                rest_type_id,
+                rest_freq_id,
+                rest_q_id,
+                rest_gain_id,
+                rest_lo_id,
+                rest_hi_id,
+                rest_def_id,
+            ) = if resting_side == 0 {
+                (
+                    "inEq",
+                    "inEqType",
+                    "inEqFreq",
+                    "inEqQ",
+                    "inEqGain",
+                    "inLowCut",
+                    "inHighCut",
+                    "definition",
+                )
+            } else {
+                (
+                    "rightInEq",
+                    "rightInEqType",
+                    "rightInEqFreq",
+                    "rightInEqQ",
+                    "rightInEqGain",
+                    "rightInLowCut",
+                    "rightInHighCut",
+                    "rightDefinition",
+                )
+            };
+            let (act_type_id, act_freq_id, act_q_id, act_gain_id, act_lo_id, act_hi_id, act_def_id) =
+                if active_side == 0 {
+                    (
+                        "inEqType",
+                        "inEqFreq",
+                        "inEqQ",
+                        "inEqGain",
+                        "inLowCut",
+                        "inHighCut",
+                        "definition",
+                    )
+                } else {
+                    (
+                        "rightInEqType",
+                        "rightInEqFreq",
+                        "rightInEqQ",
+                        "rightInEqGain",
+                        "rightInLowCut",
+                        "rightInHighCut",
+                        "rightDefinition",
+                    )
+                };
+
+            let mut p = soundor::testing::TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate)
+                .block_size(4096)
+                .parameter("double", 1.)
+                .parameter("inEq", 1.)
+                .parameter("inEqType", 0.)
+                .parameter("inEqFreq", 800.)
+                .parameter("inEqQ", 1.5)
+                .parameter("inEqGain", 7.)
+                .parameter("inLowCut", 180.)
+                .parameter("inHighCut", 6500.)
+                .parameter("definition", 4.)
+                .parameter("rightInEq", 1.)
+                .parameter("rightInEqType", 1.)
+                .parameter("rightInEqFreq", 1400.)
+                .parameter("rightInEqQ", 1.2)
+                .parameter("rightInEqGain", -6.)
+                .parameter("rightInLowCut", 220.)
+                .parameter("rightInHighCut", 5500.)
+                .parameter("rightDefinition", -3.)
+                .build();
+
+            let mut pos = 0usize;
+            p.process(&[make_block(pos, 1024)]);
+            pos += 1024;
+            for v in 0..2 {
+                assert_eq!(
+                    p.processor().amps[v].input_eq.sections_have_history(),
+                    [true; 4]
+                );
+            }
+            let act_clears_before = p.processor().amps[active_side]
+                .input_eq
+                .work()
+                .history_clears;
+            let rest_clears_before = p.processor().amps[resting_side]
+                .input_eq
+                .work()
+                .history_clears;
+
+            // Fade resting_side Off while active_side stays On.
+            p.set_parameter(rest_on_id, 0.);
+            p.process(&[make_block(pos, 6000)]);
+            pos += 6000;
+
+            let rest_at_rest = p.processor().amps[resting_side].input_eq.work();
+            assert_eq!(
+                rest_at_rest.history_clears,
+                rest_clears_before + 1,
+                "resting_side={resting_side}: resting EQ must clear once"
+            );
+            assert!(
+                p.processor().amps[resting_side]
+                    .input_eq
+                    .histories_are_zero()
+            );
+            assert_eq!(p.processor().amps[resting_side].input_eq.applied(), None);
+            assert_eq!(
+                p.processor().amps[active_side]
+                    .input_eq
+                    .work()
+                    .history_clears,
+                act_clears_before,
+                "resting_side={resting_side}: active sibling must not clear"
+            );
+            assert!(!p.processor().amps[active_side].input_eq.is_resting());
+
+            let act_before_moves = p.processor().amps[active_side].input_eq.work();
+            // Change every setting and type on BOTH the resting side and the active side.
+            for (id, val) in [
+                (rest_type_id, 2.),
+                (rest_freq_id, 2600.),
+                (rest_q_id, 3.2),
+                (rest_gain_id, 11.),
+                (rest_lo_id, 400.),
+                (rest_hi_id, 3000.),
+                (rest_def_id, 8.),
+                (act_type_id, 2.),
+                (act_freq_id, 2200.),
+                (act_q_id, 2.8),
+                (act_gain_id, 9.),
+                (act_lo_id, 320.),
+                (act_hi_id, 4200.),
+                (act_def_id, 6.),
+            ] {
+                p.set_parameter(id, val);
+                p.process(&[make_block(pos, 512)]);
+                pos += 512;
+            }
+            // Resting side's EqWork must be completely frozen; active side must have ticked & redesigned.
+            assert_eq!(
+                p.processor().amps[resting_side].input_eq.work(),
+                rest_at_rest,
+                "resting_side={resting_side}: resting EQ did work while sibling moved"
+            );
+            assert!(
+                p.processor().amps[resting_side]
+                    .input_eq
+                    .histories_are_zero()
+            );
+            assert_eq!(p.processor().amps[resting_side].input_eq.applied(), None);
+            let act_after = p.processor().amps[active_side].input_eq.work();
+            assert!(act_after.ticks > act_before_moves.ticks);
+            assert!(act_after.band_designs > act_before_moves.band_designs);
+            assert!(act_after.low_cut_designs > act_before_moves.low_cut_designs);
+            assert!(act_after.high_cut_designs > act_before_moves.high_cut_designs);
+            assert!(act_after.definition_designs > act_before_moves.definition_designs);
+        }
+    }
+
+    #[test]
+    fn both_eq_sides_rest() {
+        let rate = 48000.;
+        let make_block = |start: usize, n: usize| -> Vec<f32> {
+            (start..start + n).map(|i| signal(rate, i)).collect()
+        };
+        let mut p = soundor::testing::TestProcessor::<PluginProcessor>::new()
+            .sample_rate(rate)
+            .block_size(4096)
+            .parameter("double", 1.)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 600.)
+            .parameter("inEqGain", 8.)
+            .parameter("inLowCut", 200.)
+            .parameter("inHighCut", 6000.)
+            .parameter("definition", 5.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 2.)
+            .parameter("rightInEqFreq", 2400.)
+            .parameter("rightInEqGain", -7.)
+            .parameter("rightInLowCut", 300.)
+            .parameter("rightInHighCut", 4500.)
+            .parameter("rightDefinition", -4.)
+            .build();
+
+        let mut pos = 0usize;
+        p.process(&[make_block(pos, 1024)]);
+        pos += 1024;
+        let clears_before = [
+            p.processor().amps[0].input_eq.work().history_clears,
+            p.processor().amps[1].input_eq.work().history_clears,
+        ];
+
+        // Turn Left off first, then Right off, and settle both into rest.
+        p.set_parameter("inEq", 0.);
+        p.process(&[make_block(pos, 500)]);
+        pos += 500;
+        p.set_parameter("rightInEq", 0.);
+        p.process(&[make_block(pos, 6000)]);
+        pos += 6000;
+
+        let at_rest = [
+            p.processor().amps[0].input_eq.work(),
+            p.processor().amps[1].input_eq.work(),
+        ];
+        for v in 0..2 {
+            assert_eq!(at_rest[v].history_clears, clears_before[v] + 1, "voice {v}");
+            assert!(p.processor().amps[v].input_eq.histories_are_zero());
+            assert_eq!(p.processor().amps[v].input_eq.applied(), None);
+        }
+
+        // Disabled edits on both sides across many refreshes must add zero designs, ticks or clears.
+        for (id, val) in [
+            ("inEqType", 2.),
+            ("inEqFreq", 3000.),
+            ("inEqQ", 3.5),
+            ("inEqGain", -11.),
+            ("inLowCut", 450.),
+            ("inHighCut", 3200.),
+            ("definition", -8.),
+            ("rightInEqType", 0.),
+            ("rightInEqFreq", 500.),
+            ("rightInEqQ", 0.3),
+            ("rightInEqGain", 12.),
+            ("rightInLowCut", 150.),
+            ("rightInHighCut", 9000.),
+            ("rightDefinition", 9.),
+        ] {
+            p.set_parameter(id, val);
+            p.process(&[make_block(pos, 256)]);
+            pos += 256;
+        }
+        for (v, &rest_work) in at_rest.iter().enumerate() {
+            assert_eq!(
+                p.processor().amps[v].input_eq.work(),
+                rest_work,
+                "voice {v} did work while both EQs rested"
+            );
+            assert!(p.processor().amps[v].input_eq.histories_are_zero());
+            assert_eq!(p.processor().amps[v].input_eq.applied(), None);
+        }
+    }
+
+    #[test]
+    fn eq_side_fades_reverse_and_wake_cleanly() {
+        let rate = 48000.;
+        let make_block = |start: usize, n: usize| -> Vec<f32> {
+            (start..start + n).map(|i| signal(rate, i)).collect()
+        };
+        let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+        };
+
+        // Keep Left active & fixed while Right fades Off -> reverses -> settles -> fades Off to rest
+        // -> edits all stored settings -> wakes between refreshes; verify both channels bit-for-bit
+        // against independent symmetric single-set references, plus exact clear counts and applied().
+        let build_sym = |on: f64, kind: f64, freq: f64, gain: f64, lo: f64, hi: f64, def: f64| {
+            soundor::testing::TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate)
+                .block_size(4096)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("inEq", on)
+                .parameter("inEqType", kind)
+                .parameter("inEqFreq", freq)
+                .parameter("inEqQ", 1.6)
+                .parameter("inEqGain", gain)
+                .parameter("inLowCut", lo)
+                .parameter("inHighCut", hi)
+                .parameter("definition", def)
+                .parameter("rightInEq", on)
+                .parameter("rightInEqType", kind)
+                .parameter("rightInEqFreq", freq)
+                .parameter("rightInEqQ", 1.6)
+                .parameter("rightInEqGain", gain)
+                .parameter("rightInLowCut", lo)
+                .parameter("rightInHighCut", hi)
+                .parameter("rightDefinition", def)
+                .build()
+        };
+
+        let mut asym = soundor::testing::TestProcessor::<PluginProcessor>::new()
+            .sample_rate(rate)
+            .block_size(4096)
+            .parameter("double", 1.)
+            .parameter("output", -12.)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 1.)
+            .parameter("inEqFreq", 600.)
+            .parameter("inEqQ", 1.6)
+            .parameter("inEqGain", 8.)
+            .parameter("inLowCut", 180.)
+            .parameter("inHighCut", 7000.)
+            .parameter("definition", 4.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 0.)
+            .parameter("rightInEqFreq", 1400.)
+            .parameter("rightInEqQ", 1.6)
+            .parameter("rightInEqGain", -9.)
+            .parameter("rightInLowCut", 250.)
+            .parameter("rightInHighCut", 4800.)
+            .parameter("rightDefinition", -5.)
+            .build();
+        let mut ref_l = build_sym(1., 1., 600., 8., 180., 7000., 4.);
+        let mut ref_r = build_sym(1., 0., 1400., -9., 250., 4800., -5.);
+
+        let mut pos = 0usize;
+        let step_all = |asym: &mut soundor::testing::TestProcessor<PluginProcessor>,
+                        ref_l: &mut soundor::testing::TestProcessor<PluginProcessor>,
+                        ref_r: &mut soundor::testing::TestProcessor<PluginProcessor>,
+                        pos: &mut usize,
+                        n: usize,
+                        tag: &str| {
+            let blk = make_block(*pos, n);
+            *pos += n;
+            let ya = asym.process(&[&blk]);
+            let yl = ref_l.process(&[&blk]);
+            let yr = ref_r.process(&[&blk]);
+            assert!(bits_eq(&ya[0], &yl[0]), "{tag}: Left channel perturbed");
+            assert!(bits_eq(&ya[1], &yr[1]), "{tag}: Right channel mismatch");
+        };
+
+        // Warm up.
+        step_all(&mut asym, &mut ref_l, &mut ref_r, &mut pos, 1024, "warm");
+        let clears0 = asym.processor().amps[1].input_eq.work().history_clears;
+
+        // Partial fade-out on Right (120 frames ~2.5 ms), then reverse back to On: 0 clears.
+        asym.set_parameter("rightInEq", 0.);
+        ref_r.set_parameter("inEq", 0.);
+        ref_r.set_parameter("rightInEq", 0.);
+        step_all(
+            &mut asym,
+            &mut ref_l,
+            &mut ref_r,
+            &mut pos,
+            120,
+            "fade_out_partial",
+        );
+        assert_eq!(
+            asym.processor().amps[1].input_eq.work().history_clears,
+            clears0,
+            "partial fade-out must not clear"
+        );
+
+        asym.set_parameter("rightInEq", 1.);
+        ref_r.set_parameter("inEq", 1.);
+        ref_r.set_parameter("rightInEq", 1.);
+        step_all(
+            &mut asym,
+            &mut ref_l,
+            &mut ref_r,
+            &mut pos,
+            4500,
+            "reverse_to_on",
+        );
+        assert_eq!(
+            asym.processor().amps[1].input_eq.work().history_clears,
+            clears0,
+            "reversal must not clear"
+        );
+
+        // Full fade-out to rest on Right: +1 clear, applied() == None.
+        asym.set_parameter("rightInEq", 0.);
+        ref_r.set_parameter("inEq", 0.);
+        ref_r.set_parameter("rightInEq", 0.);
+        step_all(
+            &mut asym,
+            &mut ref_l,
+            &mut ref_r,
+            &mut pos,
+            5000,
+            "full_fade_out",
+        );
+        assert_eq!(
+            asym.processor().amps[1].input_eq.work().history_clears,
+            clears0 + 1
+        );
+        assert_eq!(asym.processor().amps[1].input_eq.applied(), None);
+
+        // Edit every Right EQ setting while resting, then align off-refresh (wait != 0).
+        let wake_target = EqSettings {
+            kind: BandKind::HighShelf,
+            frequency: 2800.,
+            q: 2.25,
+            gain: 10.,
+            low_cut: 340.,
+            high_cut: 9000.,
+            definition: 6.,
+        };
+        for (l_id, r_id, val) in [
+            ("inEqType", "rightInEqType", 2.),
+            ("inEqFreq", "rightInEqFreq", wake_target.frequency),
+            ("inEqQ", "rightInEqQ", wake_target.q),
+            ("inEqGain", "rightInEqGain", wake_target.gain),
+            ("inLowCut", "rightInLowCut", wake_target.low_cut),
+            ("inHighCut", "rightInHighCut", wake_target.high_cut),
+            ("definition", "rightDefinition", wake_target.definition),
+        ] {
+            asym.set_parameter(r_id, val);
+            ref_r.set_parameter(l_id, val);
+            ref_r.set_parameter(r_id, val);
+        }
+        let pad = (asym.processor().wait as usize) + 5;
+        step_all(
+            &mut asym,
+            &mut ref_l,
+            &mut ref_r,
+            &mut pos,
+            pad,
+            "rest_edits_off_refresh",
+        );
+        assert_ne!(asym.processor().wait, 0, "must wake between refreshes");
+
+        // Wake Right between refreshes: first wet sample immediately applies wake_target!
+        asym.set_parameter("rightInEq", 1.);
+        ref_r.set_parameter("inEq", 1.);
+        ref_r.set_parameter("rightInEq", 1.);
+        step_all(
+            &mut asym,
+            &mut ref_l,
+            &mut ref_r,
+            &mut pos,
+            1,
+            "wake_first_sample",
+        );
+        assert_eq!(
+            asym.processor().amps[1].input_eq.applied(),
+            Some(wake_target),
+            "waking Right between refreshes did not apply fresh target immediately"
+        );
+        step_all(
+            &mut asym,
+            &mut ref_l,
+            &mut ref_r,
+            &mut pos,
+            4500,
+            "wake_settle",
+        );
+    }
+
+    #[test]
+    fn eq_wake_is_independent_of_the_other_type_transition() {
+        let rate = 48000.;
+        let make_block = |start: usize, n: usize| -> Vec<f32> {
+            (start..start + n).map(|i| signal(rate, i)).collect()
+        };
+        let bits_eq = |a: &[f32], b: &[f32]| -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+        };
+
+        for wake_side in [0usize, 1usize] {
+            let active_side = 1 - wake_side;
+            let side_ids = |side: usize| -> [&'static str; 7] {
+                if side == 0 {
+                    [
+                        "inEq",
+                        "inEqType",
+                        "inEqFreq",
+                        "inEqQ",
+                        "inEqGain",
+                        "inLowCut",
+                        "inHighCut",
+                    ]
+                } else {
+                    [
+                        "rightInEq",
+                        "rightInEqType",
+                        "rightInEqFreq",
+                        "rightInEqQ",
+                        "rightInEqGain",
+                        "rightInLowCut",
+                        "rightInHighCut",
+                    ]
+                }
+            };
+            let w_ids = side_ids(wake_side);
+            let a_ids = side_ids(active_side);
+
+            let set_both =
+                |p: &mut soundor::testing::TestProcessor<PluginProcessor>, idx: usize, val: f64| {
+                    p.set_parameter(side_ids(0)[idx], val);
+                    p.set_parameter(side_ids(1)[idx], val);
+                };
+
+            // Start wake_side Off (Peaking, 600 Hz, +8 dB) and active_side On (Peaking, 1200 Hz, +10 dB).
+            let mut asym = soundor::testing::TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate)
+                .block_size(4096)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter(w_ids[0], 0.)
+                .parameter(w_ids[1], 0.)
+                .parameter(w_ids[2], 600.)
+                .parameter(w_ids[3], 1.5)
+                .parameter(w_ids[4], 8.)
+                .parameter(a_ids[0], 1.)
+                .parameter(a_ids[1], 0.)
+                .parameter(a_ids[2], 1200.)
+                .parameter(a_ids[3], 1.5)
+                .parameter(a_ids[4], 10.)
+                .build();
+            let mut ref_wake = soundor::testing::TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate)
+                .block_size(4096)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("inEq", 0.)
+                .parameter("inEqType", 0.)
+                .parameter("inEqFreq", 600.)
+                .parameter("inEqQ", 1.5)
+                .parameter("inEqGain", 8.)
+                .parameter("rightInEq", 0.)
+                .parameter("rightInEqType", 0.)
+                .parameter("rightInEqFreq", 600.)
+                .parameter("rightInEqQ", 1.5)
+                .parameter("rightInEqGain", 8.)
+                .build();
+            let mut ref_active = soundor::testing::TestProcessor::<PluginProcessor>::new()
+                .sample_rate(rate)
+                .block_size(4096)
+                .parameter("double", 1.)
+                .parameter("output", -12.)
+                .parameter("inEq", 1.)
+                .parameter("inEqType", 0.)
+                .parameter("inEqFreq", 1200.)
+                .parameter("inEqQ", 1.5)
+                .parameter("inEqGain", 10.)
+                .parameter("rightInEq", 1.)
+                .parameter("rightInEqType", 0.)
+                .parameter("rightInEqFreq", 1200.)
+                .parameter("rightInEqQ", 1.5)
+                .parameter("rightInEqGain", 10.)
+                .build();
+
+            let mut pos = 0usize;
+            let b0 = make_block(pos, 1024);
+            pos += 1024;
+            asym.process(&[&b0]);
+            ref_wake.process(&[&b0]);
+            ref_active.process(&[&b0]);
+            assert_eq!(asym.processor().amps[wake_side].input_eq.applied(), None);
+
+            // Change BOTH sides' types and gains differently while wake_side is still Off:
+            // wake_side -> HighShelf, 3000 Hz, -9 dB; active_side -> LowShelf, 400 Hz, +11 dB.
+            asym.set_parameter(w_ids[1], 2.);
+            asym.set_parameter(w_ids[2], 3000.);
+            asym.set_parameter(w_ids[4], -9.);
+            set_both(&mut ref_wake, 1, 2.);
+            set_both(&mut ref_wake, 2, 3000.);
+            set_both(&mut ref_wake, 4, -9.);
+
+            asym.set_parameter(a_ids[1], 1.);
+            asym.set_parameter(a_ids[2], 400.);
+            asym.set_parameter(a_ids[4], 11.);
+            set_both(&mut ref_active, 1, 1.);
+            set_both(&mut ref_active, 2, 400.);
+            set_both(&mut ref_active, 4, 11.);
+
+            // Advance 200 frames (~4.2 ms): active_side is mid-fade-out toward 0 dB (NOT yet switched!).
+            let b1 = make_block(pos, 200);
+            pos += 200;
+            let y1a = asym.process(&[&b1]);
+            let y1w = ref_wake.process(&[&b1]);
+            let y1act = ref_active.process(&[&b1]);
+            assert!(
+                bits_eq(&y1a[wake_side], &y1w[wake_side]),
+                "wake_side={wake_side} pre-wake"
+            );
+            assert!(
+                bits_eq(&y1a[active_side], &y1act[active_side]),
+                "wake_side={wake_side} active mid-transition"
+            );
+            assert_eq!(
+                asym.processor().amps[active_side]
+                    .input_eq
+                    .applied()
+                    .unwrap()
+                    .kind,
+                BandKind::Peaking,
+                "active side must still be mid-transition before wake"
+            );
+
+            // Wake wake_side right in the middle of active_side's type transition!
+            asym.set_parameter(w_ids[0], 1.);
+            set_both(&mut ref_wake, 0, 1.);
+            let b2 = make_block(pos, 10_000);
+            let y2a = asym.process(&[&b2]);
+            let y2w = ref_wake.process(&[&b2]);
+            let y2act = ref_active.process(&[&b2]);
+            assert!(
+                bits_eq(&y2a[wake_side], &y2w[wake_side]),
+                "wake_side={wake_side}: waking side diverged from its own reference"
+            );
+            assert!(
+                bits_eq(&y2a[active_side], &y2act[active_side]),
+                "wake_side={wake_side}: active sibling transition was perturbed by wake"
+            );
+            assert_eq!(
+                asym.processor().amps[wake_side]
+                    .input_eq
+                    .applied()
+                    .unwrap()
+                    .kind,
+                BandKind::HighShelf
+            );
+            assert_eq!(
+                asym.processor().amps[active_side]
+                    .input_eq
+                    .applied()
+                    .unwrap()
+                    .kind,
+                BandKind::LowShelf
+            );
+        }
+    }
+
+    #[test]
+    fn right_eq_sleeps_and_wakes_with_its_own_settings() {
+        let rate = 48000.;
+        let make_block = |start: usize, n: usize| -> Vec<f32> {
+            (start..start + n).map(|i| signal(rate, i)).collect()
+        };
+
+        // Case 1: Double sleeps while Left stays On Peaking +9 dB and Right changes type/settings
+        // and stays On (HighShelf, 2600 Hz, Q 2.1, -8 dB, cuts 280/5200, def -4).
+        let expected_right = EqSettings {
+            kind: BandKind::HighShelf,
+            frequency: 2600.,
+            q: 2.25,
+            gain: -8.,
+            low_cut: 280.,
+            high_cut: 5200.,
+            definition: -4.,
+        };
+        let mut p = soundor::testing::TestProcessor::<PluginProcessor>::new()
+            .sample_rate(rate)
+            .block_size(4096)
+            .parameter("double", 1.)
+            .parameter("inEq", 1.)
+            .parameter("inEqType", 0.)
+            .parameter("inEqFreq", 700.)
+            .parameter("inEqQ", 1.4)
+            .parameter("inEqGain", 9.)
+            .parameter("inLowCut", 150.)
+            .parameter("inHighCut", 9000.)
+            .parameter("definition", 5.)
+            .parameter("rightInEq", 1.)
+            .parameter("rightInEqType", 1.)
+            .parameter("rightInEqFreq", 900.)
+            .parameter("rightInEqQ", 1.2)
+            .parameter("rightInEqGain", 6.)
+            .parameter("rightInLowCut", 120.)
+            .parameter("rightInHighCut", 8000.)
+            .parameter("rightDefinition", 2.)
+            .build();
+
+        let mut pos = 0usize;
+        p.process(&[make_block(pos, 1024)]);
+        pos += 1024;
+
+        // Put Double to sleep; amps[1].input_eq must rest and do zero work during sleep.
+        p.set_parameter("double", 0.);
+        p.process(&[make_block(pos, 6000)]);
+        pos += 6000;
+        assert!(p.processor().resting);
+        let sleep_work = p.processor().amps[1].input_eq.work();
+        assert_eq!(p.processor().amps[1].input_eq.applied(), None);
+        assert!(p.processor().amps[1].input_eq.histories_are_zero());
+
+        // Change Right EQ type and every setting while Double sleeps, and let Right's control
+        // trajectory settle completely (~200 ms) while amps[1].input_eq stays completely idle.
+        p.set_parameter("rightInEqType", 2.);
+        p.set_parameter("rightInEqFreq", expected_right.frequency);
+        p.set_parameter("rightInEqQ", expected_right.q);
+        p.set_parameter("rightInEqGain", expected_right.gain);
+        p.set_parameter("rightInLowCut", expected_right.low_cut);
+        p.set_parameter("rightInHighCut", expected_right.high_cut);
+        p.set_parameter("rightDefinition", expected_right.definition);
+        // Also move Left differently so copying Left on wake is unmistakable.
+        p.set_parameter("inEqFreq", 400.);
+        p.set_parameter("inEqGain", 11.);
+        p.process(&[make_block(pos, 12_000)]);
+        pos += 12_000;
+
+        assert_eq!(
+            p.processor().amps[1].input_eq.work(),
+            sleep_work,
+            "sleeping Right EQ did filter/design work while Double was off"
+        );
+        assert_eq!(p.processor().amps[1].input_eq.applied(), None);
+
+        // Wake Double: on the very first wake sample, amps[1].input_eq applies expected_right!
+        p.set_parameter("double", 1.);
+        p.process(&[make_block(pos, 1)]);
+        pos += 1;
+        assert!(!p.processor().resting);
+        assert_eq!(
+            p.processor().amps[1].input_eq.applied(),
+            Some(expected_right),
+            "Right EQ did not wake with its own settled settings"
+        );
+
+        // Case 2: Put Double back to sleep, turn Right EQ Off while Left EQ stays On,
+        // settle, then wake Double: Right EQ must STAY resting (applied() == None, 0 ticks)!
+        p.set_parameter("double", 0.);
+        p.process(&[make_block(pos, 6000)]);
+        pos += 6000;
+        assert!(p.processor().resting);
+        p.set_parameter("rightInEq", 0.);
+        p.process(&[make_block(pos, 6000)]);
+        pos += 6000;
+        let off_sleep_work = p.processor().amps[1].input_eq.work();
+
+        p.set_parameter("double", 1.);
+        p.process(&[make_block(pos, 512)]);
+        pos += 512;
+        assert!(!p.processor().resting);
+        assert_eq!(
+            p.processor().amps[1].input_eq.applied(),
+            None,
+            "Right EQ must stay resting on Double wake when Right EQ is Off"
+        );
+        let after_off_wake = p.processor().amps[1].input_eq.work();
+        assert_eq!(
+            after_off_wake.ticks, off_sleep_work.ticks,
+            "disabled Right EQ ticked on Double wake"
+        );
+        assert_eq!(
+            design_diff(after_off_wake, off_sleep_work),
+            [0, 0, 0, 0],
+            "disabled Right EQ designed on Double wake"
+        );
+        // Further playback with Double On and Right EQ Off adds zero work of any kind.
+        p.process(&[make_block(pos, 512)]);
+        pos += 512;
+        assert_eq!(p.processor().amps[1].input_eq.work(), after_off_wake);
+
+        // Case 3: Partial Right EQ fade-in while Double wakes (Double sleeps -> Right EQ turns On
+        // for 64 frames -> Double wakes mid-fade -> amps[1].input_eq applies Right's target immediately).
+        p.set_parameter("double", 0.);
+        p.process(&[make_block(pos, 6000)]);
+        pos += 6000;
+        assert!(p.processor().resting);
+        let partial_target = EqSettings {
+            kind: BandKind::LowShelf,
+            frequency: 500.,
+            q: 1.5,
+            gain: 7.,
+            low_cut: 160.,
+            high_cut: 7200.,
+            definition: 3.,
+        };
+        p.set_parameter("rightInEq", 1.);
+        p.set_parameter("rightInEqType", 1.);
+        p.set_parameter("rightInEqFreq", partial_target.frequency);
+        p.set_parameter("rightInEqQ", partial_target.q);
+        p.set_parameter("rightInEqGain", partial_target.gain);
+        p.set_parameter("rightInLowCut", partial_target.low_cut);
+        p.set_parameter("rightInHighCut", partial_target.high_cut);
+        p.set_parameter("rightDefinition", partial_target.definition);
+        let before_partial = p.processor().amps[1].input_eq.work();
+        p.process(&[make_block(pos, 64)]);
+        pos += 64;
+        assert!(
+            p.processor().controls.input_eq[1].mix > 0.
+                && p.processor().controls.input_eq[1].mix < 1.
+        );
+        assert_eq!(
+            p.processor().amps[1].input_eq.work(),
+            before_partial,
+            "sleeping Right EQ must do zero work during partial fade"
+        );
+        p.set_parameter("double", 1.);
+        p.process(&[make_block(pos, 1)]);
+        assert_eq!(
+            p.processor().amps[1].input_eq.applied(),
+            Some(partial_target),
+            "Right EQ did not wake with its own settings during partial fade"
+        );
     }
 }
