@@ -15,7 +15,7 @@ const INPUT_VOLTS: f32 = 1.5;
 /// masters say now is applied after it, as plain volume.
 const VOICED_MASTERS: [f32; 2] = [0.4, 0.35];
 /// The amp-only output leaves headroom for an impulse response after it.
-const DIRECT: f32 = 0.676;
+const DIRECT: f32 = 0.764;
 /// Samples between the moments a moving control reaches the circuit.
 const REFRESH: u32 = 16;
 

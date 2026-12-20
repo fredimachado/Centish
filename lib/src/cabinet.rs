@@ -5,22 +5,31 @@ use crate::filters::{Filter, Shape::*, approach, cascade};
 // The amp's own tone controls and graphic equaliser make the scooped
 // middle; this is what was left for the speaker and microphone.
 const VOICING: &[(f64, f64, f64)] = &[
-    (60.2, 2.692, 2.16),
-    (108.2, 4.429, -4.77),
-    (135.6, 4.152, 3.42),
-    (190.0, 2.646, -1.83),
-    (342.4, 4.832, -3.63),
-    (554.4, 3.466, 0.94),
-    (658.8, 3.180, 1.32),
-    (1055.1, 2.014, 0.33),
-    (1369.5, 3.116, -1.55),
-    (2134.3, 0.929, 1.47),
-    (2652.0, 2.286, 3.92),
-    (3044.6, 2.009, 3.57),
-    (4073.1, 0.400, 1.12),
-    (4980.6, 2.197, -4.87),
+    (68.3, 3.049, -2.00),
+    (106.9, 3.442, -1.02),
+    (139.6, 4.249, 6.07),
+    (188.5, 3.887, -4.55),
+    (351.6, 3.185, -6.22),
+    (590.1, 3.090, 0.89),
+    (654.6, 2.847, 1.26),
+    (1015.4, 1.968, 0.65),
+    (1339.7, 2.971, -1.43),
+    (2294.0, 0.975, 2.35),
+    (2759.0, 1.943, 3.59),
+    (2917.5, 1.803, 3.56),
+    (4041.4, 0.400, 0.91),
+    (5049.7, 2.487, -4.23),
 ];
-const TRIM: f32 = 0.693723;
+const TRIM: f32 = 0.728239;
+
+// The pick band's leveller. Above its threshold (a mean square of EDGE_FLOOR)
+// it compresses by 4:3 at every level, so harder drive is not squashed
+// harder, and it lets go over 60 ms rather than 16 so picking still shows.
+const EDGE_FLOOR: f32 = 0.00042;
+const EDGE_GAIN: f32 = 2.293_32; // 0.047 / EDGE_FLOOR.sqrt()
+const EDGE_RATIO: f32 = 0.375; // half of 0.75: the share of the level change removed
+const EDGE_ATTACK: f32 = 0.016;
+const EDGE_RELEASE: f32 = 0.06;
 
 #[derive(Default)]
 pub struct Cabinet {
@@ -31,7 +40,8 @@ pub struct Cabinet {
     body_rate: f32,
     low: f32,
     edge: f32,
-    rms_rate: f32,
+    edge_rise: f32,
+    edge_fall: f32,
 }
 
 impl Cabinet {
@@ -55,7 +65,8 @@ impl Cabinet {
         self.thump = make(108., 0.81, Band);
         self.body_rate = approach(rate, 0.085);
         self.split = approach(rate, 1. / (std::f32::consts::TAU * 1160.));
-        self.rms_rate = approach(rate, 0.016);
+        self.edge_rise = approach(rate, EDGE_ATTACK);
+        self.edge_fall = approach(rate, EDGE_RELEASE);
     }
 
     pub fn reset(&mut self) {
@@ -74,7 +85,13 @@ impl Cabinet {
         // texture as the low strings bloom. The floor limits gain on tails.
         self.low += (y - self.low) * self.split;
         let hi = y - self.low;
-        self.edge += (hi * hi - self.edge) * self.rms_rate;
+        let rise = hi * hi - self.edge;
+        self.edge += rise
+            * if rise > 0. {
+                self.edge_rise
+            } else {
+                self.edge_fall
+            };
         if self.edge < 1e-24 {
             self.edge = 0.;
         }
@@ -87,6 +104,7 @@ impl Cabinet {
             self.body = 0.;
         }
         let punch = (1. - self.body * 110.).clamp(0., 1.);
-        self.low + hi * 0.052 / (0.00042 + self.edge).sqrt() + self.thump.tick(y) * punch * 1.15
+        let level = (EDGE_FLOOR / (EDGE_FLOOR + self.edge)).powf(EDGE_RATIO);
+        self.low + hi * EDGE_GAIN * level + self.thump.tick(y) * punch * 1.15
     }
 }

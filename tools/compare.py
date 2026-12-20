@@ -9,13 +9,14 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import wavfile
-from scipy.signal import welch
+from scipy.signal import butter, sosfiltfilt, stft, welch
 
 RATE = 44_100
 OUT = Path("previews")
 DI_STARTS = (1.20, 5.26)
 REF_STARTS = (0.41, 4.40)
 CENTRES = 1000 * 2 ** (np.arange(-12, 9) / 3)
+OCTAVES = (125, 250, 500, 1000, 2000, 4000)
 
 
 def read(path, channels):
@@ -61,6 +62,34 @@ def report(name, audio, target):
     print("  band deltas", np.round(diff, 1))
 
 
+def movement(channel):
+    """How each octave's 10 ms level moves while playing (10-90 % range, dB),
+    and how noise-like 2-5 kHz is in 46 ms frames (spectral flatness)."""
+    hop = round(0.01 * RATE)
+    ranges = []
+    for centre in OCTAVES:
+        sos = butter(4, [centre / 2 ** 0.5, centre * 2 ** 0.5], "band", fs=RATE, output="sos")
+        x = sosfiltfilt(sos, channel)
+        n = len(x) // hop
+        level = db(np.mean(x[:n * hop].reshape(n, hop) ** 2, axis=1))
+        level = level[level > level.max() - 35]
+        ranges.append(np.subtract(*np.percentile(level, [90, 10])))
+    freqs, _, frames = stft(channel, RATE, nperseg=2048)
+    power = np.abs(frames) ** 2
+    power = power[:, power.sum(0) > power.sum(0).max() * 1e-3]
+    band = power[(freqs >= 2000) & (freqs < 5000)] + 1e-20
+    flatness = np.mean(np.exp(np.mean(np.log(band), 0)) / np.mean(band, 0))
+    return np.array(ranges), flatness
+
+
+def report_movement(name, channels):
+    # Each reference channel is its own performance, so measure them apart.
+    results = [movement(c) for c in channels]
+    ranges = np.mean([r for r, _ in results], axis=0)
+    print(name, "octave level range (dB)", np.round(ranges, 1),
+          "2-5 kHz flatness", round(float(np.mean([f for _, f in results])), 3))
+
+
 def save(name, audio):
     assert np.isfinite(audio).all() and np.max(np.abs(audio)) < 1
     wavfile.write(OUT / name, RATE, np.rint(audio * 32767).astype("<i2"))
@@ -76,6 +105,9 @@ def main():
     report("Reference", target, target)
     report("Mono", played(mono, DI_STARTS), target)
     report("Double", played(double, DI_STARTS), target)
+    print("Octaves (Hz)", OCTAVES)
+    report_movement("Reference", target.T)
+    report_movement("Mono", played(mono, DI_STARTS).T)
 
     # Reference A, render A, reference B, render B. Preserve actual gain.
     ab = []

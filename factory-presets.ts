@@ -5,7 +5,7 @@
 // Keep the ids, and the order, stable once released: a saved session names
 // its preset by id. Values are in each control's own units, on its 0.1 step.
 // Master was set by measurement so that the supplied DI comes out of every
-// preset as loud as the default sound, within a quarter of a decibel.
+// preset as loud as the default sound, within 0.3 dB.
 export interface FactoryPreset {
   readonly id: string;
   readonly name: string;
@@ -35,13 +35,13 @@ export const factoryPresets: readonly FactoryPreset[] = [
   } },
   // High Lead Drive, Lead Fat and the middle pushed instead of scooped.
   { id: 'lead', name: 'Singing Lead', parameters: {
-    volume: 6.5, treble: 6.5, bass: 3, mid: 6.5, leadDrive: 7.5, leadMaster: 3.5, master: 3,
+    volume: 6.5, treble: 6.5, bass: 3, mid: 6.5, leadDrive: 7.5, leadMaster: 3.5, master: 3.1,
     lead: true, rhythmBright: false, leadBright: false, leadFat: true,
     eq: 'in', eq80: 1, eq240: 1, eq750: 2.5, eq2200: 1.5, eq6600: -1,
   } },
   // The default sound taken further: the 80 and 750 Hz sliders at their ends.
   { id: 'scoop', name: 'Deep Scoop', parameters: {
-    volume: 6.5, treble: 8, bass: 2.5, mid: 3, leadDrive: 5.5, leadMaster: 3.5, master: 4,
+    volume: 6.5, treble: 8, bass: 2.5, mid: 3, leadDrive: 5.5, leadMaster: 3.5, master: 3.8,
     lead: true, rhythmBright: false, leadBright: true, leadFat: false,
     eq: 'in', eq80: 10, eq240: -1, eq750: -10, eq2200: -1, eq6600: 7.5,
   } },

@@ -13,14 +13,14 @@ I had no preamp to measure, only the recording. A setting is meant to do what it
 3. **Graphic equaliser.** The preamp's five resonant bands at 80, 240, 750, 2200 and 6600 Hz, solved together because the sliders share one amplifier and load each other. A slider at the end of its travel gives 10 to 15 dB, depending on the band. The valves and the equaliser run at 4, 8 or 16 times the session's rate.
 4. **Masters.** Lead Master and Master are in the circuit where the preamp has them, between V2A and V2B. Everything after the preamp is kept at the level it was voiced at, and what the two masters say is applied at the end, so they work as volume controls.
 5. **Cabinet.** Minimum-phase EQ sections and a steep high-frequency roll-off. The biquad formulas are from the [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/). The scoop is no longer in here: the amp's own controls make it. See [how the match was made](#how-the-match-was-made).
-6. **After the cabinet.** A level-dependent high band stabilizes the upper harmonics as the chords change. A brief low resonance follows the attack. Mild compression and the output trim come last, and a soft ceiling guards the processed signal. Bypass returns the dry signal.
+6. **After the cabinet.** Above about 1.2 kHz a leveller evens out the upper harmonics as the chords change. It compresses by a fixed 4:3, so harder drive is not squashed harder, and it lets go over 60 ms, so the picking still shows. A brief low resonance follows the attack. Mild compression and the output trim come last, and a soft ceiling guards the processed signal. Bypass returns the dry signal.
 7. **Double** uses a second preamp and cabinet path. Its input has a continuously interpolated 9–17 ms offset, small changes in pitch and level, and frequency-dependent phase shifts. A few of its capacitors are 5 or 6 percent off nominal, as two amps would be, and its cabinet is a little leaner in the low mids and brighter. This approach draws on [Sound On Sound’s account of artificial guitar doubling](https://www.soundonsound.com/reviews/tc-electronic-mimiq-doubler) and the [fractional delay description by Julius O. Smith](https://www.dsprelated.com/freebooks/pasp/Delay_Line_Interpolation.html). The timing sequence is deterministic after reset. The second voice is not computed while Double is off. No sampled guitars, recorded impulse responses or reference playback are inside the amp.
 
 ## How the match was made
 
-The knobs, the equaliser's sliders and the cabinet can all move the same part of the spectrum, so I fitted them in turn. For each of several knob settings, among them the manual's sample settings, I fitted the five sliders and the cabinet's fourteen bell filters together against the average channel power of the reference, using real renders of the supplied DI. Every knob setting could be brought within about 0.4 dB. I kept the one whose fit needed the least correction from the cabinet and whose distortion came closest to the reference in density and movement: the manual's sample setting for crunch chords. I then rounded the sliders to half steps and fitted the cabinet once more on its own.
+The knobs, the equaliser's sliders and the cabinet can all move the same part of the spectrum, so I fitted them in turn. For each of several knob settings, among them the manual's sample settings, I fitted the five sliders and the cabinet's fourteen bell filters together against the average channel power of the reference, using real renders of the supplied DI. Every knob setting could be brought within about 0.4 dB. The tone alone cannot choose between them, so the knobs were chosen by how the sound moves: how far each octave's level swings while the riff is played, how sharply it rises at the pick, and how noise-like the upper harmonics are. Release 0.7.0 used the manual's sample setting for crunch chords, with Bass at 5.5 and a leveller that held the pick band at a constant level. Against the reference its low strings swelled instead of punching, which sounded woolly, and its highs stopped following the picking once the drive went up. A search over Lead Drive, Bass, Volume, Treble, Middle and the leveller's strength showed Bass mattered most: with less bass going into the valves, the low end moves as the reference's does. More Lead Drive only added fizz. I kept the setting that came closest on those measures with the fewest changes, fitted the sliders and the cabinet to it, rounded the sliders to half steps and fitted the cabinet once more on its own.
 
-The defaults are that setting. The sliders make the V shape the recording was known to have: +8.5, −3.5, −7.5, −3.5 and +7.0. What was left for the cabinet is a 75 Hz high-pass, dips near 110 and 340 Hz, a lift near 135 Hz, a crest from 2.6 to 3.1 kHz and the roll-off near 4.7 kHz. The low lift accounts for some of the album's bottom end. If a bass player fills that range, lower the 80 Hz slider.
+The defaults are the manual's crunch setting with Bass at 2 and Lead Drive at 5. The sliders make the V shape the recording was known to have: +9.5, −0.5, −8.0, −5.5 and +7.0. What was left for the cabinet is a 75 Hz high-pass, dips near 190 and 350 Hz, a lift of 6 dB near 140 Hz, a crest from 2.3 to 2.9 kHz and the roll-off near 4.7 kHz. The low lift puts back the bottom end that Bass keeps out of the valves. If a bass player fills that range, lower the 80 Hz slider.
 
 This is the best of the settings I tried, not a proven optimum, and it rests on one recording.
 
@@ -53,7 +53,7 @@ The setting multiplies the session's rate, so a 96 kHz session at 8x runs the va
 
 Cab starts on, including for saved sessions that predate the switch. The matched path contains the 75 Hz high-pass, fitted bell filters, speaker roll-off near 4.7 kHz, level-dependent treble and chord resonance. Both voices use their own cabinet filters.
 
-With Cab off, the signal comes from the amp after the equaliser and the anti-alias filter. A 25 Hz high-pass removes what is below the guitar. A fixed trim of 0.676 keeps the full supplied mono DI within 0.1 dB RMS of the matched path before adding an external IR. Both paths feed the same compression and output protection. The switch uses the existing 6 ms smoothing time constant and keeps the filter histories running across changes.
+With Cab off, the signal comes from the amp after the equaliser and the anti-alias filter. A 25 Hz high-pass removes what is below the guitar. A fixed trim of 0.764 keeps the full supplied mono DI within 0.1 dB RMS of the matched path before adding an external IR. Both paths feed the same compression and output protection. The switch uses the existing 6 ms smoothing time constant and keeps the filter histories running across changes.
 
 ## Measurements on the calibration clips
 
@@ -62,14 +62,22 @@ The 44.1 kHz renders use the packaged Windows VST3 with the default controls and
 | Audio | RMS, dBFS | Peak, dBFS | L/R correlation | Mean absolute band difference |
 | --- | ---: | ---: | ---: | ---: |
 | Reference | −20.91 | −7.05 | −0.003 | — |
-| Mono | −20.89 | −6.75 | — | 0.36 dB |
-| Double | −20.88 | −5.69 | −0.005 | 0.46 dB |
+| Mono | −20.92 | −6.86 | — | 0.37 dB |
+| Double | −20.67 | −5.68 | −0.037 | 0.45 dB |
 
 The last column averages absolute differences in 21 one-third-octave bands centered from 62.5 Hz to about 6.35 kHz. The script averages channel powers before comparing bands so stereo cancellation does not affect this measure. It uses Welch spectra with 8,192-sample windows. See [the comparison script](../tools/compare.py).
 
-The amp of release 0.5.0, two clipping stages voiced by ear, measured 0.50 dB in mono and 0.44 dB with Double on the same clips. The spectrum was already close. The change is in how the distortion is made, which this table does not measure.
+The amp of release 0.5.0, two clipping stages voiced by ear, measured 0.50 dB in mono and 0.44 dB with Double on the same clips, and release 0.7.0 0.36 and 0.46 dB. The spectrum was already close. The changes since are in how the distortion is made and how it moves, which the script also measures:
 
-These figures describe the clips used to tune the amp. A live guitar with a different pickup, input level or playing style can sound different. Between about 200 and 800 Hz the reference is denser than either amp renders it. The reference has stronger low transients at the start and end of several chords. Double follows one performance, so both sides share the same pick choices and stops. The two-performance preview demonstrates what a second pass adds.
+| Audio | Level range by octave: 125, 250, 500 Hz, 1, 2, 4 kHz | 2–5 kHz flatness |
+| --- | ---: | ---: |
+| Reference | 10.6, 9.0, 7.8, 6.0, 4.6, 4.2 dB | 0.270 |
+| Mono | 10.3, 8.3, 6.1, 5.8, 4.4, 4.9 dB | 0.267 |
+| Mono, release 0.7.0 | 8.0, 7.2, 5.9, 5.7, 4.0, 4.8 dB | 0.266 |
+
+The level range is how far each octave's level, taken every 10 ms, moves between its quietest and loudest tenth while the riff plays; more means the notes stand apart. Each reference channel is its own performance, so they are measured apart and averaged. The flatness is that of 46 ms frames between 2 and 5 kHz: higher is more like noise, or fizz.
+
+These figures describe the clips used to tune the amp. A live guitar with a different pickup, input level or playing style can sound different. Between about 200 and 800 Hz the reference is denser than either amp renders it, and its notes there move more. Double follows one performance, so both sides share the same pick choices and stops. The two-performance preview demonstrates what a second pass adds.
 
 ## Verification
 
