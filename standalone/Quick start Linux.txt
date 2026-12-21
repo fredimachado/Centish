@@ -19,8 +19,13 @@ system try 2 periods. The panel shows the actual period size, input and
 output buffer capacities in frames, duplex link and scheduling status.
 Playback priming shows how much audio is queued at startup. After an output
 underrun the player can queue up to one extra period until you click Apply.
-At 128 frames and 48 kHz that adds about 2.7 ms. If clicks continue, note
-the scheduling status, playback priming and error counts in Audio Settings.
+At 128 frames and 48 kHz that adds about 2.7 ms.
+
+If clicks continue, compare 30 seconds of playing with 30 seconds of
+Test I/O at the same settings. Test I/O reads input and sends silence to
+all outputs without running the amp or saving the test route. Each start
+resets the counters. Note Buffer errors, Peak render, Over budget and
+Peak I/O for each run. Click Stop to finish or Start audio to play again.
 
 Close normally to save amp settings. The player can reopen the last working
 interface automatically. Older Live.xml settings are not imported.
