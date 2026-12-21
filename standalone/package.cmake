@@ -6,12 +6,12 @@ if(NOT IS_DIRECTORY "${PLAYER_BUNDLE}")
   message(FATAL_ERROR "Build the release VST3 first with npm run build:vst3")
 endif()
 
-set(revision "c3bcb7bb51348528ab315236c07aa79813e84d4c")
+set(revision "f175c47cf1652014f65668637e75e973e8a392a7")
 set(archive "${root}/work/soundor-${revision}.tar.gz")
 file(MAKE_DIRECTORY "${root}/work")
 file(DOWNLOAD "https://codeload.github.com/fredimachado/soundor/tar.gz/${revision}"
   "${archive}" TLS_VERIFY ON
-  EXPECTED_HASH SHA256=0abcf6f09c0f65e7f5ce30d5f6baacf9bbe9233b3b4a0c128f61512fdfda321e)
+  EXPECTED_HASH SHA256=ef715bdf332417251ff858100206d54a198971d952616180513ce670cce7a6b3)
 set(source "soundor-${revision}/hosts/vst3-host")
 file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${root}/work" PATTERNS "${source}/*")
 
