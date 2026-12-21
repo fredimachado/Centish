@@ -1,5 +1,6 @@
 import { history } from 'soundor:history';
-import { parameters as p, type Parameter } from 'soundor:parameters';
+import type { Parameter } from 'soundor:parameters';
+import { closeGestures, parameters as p } from './gestures';
 
 export type InputSide = 'left' | 'right';
 type BoostChoice = ReturnType<typeof p.boostType.get>;
@@ -37,7 +38,7 @@ export type SelectedInput = (typeof inputSides)[InputSide];
 export function copyInput(from: InputSide): void {
   const source = inputSides[from];
   const destination = inputSides[from === 'left' ? 'right' : 'left'];
-  history.transaction(from === 'left' ? 'Copy L to R' : 'Copy R to L', () => {
+  closeGestures(() => history.transaction(from === 'left' ? 'Copy L to R' : 'Copy R to L', () => {
     destination.inputBoost.set(source.inputBoost.get());
     destination.boostType.set(source.boostType.get());
     destination.boostLevel.set(source.boostLevel.get());
@@ -49,5 +50,5 @@ export function copyInput(from: InputSide): void {
     destination.inLowCut.set(source.inLowCut.get());
     destination.inHighCut.set(source.inHighCut.get());
     destination.definition.set(source.definition.get());
-  });
+  }));
 }

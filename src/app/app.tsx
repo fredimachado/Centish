@@ -3,10 +3,10 @@ import { ThemeProvider } from '@soundor/components/theme';
 import { Image, Pressable, StyleSheet, Text, View, useNativeStream, useParameter } from '@soundor/react';
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { streams } from 'soundor:native';
-import { parameters as p } from 'soundor:parameters';
 import { root, type KeyboardEvent, type UiNode } from 'soundor:ui';
 
 import mark from '../../assets/centish-mark.svg';
+import { parameters as p } from './gestures';
 import { InputEqPanel } from './input-eq-panel';
 import { copyInput, inputSides, type InputSide } from './input-sides';
 import { AmpIcon, InputIcon, type PageIconProps } from './page-icons';

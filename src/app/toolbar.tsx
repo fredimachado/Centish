@@ -12,6 +12,7 @@ import { state, type CompareSide } from 'soundor:state';
 import type { UiNode } from 'soundor:ui';
 
 import { copyCompare, otherSide, switchCompare } from './compare';
+import { closeGestures } from './gestures';
 import { SaveDialog } from './save-preset';
 
 export const TOOLBAR_HEIGHT = 48;
@@ -32,16 +33,16 @@ const everything: readonly Resettable[] = Object.values(p);
  * header names what is on the panel.
  */
 export function reset() {
-  history.transaction('Reset amp', () => {
+  closeGestures(() => history.transaction('Reset amp', () => {
     const defaults = presets.list()[0];
     if (defaults) presets.load(defaults.ref);
     for (const parameter of everything) parameter.set(parameter.info.default);
-  });
+  }));
 }
 
 /** Loads a preset into the setup showing: one undo step. */
 export function loadPreset(preset: Preset) {
-  presets.load(preset.ref, { history: { label: `Load ${preset.name}` } });
+  closeGestures(() => presets.load(preset.ref, { history: { label: `Load ${preset.name}` } }));
 }
 
 /** Where the selected preset is in `list`, -1 for none or one not in it. */
@@ -164,9 +165,9 @@ function UndoRedo() {
   return (
     <View style={styles.group}>
       <IconButton icon={Undo2} label="Undo" tip={status.undoLabel ? `Undo: ${status.undoLabel}` : 'Undo'}
-        disabled={!status.canUndo} onPress={status.undo} />
+        disabled={!status.canUndo} onPress={() => closeGestures(status.undo)} />
       <IconButton icon={Redo2} label="Redo" tip={status.redoLabel ? `Redo: ${status.redoLabel}` : 'Redo'}
-        disabled={!status.canRedo} onPress={status.redo} />
+        disabled={!status.canRedo} onPress={() => closeGestures(status.redo)} />
     </View>
   );
 }
