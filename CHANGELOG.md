@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/fredimachado/Centish/compare/v0.9.5...v0.10.0) (2026-12-21)
+
+
+### Features
+
+* frame the lower panel's sections and give the editor more height ([#21](https://github.com/fredimachado/Centish/issues/21)) ([b77491a](https://github.com/fredimachado/Centish/commit/b77491a5e3561aa9f1491d0ea40d14e1834e3732))
+
+
+### Bug Fixes
+
+* record actions pressed right after a wheel turn, in order ([#23](https://github.com/fredimachado/Centish/issues/23)) ([c9852df](https://github.com/fredimachado/Centish/commit/c9852dfb8a081943eca1cab1b26e8a7a66f6f47b))
+
 ## [0.9.5](https://github.com/fredimachado/Centish/compare/v0.9.0...v0.9.5) (2026-12-20)
 
 
