@@ -619,7 +619,9 @@ async function wheelThenClick(page: Page, knob: Locator, target: Locator) {
   await page.mouse.wheel(0, -100);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   // Inside the 250 ms, or this test would prove nothing.
-  expect(Date.now() - started).toBeLessThan(250);
+  const elapsed = Date.now() - started;
+  test.info().annotations.push({ type: 'wheel to click', description: `${elapsed} ms` });
+  expect(elapsed).toBeLessThan(250);
 }
 
 // The preset showing, the knob's turn marking it modified.
