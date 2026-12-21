@@ -1,36 +1,21 @@
-CENTISH LIVE    /    STUDIO AMP                               Linux x86_64
+CENTISH LIVE    /    STUDIO AMP                               Linux x86-64
 
-Connect your audio interface and run ./"Centish Live". It plays through ALSA,
-straight to the interface. Keep Centish Live and the Centish.vst3 folder
-together. Needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39), an
-X11 or XWayland display and a working OpenGL driver.
+Extract the whole folder. Keep the plugins directory beside Centish Live.
+In a terminal in that folder run ./"Centish Live" under X11 or XWayland.
 
 PLAY GUITAR
-Choose your interface in the Audio interface list, plug into input 1 or 2 and
-pick that input beside it. The line next to the list shows the level in and out;
-silent means no sound is arriving.
-Buffer: a smaller number is a smaller delay. Start at 128 samples and go down
-(64, 32) until it plays cleanly, or up if it crackles. Mute silences the
-output. Size scales the window and the amp, and is remembered with the rest.
-Use headphones. Start with the volume low.
+Choose an ALSA device with inputs and outputs. If the interface is busy,
+close other applications using it and click Refresh.
 
-ALSA opens the interface itself, so close any app that is holding it. If your
-interface is not listed or will not open, it may be held by PipeWire or
-PulseAudio: pick their "pipewire" or "default" entry, or free the interface.
-Delay is lowest on the interface directly.
+Keep the headphone level low and turn off direct monitoring. Choose the
+interface for both input and output. Select your guitar's mono input (for
+example, Mono 2), outputs 1-2 and 128 frames. Click Start audio. Use Apply
+after changing settings. Try 64 frames for less delay or 256 if it crackles.
 
-Live plays your guitar and has no file playback. To try a recording, use the
-browser version (see the project page) or a DAW.
+Close normally to save amp settings. The player can reopen the last working
+interface automatically. Older Live.xml settings are not imported.
 
-USE IN A DAW
-Copy the whole Centish.vst3 folder to ~/.vst3 and rescan.
-A mono-in, stereo-out track lets you engage Double while playing.
+For recordings, use the browser version or load the separate Centish.vst3
+download in a DAW. A mono-in, stereo-out track lets you use Double.
 
-Cab is on by default. For an external guitar cabinet IR, turn Cab off,
-leave Bypass off and put an IR loader after Centish in the DAW. Set it
-to 100% wet. Use a stereo loader with Double.
-
-LICENSE
-Centish Live is free software under the GNU Affero General Public License,
-version 3 (LICENSE.txt, NOTICE.txt). Its source is in the Centish repository,
-in standalone/asio.
+See NOTICE.md, licenses and Source.txt for dependencies and source links.

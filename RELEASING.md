@@ -49,21 +49,26 @@ workflow, with the draft's tag.
 
 ## The standalone apps
 
-Every platform's standalone app is Centish Live (`standalone/asio`, built with
-CMake and JUCE), which plays through the platform's low-latency audio API and
-loads `Centish.vst3`:
+Verification and release use the same [packaging action](.github/actions/standalone/action.yml).
+[package.cmake](standalone/package.cmake) downloads the player from
+[fredimachado/soundor](https://github.com/fredimachado/soundor/tree/standalone-app)
+at an exact commit and verifies the archive's SHA-256. To update it, change
+both the revision and hash, then check all four Verify builds. The VST3 and
+web builds stay on the npm lockfile.
 
-- **Windows**: ASIO, built by `standalone/package.ps1`: `Centish Live.exe` with
-  `Centish.vst3` beside it.
-- **macOS**: CoreAudio, built by `standalone/package.sh`: `Centish Live.app`
-  with the plug-in in `Contents/PlugIns`, signed and notarized (below).
-- **Linux**: ALSA, built by `standalone/package.sh`: `Centish Live` with the
-  `Centish.vst3` folder beside it.
+Each standalone ZIP contains a `Centish` directory with a quick start guide,
+`Source.txt` and the app with its dependency notices.
 
-Each zip carries the AGPL-3.0 licence it is distributed under.
+| Platform | Player | Bundled effect |
+| --- | --- | --- |
+| Windows / ASIO | `Centish Live.exe` | `Centish Live.vst3` beside the executable |
+| macOS / CoreAudio | `Centish Live.app` | `Contents/PlugIns/Centish.vst3` inside the app |
+| Linux / ALSA | `Centish Live` | `plugins/Centish.vst3` |
 
-Centish Live is AGPL-3.0 (it links JUCE under that option): the zip carries
-`LICENSE.txt` and `NOTICE.txt`, and the source is this repository.
+For Windows distribution, review the pinned player's ASIO SDK terms,
+branding and corresponding source requirements before publishing. Keep
+the notices and license files in the ZIP. The source links identify the
+build inputs and do not by themselves establish distribution rights.
 
 ## macOS signing and notarization
 
@@ -86,9 +91,9 @@ Release imports them (`.github/actions/apple-signing`) and notarizes
 builds are signed ad hoc and the run warns; without the API key they are signed
 but not notarized. Pull requests never see the secrets: to try it before a
 release, run Verify by hand with **notarize** on (Actions → Verify → Run
-workflow). The hardened runtime needs the app's entitlements in
-`standalone/asio/Live.entitlements` (the microphone); a Live that fails to load
-the plug-in or hears nothing only when notarized is an entitlement to add there.
+workflow). The hardened runtime uses the microphone entitlement in
+`standalone/Live.entitlements`. Verify signs the embedded VST3 before the app
+and checks the final bundle and editor without opening an audio device.
 
 ## The browser version
 

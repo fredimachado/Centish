@@ -1,24 +1,19 @@
 CENTISH    /    STUDIO AMP                                    Windows x64
 
-Keep Centish Live.exe and the Centish.vst3 folder together.
+Keep Centish Live.exe and the Centish Live.vst3 folder together.
 
-PLAY GUITAR THROUGH YOUR AUDIO INTERFACE (CENTISH LIVE)
-Centish Live talks to your interface through ASIO, with the smallest buffers
-it offers. Install your interface's ASIO driver and connect it. An interface
-with no driver of its own can use a generic one such as ASIO4ALL or
-FlexASIO. Start with the headphone level low and the interface's monitor
-mix toward the computer, so its clean direct monitor stays out of the mix.
-Plug the guitar into Input 2 and open Centish Live.exe. With one ASIO driver
-installed it plays immediately; with several, choose your interface in the
-Audio interface list. Close other apps that use the interface first.
-Start with 128 samples, amp Input 0 dB and Double off. If you hear clicks,
-try 256. If your driver offers 64 and the sound stays clean, try that.
-The bottom bar can select Input 1 or 2. Mute silences the amp.
-Closing Live saves all knobs, Cab, Double, Bypass, the interface, input
-channel, buffer and Mute. The next launch restores them. If Unmute is shown,
-click it to hear the amp. Reset restores amp defaults and keeps routing and
-Mute. If the saved buffer is unavailable, Live uses the driver's preference.
-Windows audio (WASAPI) is not used: Live needs an ASIO driver.
+PLAY GUITAR
+Install your interface's ASIO driver. Keep headphone volume low and turn
+off direct monitoring. Close any other application holding the driver.
+
+Open Centish Live.exe. In Audio Settings, select the driver, the mono input
+your guitar uses (for example, input 2), outputs 1-2 and 128 frames. Click
+Apply. To reopen Audio Settings, press Alt+Space and choose it from the menu.
+Try 64 frames for less delay or 256 if it crackles.
+
+Size scales the editor. Volume and Mute affect monitoring and reset when you
+reopen the app. Close normally to save amp settings. The player remembers
+working routing and may start playing on launch. It does not import Live.xml.
 
 PLAY A RECORDING
 Centish Live plays a guitar, not files. To hear the amp on a recording, use
@@ -26,7 +21,7 @@ the browser version at https://fredimachado.github.io/Centish/ or the VST3
 in a DAW. Leave Input and Output at 0 dB for the README's dry DI.
 
 USE IN A DAW
-Copy the whole Centish.vst3 folder into a path your DAW scans and rescan.
+Use the separate Centish.vst3 download for your DAW and rescan.
 On Windows the standard system folder is C:\Program Files\Common Files\VST3.
 A mono-in, stereo-out track lets you engage Double while playing.
 A mono-out track folds the two voices together. With two real takes, put
@@ -39,6 +34,4 @@ Reset turns the built-in Cab back on.
 The processed signal can be quieter than the dry DI. Watch your levels
 when switching Bypass on.
 
-LICENSE
-Centish Live is AGPL-3.0 (LICENSE.txt, NOTICE.txt). Its source is at
-https://github.com/fredimachado/Centish.
+See NOTICES.txt, licenses and Source.txt for dependencies and source links.

@@ -131,7 +131,7 @@ export default defineSoundorConfig({
     tail: { mode: 'fixed', seconds: 0.5 },
   },
   // Resizable, drawn larger or smaller with its layout intact: a DAW can resize it
-  // and Centish Live's Size list scales it, from three quarters to three times.
+  // and Centish Live on Windows offers scales from three quarters to three times.
   editor: {
     width: 1200,
     height: 768,
