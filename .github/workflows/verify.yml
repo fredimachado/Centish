@@ -31,8 +31,8 @@ jobs:
   # What a release carries on each platform it supports, built as the release
   # workflow builds it: the VST3, validated by pluginval, and the standalone
   # app, started once to prove it loads the plug-in. Linux also runs the Debug
-  # VST3 in Soundor's VST3 host under Xvfb (e2e/vst3). Nothing built leaves
-  # the runner.
+  # VST3 in Soundor's VST3 host under Xvfb (e2e/vst3). PRs retain the
+  # standalone ZIPs for a week of hardware testing.
   package:
     name: Package (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
@@ -69,7 +69,8 @@ jobs:
       - uses: ./.github/actions/pluginval
         with:
           plugin: .soundor/dist/vst3/Centish.vst3
-      - uses: ./.github/actions/standalone
+      - id: standalone
+        uses: ./.github/actions/standalone
         with:
           platform: ${{ matrix.platform }}
           notarize: ${{ inputs.notarize && 'true' || 'false' }}
@@ -77,6 +78,14 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends xvfb
       - if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1200x24" npm run test:vst3
+      - name: Upload standalone for hardware testing
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Centish-standalone-${{ matrix.platform }}-pr${{ github.event.pull_request.number }}
+          path: ${{ steps.standalone.outputs.zip }}
+          if-no-files-found: error
+          retention-days: 7
 
   # The web build in Chromium (e2e/web): the amp as the Pages site plays it,
   # below /Centish/, with the browser's layout, input and Web Audio.

@@ -56,6 +56,12 @@ at an exact commit and verifies the archive's SHA-256. To update it, change
 both the revision and hash, then check all four Verify builds. The VST3 and
 web builds stay on the npm lockfile.
 
+For hardware tests, open a pull request's **Verify** run and download a
+`Centish-standalone-<platform>-pr<number>` artifact. Verify keeps the Windows,
+Apple silicon, Intel Mac and Linux standalone builds for seven days. Extract the
+download, then extract the ZIP inside it on the target machine. These are
+test builds. The Mac apps use ad-hoc signatures and are not notarized.
+
 Each standalone ZIP contains a `Centish` directory with a quick start guide,
 `Source.txt` and the app with its dependency notices.
 
