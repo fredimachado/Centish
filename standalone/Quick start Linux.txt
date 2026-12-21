@@ -9,8 +9,12 @@ close other applications using it and click Refresh.
 
 Keep the headphone level low and turn off direct monitoring. Choose the
 interface for both input and output. Select your guitar's mono input (for
-example, Mono 2), outputs 1-2 and 128 frames. Click Start audio. Use Apply
-after changing settings. Try 64 frames for less delay or 256 if it crackles.
+example, Mono 2), outputs 1-2, 128 frames and 3 ALSA periods. Click Start
+audio. Use Apply after changing settings.
+
+If you hear clicks, watch the input and output buffer error counts. If they
+keep rising, try 4 periods, then 256 frames. For less delay on a stable
+system try 2 periods. The panel shows the driver's reported I/O latency.
 
 Close normally to save amp settings. The player can reopen the last working
 interface automatically. Older Live.xml settings are not imported.
