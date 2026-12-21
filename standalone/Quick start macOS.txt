@@ -5,7 +5,9 @@ and allow microphone access so the amp can hear your interface. The plug-in
 is inside the app.
 
 PLAY GUITAR
-Choose a CoreAudio device with inputs and outputs.
+Click the current value to expand its list inside the panel. Click a row
+to select it and collapse the list. Scroll inside longer lists. Choose a
+CoreAudio device with both inputs and outputs.
 
 Keep the headphone level low and turn off direct monitoring. Choose the
 interface for both input and output. Select your guitar's mono input (for
