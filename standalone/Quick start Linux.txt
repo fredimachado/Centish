@@ -4,8 +4,9 @@ Extract the whole folder. Keep the plugins directory beside Centish Live.
 In a terminal in that folder run ./"Centish Live" under X11 or XWayland.
 
 PLAY GUITAR
-Choose an ALSA device with inputs and outputs. If the interface is busy,
-close other applications using it and click Refresh.
+Choose your interface's hw: entry for direct ALSA access. If the interface
+is busy, close other applications using it and click Refresh. You may need
+to reselect the device after upgrading from a PortAudio build.
 
 Keep the headphone level low and turn off direct monitoring. Choose the
 interface for both input and output. Select your guitar's mono input (for
@@ -14,7 +15,9 @@ audio. Use Apply after changing settings.
 
 If you hear clicks, watch the input and output buffer error counts. If they
 keep rising, try 4 periods, then 256 frames. For less delay on a stable
-system try 2 periods. The panel shows the driver's reported I/O latency.
+system try 2 periods. The panel shows the actual period size, input and
+output buffer capacities in frames, duplex link and scheduling status.
+Buffer capacity alone cannot tell you the round-trip delay.
 
 Close normally to save amp settings. The player can reopen the last working
 interface automatically. Older Live.xml settings are not imported.

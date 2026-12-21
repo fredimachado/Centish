@@ -40,7 +40,7 @@ A browser cannot match a native app on latency: it plays through the operating s
 
 Choose the mono input your guitar is plugged into (for example, **Mono 2**), outputs **1–2** and **128 frames**. On Windows choose **Apply**. On macOS and Linux choose **Start audio**, then **Apply** for later changes. The sample rate follows the device. Try 64 frames for less delay or 256 if you hear clicks.
 
-On Linux, start with **3 ALSA periods**. If clicks coincide with rising input or output buffer errors, try **4** and click **Apply**. Two periods give the lowest latency target. The app saves the choice with your routing. A high **Audio load** means processing is using most of the available time. **Skipped blocks** count times the host had to output silence while the plug-in was busy.
+On Linux, choose your interface's `hw:` entry for direct ALSA access and start with **3 ALSA periods**. The panel shows the negotiated period size, buffer capacities in frames, duplex link and scheduling status. If clicks coincide with rising input or output buffer errors, try **4** and click **Apply**. Two periods give the lowest latency target. The app saves the choice with your routing. A high **Audio load** means processing is using most of the available time. **Skipped blocks** count times the host had to output silence while the plug-in was busy.
 
 Close the app normally to save your amp settings. Soundor remembers working audio routing and can start playing on the next launch. It leaves older JUCE `Live.xml` sessions untouched. Set up the interface and amp once when upgrading. DAW sessions are independent.
 
