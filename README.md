@@ -30,33 +30,25 @@ A browser cannot match a native app on latency: it plays through the operating s
 
 ## Play it with an audio interface
 
-The standalone app is **Centish Live** on every platform: it opens your interface directly, with the smallest delay the system allows, and plays your guitar through the amp. It has no file playback: use the browser version or a DAW for recordings.
+**Centish Live** uses the Soundor standalone player. Extract the whole archive. Start with the headphone level low and turn off direct monitoring on the interface so you hear the amp without a second, clean signal.
 
-- **Windows**: ASIO, below.
-- **macOS**: unzip and open **`Centish Live.app`**; the plug-in is inside it. It plays through CoreAudio and asks once for the microphone, which is how an interface's input reaches the amp. It is signed and notarized, so it opens normally; if macOS ever refuses, Control-click it and choose Open.
-- **Linux**: unzip and run **`./"Centish Live"`**, keeping the `Centish.vst3` folder beside it. It plays through ALSA, so close anything else holding the interface. Needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39) and an X11 or XWayland display.
+| System | Open | Set up audio |
+| --- | --- | --- |
+| Windows x64 | `Centish Live.exe` beside `Centish Live.vst3` | Install your interface's ASIO driver. Choose it in **Audio Settings**. Press **Alt+Space** to reopen the settings from the window menu. |
+| macOS | `Centish Live.app` | Allow microphone access and select a CoreAudio device with both inputs and outputs. |
+| Linux x86-64 | `./"Centish Live"` beside the `plugins` directory | Run under X11 or XWayland. Choose a duplex ALSA device and close other applications holding it. |
 
-On all three, choose your interface in the **Audio interface** list, play into Input 1 or 2, and choose the **Buffer**: a smaller number is a smaller delay. The line beside the list shows the level in and out, or why there is no audio. **Size** scales the window and the amp. Each platform's `Quick start.txt` has the details; the rest of this section covers Windows and ASIO.
+Choose the mono input your guitar is plugged into (for example, **Mono 2**), outputs **1–2** and **128 frames**. On Windows choose **Apply**. On macOS and Linux choose **Start audio**, then **Apply** for later changes. The sample rate follows the device. Try 64 frames for less delay or 256 if you hear clicks.
 
-### Windows: live guitar through any ASIO interface
+On Linux, choose your interface's `hw:` entry for direct ALSA access and start with **3 ALSA periods**. The panel shows the negotiated period size, buffer capacities in frames, duplex link and scheduling status. If clicks coincide with rising input or output buffer errors, try **4** and click **Apply**. Two periods give the lowest latency target. The app saves the choice with your routing. A high **Audio load** means processing is using most of the available time. **Skipped blocks** count times the host had to output silence while the plug-in was busy.
 
-Unzip the Windows standalone zip and open **`Centish Live.exe`** with your audio interface connected and its ASIO driver installed. Keep the `Centish.vst3` folder beside it. Live needs a driver with at least two inputs and two outputs. If one ASIO driver is installed, Live uses it and starts playing immediately. With several, choose your interface in the **Audio interface** list; Live remembers it.
+Close the app normally to save your amp settings. Soundor remembers working audio routing and can start playing on the next launch. It leaves older JUCE `Live.xml` sessions untouched. Set up the interface and amp once when upgrading. DAW sessions are independent.
 
-1. Plug the guitar into **Input 2** (the amp starts there; switch to Input 1 at the bottom) and your headphones into the interface. Start with the headphone level low. Turn the interface's monitor mix fully toward the computer so the clean hardware monitor stays out of the mix.
-2. The bottom bar shows the rate, outputs and driver-reported input plus output latency. A good starting setup is **44.1 kHz, 128 samples, Input 2 → outputs 1/2**. The input selector sends one channel to the amp at full level. Leave the amp Input trim at 0 dB to start.
-3. Keep Double off to hear just the main amp. Double adds a second, intentionally later voice on the right. **Mute** silences both outputs. **Bypass** plays the dry guitar through the software.
-
-If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
-
-**Session recall** is automatic. Closing Live normally saves every amp control, Input, Gate, Output, Cab, Double, Spread, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). The saved amp state includes both complete Input sets. Live restores it before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
-
-**Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. DAW plug-in instances have independent settings.
+On Windows the toolbar shows driver-reported latency and input and output levels. **Size** remembers your preferred scale. **Volume** and **Mute** affect monitoring and reset on launch. Driver reports don't measure the full round trip through your interface.
 
 ### Recordings and DAWs
 
 Centish Live plays a guitar. To audition a recording, use the browser version or a DAW.
-
-Live defaults to Soundor's CPU renderer to avoid a blank editor observed with ANGLE on Windows. This choice is local to the app. It leaves ASIO and the DAW's rendering settings alone. If a DAW also shows a blank editor, try setting `SOUNDOR_RENDERER=cpu` for that DAW process before launching it.
 
 - **Use a DAW** by copying the entire `Centish.vst3` bundle to a scanned VST3 location such as `C:\Program Files\Common Files\VST3`, then rescanning. The [Soundor VST3 guide](https://soundor.dev/docs/vst3-runtime) covers the runtime. No system-wide plugin installation is part of this build.
 
@@ -126,7 +118,7 @@ The row under the header holds the presets, A/B and undo.
 
 In your DAW, insert **Centish → IR loader** on the guitar track. Turn **Cab** and **Bypass** off, load a guitar cabinet IR in the second plug-in and set its mix to 100% wet. For Double, use a loader that processes left and right independently. A mono loader will collapse the stereo width. Set the loader's output to taste.
 
-Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. The Live standalone feeds the interface directly through ASIO and has no IR loader. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
+Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. Centish Live feeds the interface directly and has no IR loader. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
 
 ## Local calibration previews
 
@@ -167,19 +159,11 @@ npm run serve:web
 npm run test:e2e
 ```
 
-`build:web` writes the browser version to `.soundor/dist/web`; `serve:web` serves it below `/Centish/` at `http://localhost:4174/Centish/`, as GitHub Pages does, and `test:e2e` drives it in Chromium (`npx playwright install chromium` once). On macOS and Linux (with CMake, a C++ compiler and, on Linux, JUCE's usual development packages for ALSA, X11 and FreeType), `npm run build:vst3 && npm run package:unix` builds Live and stages the standalone app in `staging/Centish` with `standalone/package.sh`; it then runs `Centish Live --check`, which loads the plug-in and tests the session recall without opening an audio device.
+`build:web` writes the browser version to `.soundor/dist/web`; `serve:web` serves it below `/Centish/` at `http://localhost:4174/Centish/`, as GitHub Pages does, and `test:e2e` drives it in Chromium (`npx playwright install chromium` once).
 
-`npm start` opens Centish Live from `staging/Centish` on Windows, which `npm run package:win` lays out around the plug-in: this is also the Windows standalone zip, and `standalone/package.sh` makes the macOS and Linux ones. Live's source lives in `standalone/asio` and is licensed under the [AGPL-3.0](standalone/asio/LICENSE). It uses the [JUCE modules at the pinned revision](https://github.com/juce-framework/JUCE/tree/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85) under the [AGPLv3 option](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/LICENSE.md). CMake fetches them under `work`. See the [dependency notices](https://github.com/juce-framework/JUCE/blob/70ab2dbca5af5768dea1c1c2de71cff9f74e7c85/JUCE.spdx.json) including Steinberg ASIO and VST3. The Soundor amp has no JUCE dependency, and `Centish.vst3` is a separate work.
+On macOS and Linux, run `npm run build:vst3 && npm run package:unix`. Install CMake 3.25+, Ninja and a C++20 toolchain. Linux also needs the ALSA, X11 and graphics development packages listed in the [packaging action](.github/actions/standalone/action.yml).
 
-To verify the ASIO player's processing and recall with no hardware or playback, run
-
-```powershell
-$check = Start-Process '.\staging\Centish\Centish Live.exe' -ArgumentList '--check' -Wait -PassThru
-Get-Content 'staging/Centish/Centish Live check.log'
-if ($check.ExitCode) { throw 'Centish Live check failed' }
-```
-
-This sends an impulse into Input 2 at 44.1 and 48 kHz in 64, 128 and 256 sample blocks. It checks for finite, identical stereo output and signal within the first block. A physical loopback measurement would be needed to establish actual interface round-trip time. The same check saves a temporary session, restores it into a fresh plug-in instance and verifies all controls, invalid settings recovery and buffer selection. It leaves your Live settings untouched.
+Both packaging scripts stage Centish Live in `staging/Centish` and run `--check` to load the staged plug-in without opening an audio device. On Windows `npm start` launches that build. The first build downloads a [pinned Soundor player](standalone/package.cmake) and its dependencies. See [RELEASING.md](RELEASING.md) for the source pin, notices and signing steps.
 
 The TypeScript editor lives in `src/app/app.tsx`, parameters and buses in `soundor.config.ts`, and the audio processor in `lib/src`. Soundor regenerates `.soundor`.
 

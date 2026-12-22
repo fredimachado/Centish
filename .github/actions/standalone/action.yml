@@ -5,10 +5,8 @@ description: >
   the plug-in, and zip it as a release names it:
   Centish-<version>-<platform>-standalone.zip, a Centish folder at its root.
 
-  It is Centish Live (standalone/asio), built with CMake and JUCE and checked
-  in place by its own --check: standalone/package.ps1 on Windows (ASIO) and
-  standalone/package.sh on macOS (CoreAudio, Centish Live.app with the plug-in
-  inside) and Linux (ALSA, a Centish folder with the plug-in beside it).
+  standalone/package.cmake pins the Soundor player used for local and CI
+  builds. The VST3 and browser builds use the normal npm dependencies.
 
 inputs:
   platform:
@@ -26,21 +24,25 @@ outputs:
 runs:
   using: composite
   steps:
-    # Builds Live, lays it out around the plug-in and runs its --check on that
-    # layout: the amp in memory and the session recall, with no audio device.
     - if: runner.os == 'Windows'
       shell: pwsh
       run: ./standalone/package.ps1
-    # JUCE's Linux build needs these, and Xvfb gives the check a display.
     - if: runner.os == 'Linux'
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends xvfb libasound2-dev libx11-dev \
-          libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev \
-          libxrender-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+        sudo apt-get install -y --no-install-recommends ninja-build xvfb xauth libasound2-dev \
+          libx11-dev libxext-dev libxtst-dev libxcomposite-dev libxdamage-dev libxcursor-dev \
+          libxfixes-dev libxi-dev libxrandr-dev libgl-dev libegl-dev libdbus-1-dev
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: command -v ninja || brew install ninja
     - if: runner.os != 'Windows'
       shell: bash
+      env:
+        CC: clang
+        CXX: clang++
+        CMAKE_BUILD_PARALLEL_LEVEL: 4
       run: ./standalone/package.sh
     # package.sh signed the app with the Developer ID identity, if there is one.
     - if: runner.os == 'macOS' && inputs.notarize == 'true' && env.CODESIGN_IDENTITY != ''

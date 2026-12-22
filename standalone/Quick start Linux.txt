@@ -1,36 +1,41 @@
-CENTISH LIVE    /    STUDIO AMP                               Linux x86_64
+CENTISH LIVE    /    STUDIO AMP                               Linux x86-64
 
-Connect your audio interface and run ./"Centish Live". It plays through ALSA,
-straight to the interface. Keep Centish Live and the Centish.vst3 folder
-together. Needs glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39), an
-X11 or XWayland display and a working OpenGL driver.
+Extract the whole folder. Keep the plugins directory beside Centish Live.
+In a terminal in that folder run ./"Centish Live" under X11 or XWayland.
 
 PLAY GUITAR
-Choose your interface in the Audio interface list, plug into input 1 or 2 and
-pick that input beside it. The line next to the list shows the level in and out;
-silent means no sound is arriving.
-Buffer: a smaller number is a smaller delay. Start at 128 samples and go down
-(64, 32) until it plays cleanly, or up if it crackles. Mute silences the
-output. Size scales the window and the amp, and is remembered with the rest.
-Use headphones. Start with the volume low.
+Choose the card name followed by (hw:CARD=...,DEV=...) for direct ALSA
+access. If it is marked unavailable, close other applications using it
+and click Refresh. You may need to reselect it after a PortAudio build.
 
-ALSA opens the interface itself, so close any app that is holding it. If your
-interface is not listed or will not open, it may be held by PipeWire or
-PulseAudio: pick their "pipewire" or "default" entry, or free the interface.
-Delay is lowest on the interface directly.
+Keep the headphone level low and turn off direct monitoring. Choose the
+interface for both input and output. Select your guitar's mono input (for
+example, Mono 2), outputs 1-2, 128 frames and 3 ALSA periods. Click Start
+audio. Use Apply after changing settings.
 
-Live plays your guitar and has no file playback. To try a recording, use the
-browser version (see the project page) or a DAW.
+Sample rate lists rates that work for both input and output. Auto prefers
+44100 Hz, then 48000 Hz. To switch from a saved rate to automatic selection,
+choose Auto and click Apply. Check the actual rate in the status panel.
+Successful playback saves your choice. Switching devices returns to Auto.
 
-USE IN A DAW
-Copy the whole Centish.vst3 folder to ~/.vst3 and rescan.
-A mono-in, stereo-out track lets you engage Double while playing.
+If you hear clicks, watch the input and output buffer error counts. If they
+keep rising, try 192 frames with 3 periods, then 256 frames. For less delay
+on a stable system try 2 periods. The panel shows the actual period size, input and
+output buffer capacities in frames, duplex link and scheduling status.
+Playback priming shows how much audio is queued at startup. After an output
+underrun the player can queue up to one extra period until you click Apply.
+At 128 frames and 44.1 kHz that adds about 2.9 ms.
 
-Cab is on by default. For an external guitar cabinet IR, turn Cab off,
-leave Bypass off and put an IR loader after Centish in the DAW. Set it
-to 100% wet. Use a stereo loader with Double.
+If clicks continue, compare 30 seconds of playing with 30 seconds of
+Test I/O at the same settings. Test I/O reads input and sends silence to
+all outputs without running the amp or saving the test route. Each start
+resets the counters. Note Buffer errors, Peak render, Over budget and
+Peak I/O for each run. Click Stop to finish or Start audio to play again.
 
-LICENSE
-Centish Live is free software under the GNU Affero General Public License,
-version 3 (LICENSE.txt, NOTICE.txt). Its source is in the Centish repository,
-in standalone/asio.
+Close normally to save amp settings. The player can reopen the last working
+interface automatically. Older Live.xml settings are not imported.
+
+For recordings, use the browser version or load the separate Centish.vst3
+download in a DAW. A mono-in, stereo-out track lets you use Double.
+
+See NOTICE.md, licenses and Source.txt for dependencies and source links.
