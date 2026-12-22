@@ -13,6 +13,11 @@ interface for both input and output. Select your guitar's mono input (for
 example, Mono 2), outputs 1-2, 128 frames and 3 ALSA periods. Click Start
 audio. Use Apply after changing settings.
 
+Sample rate lists rates that work for both input and output. Auto prefers
+48000 Hz, then 44100 Hz. To compare rates, keep the same buffer and periods,
+choose 44100 Hz and click Apply. Check the actual rate in the status panel.
+Successful playback saves your choice. Switching devices returns to Auto.
+
 If you hear clicks, watch the input and output buffer error counts. If they
 keep rising, try 4 periods, then 256 frames. For less delay on a stable
 system try 2 periods. The panel shows the actual period size, input and
