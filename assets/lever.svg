@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="46" height="72" viewBox="0 0 46 72">
+  <defs>
+    <linearGradient id="nut" x2="90%" y2="45%">
+      <stop stop-color="#444443"/><stop offset=".18" stop-color="#f6f6ef"/>
+      <stop offset=".41" stop-color="#969794"/><stop offset=".66" stop-color="#42423f"/>
+      <stop offset=".86" stop-color="#f8f8ed"/><stop offset="1" stop-color="#878880"/>
+    </linearGradient>
+    <linearGradient id="chrome">
+      <stop stop-color="#363734"/><stop offset=".18" stop-color="#b8b9b7"/>
+      <stop offset=".36" stop-color="#fff"/><stop offset=".65" stop-color="#929390"/>
+      <stop offset=".9" stop-color="#222321"/><stop offset="1" stop-color="#acafa8"/>
+    </linearGradient>
+  </defs>
+  <path d="M3 36 13 19H33L43 36 33 53H13Z" fill="url(#nut)" stroke="#141514" stroke-opacity=".5"/>
+  <circle cx="23" cy="36" r="13" fill="#171817" stroke="#e0dfd9" stroke-width="2"/>
+  <circle cx="23" cy="36" r="10" fill="#363634" stroke="#080a09" stroke-width="1.5"/>
+  <path d="M16 6H30L28 36Q23 40 18 36Z" fill="url(#chrome)" stroke="#282925"/>
+  <ellipse cx="23" cy="6" rx="7" ry="3.5" fill="#d3d4cd" stroke="#42433f"/>
+  <path d="M18 5Q23 2 28 5" stroke="#fff" fill="none"/>
+</svg>

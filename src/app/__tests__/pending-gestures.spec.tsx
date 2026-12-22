@@ -16,8 +16,6 @@ const snapshot = () => ({
   side: state.compareSide.get(),
   other: state.compareOther.get(),
 });
-const pageRadio = (name: 'Amp' | 'Input') =>
-  within(screen.getByRole('radiogroup', { name: 'Lower panel' })).getByRole('radio', { name });
 const compareRadio = (name: 'A' | 'B') =>
   within(screen.getByRole('radiogroup', { name: 'Compare A/B' })).getByRole('radio', { name });
 
@@ -37,7 +35,6 @@ const cases: readonly Case[] = [
     knob: 'EQ Gain',
     setup: async user => {
       testParameters.set('rightBoostLevel', 19);
-      await user.click(pageRadio('Input'));
     },
     press: user => user.click(screen.getByRole('button', { name: 'Copy L to R' })),
   },

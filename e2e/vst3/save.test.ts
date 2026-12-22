@@ -295,7 +295,6 @@ test('old and current user presets recall independent Inputs', async () => {
   expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(110, 0);
   expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(8500, 0);
   expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(-5.1, 1);
-  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
   await expect(plugin.getByRole('radio', { name: 'High Shelf', exact: true })).toBeChecked();
   await expect(plugin.getByRole('adjustable', { name: 'EQ Q', exact: true })).toHaveValueText('2.800');

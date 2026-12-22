@@ -210,13 +210,13 @@ Not known, and chosen here instead:
 
 ### The editor
 
-The editor opens at 1200 × 768 and scales from 900 × 576 to 3600 × 2304. The lower panel's Amp page holds the switches and Graphic EQ; Input holds one editable Input set in a frame whose header bar carries the L | R selector and Copy L → R / Copy R → L, since they apply to Input Boost and Input EQ alike. Page and editing-side selection are local UI state, not parameters. Selection survives page changes and starts on Left when the editor is recreated.
+The editor opens at 1200 × 768 and scales from 900 × 576 to 3600 × 2304. The input panel stays visible below the amp. Above the response graph, L | R and the two copy buttons apply to both Input Boost and Input EQ. The selected side is local to the editor and starts on Left when the editor opens.
 
 Input has six EQ knobs, Frequency, Q, Gain, Low Cut, High Cut and Definition, plus the type selector and Input EQ switch. Copying either direction changes exactly the destination's eleven boost and EQ values as one undoable edit. With Double off, only Left is heard; Right stays stored, visibly inactive and editable, including from the keyboard.
 
 The plot has a log axis from 20 Hz to 20 kHz and a ±15 dB vertical axis. It draws the selected response above a faint response for the other side. Each follows its own stored settings and EQ switch; an Off EQ has a flat curve. The faint other-side curve stays visible with Double off and has no marker or interaction. Only the selected side has a band marker. Drag it to adjust Frequency and Gain; use the mouse wheel only over that marker to adjust Q, with Shift for fine steps. The marker and Q remain editable with EQ off, and on Right with Double off.
 
-The Amp button's five-band Graphic EQ icon has filled handles approximately at the default slider positions. Input uses a diagonal mono guitar plug with a filled insulator ring and looped cable. The editor computes response curves in TypeScript; Rust computes the audio filters. The reference-curve tests cover both calculations.
+The editor computes response curves in TypeScript; Rust computes the audio filters. The reference-curve tests cover both calculations.
 
 ### Historical range proposal
 

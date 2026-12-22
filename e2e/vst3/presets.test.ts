@@ -138,7 +138,6 @@ test('a saved session brings back both setups, the side showing and each preset'
   expect((await plugin.parameter('Low Cut').get()).plain).toBeCloseTo(90, 0);
   expect((await plugin.parameter('High Cut').get()).plain).toBeCloseTo(12000, 0);
   expect((await plugin.parameter('Definition').get()).plain).toBeCloseTo(-5.4, 1);
-  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('4.5 dB');
@@ -224,7 +223,6 @@ test('a 0.8.0 session restores B and the edited A behind it', async () => {
   await expect(plugin.parameter('Input Boost')).toHaveNormalizedValue(0);
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(0);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(12);
-  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Neutral');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('12.0 dB');
@@ -315,7 +313,6 @@ test('schema 2 restores both edited boost setups', async () => {
   await expect(plugin.parameter('Boost Type')).toHaveNormalizedValue(1);
   expect((await plugin.parameter('Boost Level').get()).plain).toBeCloseTo(0);
   await expect(plugin.getByRole('button', { name: 'Undo', exact: true })).not.toBeEnabled();
-  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('0.0 dB');
   const b = await sound(plugin);
@@ -419,7 +416,6 @@ test('schema 3 fixture restores its edited A and B', async () => {
   for (const { name, b } of expectedParameters) {
     expect((await plugin.parameter(name).get()).normalized, `B: ${name}`).toBeCloseTo(b, 6);
   }
-  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('combobox', { name: 'Boost Type', exact: true })).toHaveValueText('Treble Boost');
   await expect(plugin.getByRole('adjustable', { name: 'Boost Level', exact: true })).toHaveValueText('4.5 dB');
   await expect(plugin.getByRole('togglebutton', { name: 'Input Boost', exact: true })).toBeChecked();
@@ -580,7 +576,6 @@ test.each([
   await expect(plugin.getByRole('radio', { name: 'B', exact: true })).toBeChecked();
   await expect(presetMenu(plugin, bPreset)).toBeVisible();
   await expectNeutralInputEq(plugin);
-  await plugin.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(plugin.getByRole('togglebutton', { name: 'Input EQ', exact: true })).not.toBeChecked();
   await expect(plugin.getByRole('radio', { name: 'Peaking', exact: true })).toBeChecked();
   await expect(plugin.getByRole('adjustable', { name: 'EQ Q', exact: true })).toHaveValueText('0.707');

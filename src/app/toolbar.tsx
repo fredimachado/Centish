@@ -1,6 +1,6 @@
 import { Button, DropdownMenu, Menu, SegmentedControl, Tooltip } from '@soundor/components';
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Copy, Redo2, Save, Undo2,
+  ChevronDown, ChevronLeft, ChevronRight, Redo2, Save, Undo2,
   type IconComponent, type StrokeIconProps,
 } from '@soundor/icons/lucide';
 import { StyleSheet, Text, View, useHistory, usePresetSelection, useStateValue } from '@soundor/react';
@@ -16,11 +16,11 @@ import { closeGestures } from './gestures';
 import { SaveDialog } from './save-preset';
 
 export const TOOLBAR_HEIGHT = 48;
-const MENU_WIDTH = 250;
-const ink = '#222926';
-const muted = '#545b51';
-const icon = '#485047';
-const coral = '#c14c2e';
+const MENU_WIDTH = 174;
+const ink = '#f2f0e6';
+const muted = '#c0c6c9';
+const icon = '#dededc';
+const coral = '#ff795e';
 
 // Every parameter, so Reset also covers the ones added later. Each one is
 // only ever set to its own default.
@@ -63,18 +63,12 @@ export function stepPreset(delta: -1 | 1) {
 /** Every preset, re-rendering when the user's change. */
 const usePresetList = () => useSyncExternalStore(presets.subscribe, presets.list);
 
-// The row under the header: the preset and its save button, A/B, undo and redo, and Reset.
 export function Toolbar() {
   return (
     <View style={styles.toolbar} accessibilityRole="toolbar" accessibilityLabel="Presets and history">
-      <Text style={styles.caption} accessible={false}>PRESET</Text>
       <PresetControls />
-      <View style={styles.rule} />
-      <Text style={styles.caption} accessible={false}>COMPARE</Text>
       <CompareControls />
-      <View style={{ flex: 1 }} />
       <UndoRedo />
-      <View style={styles.rule} />
       <Button onPress={reset} variant="ghost" size="sm">Reset</Button>
     </View>
   );
@@ -153,7 +147,7 @@ function CompareControls() {
         onChange={switchCompare}
         styles={{ root: { alignSelf: 'center', padding: 2 }, segment: { height: 20, minWidth: 30, paddingHorizontal: 0 } }} />
       <Button size="sm" variant="ghost" accessibilityLabel={`Copy ${from} to ${to}`} onPress={copyCompare}
-        leading={<Copy size={12} color={icon} strokeWidth={1.75} />}>
+        styles={{ root: { paddingHorizontal: 8 } }}>
         {`${from} → ${to}`}
       </Button>
     </View>
@@ -190,11 +184,8 @@ function IconButton({ icon: Icon, label, tip = label, disabled, onPress, ref }: 
 }
 
 const styles = StyleSheet.create({
-  toolbar: { height: TOOLBAR_HEIGHT, paddingHorizontal: 32, flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: '#e3e6dc', borderBottomWidth: 1, borderColor: '#c5ccba' },
-  caption: { fontSize: 10, fontWeight: 'bold', letterSpacing: 1.3, color: muted },
-  group: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  rule: { width: 1, height: 20, marginHorizontal: 6, backgroundColor: '#c5ccba' },
+  toolbar: { height: TOOLBAR_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  group: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   menuFace: { width: MENU_WIDTH - 20, flexDirection: 'row', alignItems: 'center', gap: 8 },
   index: { fontSize: 11, fontWeight: 'bold', color: muted, width: 16 },
   presetName: { flex: 1, fontSize: 12, fontWeight: 'bold', color: ink },

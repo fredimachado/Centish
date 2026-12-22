@@ -10,77 +10,23 @@ const buttons = ['Reset', 'Bypass', 'Cab', 'Double', 'Lead', 'Rhythm Bright', 'L
   'Previous preset', 'Next preset', 'Save preset', 'Copy A to B', 'Undo', 'Redo'];
 const choices = { EQ: ['In', 'Out', 'Auto'], Oversampling: ['4x', '8x', '16x'] };
 
-const retainedSvgAttributes = (rows: string[][]) => rows.map(row => row.map(value => Number.isFinite(Number(value)) ? String(Math.fround(Number(value))) : value));
-
-test('the built web selector renders the approved artwork above both labels', async ({ page }) => {
+test('the rack shares a single surface with input controls and the cabinet push button', async ({ page }) => {
   await page.goto('./?embed');
-  const group = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
-  await expect(group.getByRole('radio')).toHaveCount(2);
-  for (const selected of ['Amp', 'Input']) {
-    await group.getByRole('radio', { name: selected, exact: true }).click();
-    for (const name of ['Amp', 'Input']) {
-      const radio = group.getByRole('radio', { name, exact: true });
-      const viewport = radio.locator('svg[viewBox="0 0 24 24"]');
-      await expect(viewport).toHaveCount(1);
-      const art = viewport.locator(':scope > g');
-      await expect(art).toHaveAttribute('color', name === selected ? '#f0f2ea' : '#485047');
-      await expect(art).toHaveAttribute('fill', 'none'); await expect(art).toHaveAttribute('stroke', 'currentColor');
-      await expect(art).toHaveAttribute('stroke-width', '1.5');
-      await expect(art).toHaveAttribute('stroke-linecap', 'round'); await expect(art).toHaveAttribute('stroke-linejoin', 'round');
-      const drawing = await radio.locator('svg').first().boundingBox(), caption = await radio.getByText(name, { exact: true }).boundingBox();
-      if (!drawing || !caption) throw new Error('Missing selector layout');
-      expect(drawing.y + drawing.height).toBeLessThan(caption.y);
-      expect(drawing.width).toBeCloseTo(20, 1); expect(drawing.height).toBeCloseTo(20, 1);
-      expect(Math.abs(drawing.x + drawing.width / 2 - caption.x - caption.width / 2)).toBeLessThan(1);
-      const tags = await art.evaluate(element => Array.from(element.children, child => child.tagName));
-      if (name === 'Amp') {
-        expect(tags).toEqual(['path', 'rect', 'path', 'rect', 'path', 'rect', 'path', 'rect', 'path', 'rect']);
-        expect(await art.locator(':scope > path').evaluateAll(elements => elements.map(element => [element.getAttribute('d'), element.getAttribute('stroke-width')]))).toEqual(retainedSvgAttributes([
-          ['M3 2V22', '1.4'], ['M7.5 2V22', '1.4'], ['M12 2V22', '1.4'], ['M16.5 2V22', '1.4'], ['M21 2V22', '1.4'],
-        ]));
-        expect(await art.locator('rect').evaluateAll(elements => elements.map(element => ['x', 'y', 'width', 'height', 'rx', 'fill', 'stroke'].map(attribute => element.getAttribute(attribute))))).toEqual(retainedSvgAttributes([
-          ['1.3', '3.3', '3.4', '2.6', '0.8', 'currentColor', 'none'], ['5.8', '11.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
-          ['10.3', '17.1', '3.4', '2.6', '0.8', 'currentColor', 'none'], ['14.8', '15.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
-          ['19.3', '5.1', '3.4', '2.6', '0.8', 'currentColor', 'none'],
-        ]));
-      } else {
-        expect(tags).toEqual(['g', 'path']);
-        const plug = art.locator(':scope > g');
-        expect(await plug.locator(':scope > path').evaluateAll(elements => elements.map(element => element.getAttribute('d')))).toEqual([
-          'M-1.2 -7.6V-8.4L0 -9.6L1.2 -8.4V-7.6Z', 'M-0.75 -6.8V-1.8M0.75 -6.8V-1.8',
-          'M-1.9 -1.8H1.9V4.4L1 5.8H-1L-1.9 4.4Z', 'M-1.9 0.1H1.9',
-        ]);
-        await expect(plug.locator('rect')).toHaveAttribute('fill', 'currentColor');
-        await expect(plug.locator('rect')).toHaveAttribute('stroke', 'none');
-        await expect(art.locator(':scope > path')).toHaveAttribute('d', 'M7.4 13.6L5.2 15.8a3.2 3.2 0 0 0 4.52 4.52L16.8 13.2a2.4 2.4 0 0 1 3.4 3.4L14.6 22.2');
-        const matrix = await plug.evaluate(element => {
-          if (!(element instanceof SVGGraphicsElement)) throw new Error('Missing SVG group');
-          const matrix = element.transform.baseVal.consolidate()?.matrix; if (!matrix) throw new Error('Missing transform');
-          return [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f];
-        });
-        [Math.SQRT1_2, Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT1_2, 11.5, 9.5].forEach((value, index) => expect(matrix[index]).toBeCloseTo(value, 6));
-      }
-    }
-  }
-  await page.getByRole('slider', { name: 'Output', exact: true }).focus(); await page.keyboard.press('Tab');
-  await expect(group.getByRole('radio', { name: 'Input', exact: true })).toBeFocused();
-  await page.keyboard.press('Home'); await expect(group.getByRole('radio', { name: 'Amp', exact: true })).toBeFocused();
-  await page.keyboard.press('ArrowLeft'); await expect(group.getByRole('radio', { name: 'Input', exact: true })).toBeFocused();
-  await page.keyboard.press('Tab'); await expect(page.getByRole('radio', { name: 'L', exact: true })).toBeFocused();
-  await page.keyboard.press('ArrowRight'); await expect(page.getByRole('radio', { name: 'R', exact: true })).toBeFocused();
-  for (const name of ['Amp', 'Input']) {
-    const box = await group.getByRole('radio', { name, exact: true }).locator('svg').first().boundingBox(); if (!box) throw new Error('Missing icon');
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    await expect(group.getByRole('radio', { name, exact: true })).toBeChecked();
-  }
-  await expect(page.getByRole('radio', { name: 'R', exact: true })).toBeChecked();
+  const cab = page.getByRole('button', { name: 'Cab', exact: true });
+  await expect(cab).toContainText('ON');
+  await cab.click();
+  await expect(cab).toHaveAttribute('aria-pressed', 'false');
+  await expect(cab).toContainText('OFF');
+  await cab.press('Space');
+  await expect(cab).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('slider', { name: 'EQ Gain', exact: true })).toBeVisible();
+  await expect(page.getByRole('slider', { name: 'EQ 80', exact: true })).toBeVisible();
 });
 
 test('marker wheel remains usable at supported sizes', async ({ page }) => {
   test.setTimeout(120_000);
   for (const [width, height] of [[900, 576], [1200, 768], [3600, 2304]] as const) {
     await page.setViewportSize({ width, height }); await page.goto('./?embed');
-    await page.getByRole('radio', { name: 'Input', exact: true }).click();
     for (const side of ['L', 'R']) for (const double of [false, true]) {
       await page.getByRole('radio', { name: side, exact: true }).click();
       const toggle = page.getByRole('button', { name: 'Double', exact: true });
@@ -120,7 +66,6 @@ test('marker wheel remains usable at supported sizes', async ({ page }) => {
 test('wheel outside the selected marker leaves Q alone', async ({ page }) => {
   for (const [width, height] of [[900, 576], [1200, 768], [3600, 2304]] as const) {
     await page.setViewportSize({ width, height }); await page.goto('./?embed');
-    await page.getByRole('radio', { name: 'Input', exact: true }).click();
     await page.getByRole('radio', { name: 'R', exact: true }).click();
     await page.getByRole('button', { name: 'Input EQ R', exact: true }).click();
     const marker = page.getByRole('slider', { name: 'Input EQ band R', exact: true });
@@ -145,7 +90,6 @@ test('the response layers remain legible at supported sizes', async ({ page }) =
   for (const [width, height] of [[900, 576], [1200, 768], [3600, 2304]] as const) {
     await page.setViewportSize({ width, height }); await page.goto('./?embed');
     await page.getByRole('button', { name: 'Reset', exact: true }).click();
-    await page.getByRole('radio', { name: 'Input', exact: true }).click();
     await page.getByRole('button', { name: 'Input EQ', exact: true }).click();
     const left = page.getByRole('slider', { name: 'Input EQ band', exact: true });
     for (let index = 0; index < 20; index++) await left.press('ArrowUp');
@@ -173,10 +117,10 @@ test('the response layers remain legible at supported sizes', async ({ page }) =
         let faint = 0;
         const foreground = [0, 0, 0];
         for (let index = 0; index < pixels.length; index += 4) {
-          if (Math.abs(pixels[index]! - 72) < 5 && Math.abs(pixels[index + 1]! - 80) < 5
-            && Math.abs(pixels[index + 2]! - 71) < 5 && pixels[index + 3]! > 20 && pixels[index + 3]! <= 70) faint++;
+          if (Math.abs(pixels[index]! - 187) < 5 && Math.abs(pixels[index + 1]! - 193) < 5
+            && Math.abs(pixels[index + 2]! - 197) < 5 && pixels[index + 3]! > 20 && pixels[index + 3]! <= 70) faint++;
           if (pixels[index + 3]! > 100 && (
-            (pixels[index + 1]! > pixels[index]! + 10 && pixels[index + 1]! > pixels[index + 2]! + 20)
+            (pixels[index]! > 200 && pixels[index + 1]! > 150 && pixels[index + 2]! < 140)
             // The muted foreground blends with the reference and grid near coincident sections.
             || (pixels[index]! > 80 && pixels[index]! < 140
               && Math.abs(pixels[index]! - pixels[index + 1]!) < 5 && pixels[index + 2]! > pixels[index + 1]! + 6))) {
@@ -207,7 +151,6 @@ test('the response layers remain legible at supported sizes', async ({ page }) =
 test('a browser preset reload retains both Input sets', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('./');
-  await page.getByRole('radio', { name: 'Input', exact: true }).click();
   await page.getByRole('slider', { name: 'Boost Level', exact: true }).focus();
   await page.keyboard.press('ArrowUp');
   const left = await page.getByRole('slider', { name: 'Boost Level', exact: true }).getAttribute('aria-valuetext');
@@ -237,7 +180,6 @@ test('a browser preset reload retains both Input sets', async ({ page }) => {
   const saved = await saveWebPreset(page, 'Two Input sets');
   expect(saved.document.parameters.boostLevel).not.toBe(saved.document.parameters.rightBoostLevel);
   await page.reload();
-  await page.getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'L', exact: true })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Next preset', exact: true }).click();
   await page.getByRole('radio', { name: 'R', exact: true }).click();
@@ -265,7 +207,7 @@ test('a browser preset reload retains both Input sets', async ({ page }) => {
   await expect(page.getByRole('slider', { name: 'Boost Level', exact: true })).toHaveAttribute('aria-valuetext', right!);
 });
 
-test('the scaled editor fits both pages and keeps pointer and keyboard editing aligned', async ({ page }) => {
+test('the scaled editor fits the rack and input panel and keeps pointer and keyboard editing aligned', async ({ page }) => {
   test.setTimeout(120_000);
   let previousFrequency: number | undefined;
   let previousGain: number | undefined;
@@ -277,40 +219,37 @@ test('the scaled editor fits both pages and keeps pointer and keyboard editing a
     await expect(editor).toBeVisible();
     const frame = await editor.boundingBox();
     expect(frame).toMatchObject({ width, height });
-    for (const name of ['Amp', 'Input']) {
-      await page.getByRole('radio', { name, exact: true }).click();
-      const boxes = await editor.locator('[role="slider"], [role="button"], [role="radio"], [role="combobox"], [role="img"], [role="meter"]').evaluateAll(elements =>
-        elements.filter(element => element.getBoundingClientRect().width > 0).map(element => {
-          const rect = element.getBoundingClientRect();
-          return { name: element.getAttribute('aria-label') ?? element.textContent, x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
-        }));
-      expect(boxes.length).toBeGreaterThan(20);
-      for (const box of boxes) {
-        expect(box.x, box.name ?? '').toBeGreaterThanOrEqual(0);
-        expect(box.y, box.name ?? '').toBeGreaterThanOrEqual(0);
-        expect(box.right, box.name ?? '').toBeLessThanOrEqual(width + 1);
-        expect(box.bottom, box.name ?? '').toBeLessThanOrEqual(height + 1);
-      }
-      const clipped = await editor.locator('.sd-text').evaluateAll((elements, scale) => elements.flatMap(element => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const text = range.getBoundingClientRect();
-        if (!text.width || !text.height) return [];
-        for (let parent: Element | null = element; parent; parent = parent.parentElement) {
-          const style = getComputedStyle(parent);
-          const rect = parent.getBoundingClientRect();
-          if ((['hidden', 'clip'].includes(style.overflowX) && (text.left < rect.left - scale || text.right > rect.right + scale))
-            || (['hidden', 'clip'].includes(style.overflowY) && (text.top < rect.top - scale || text.bottom > rect.bottom + scale))) {
-            return [element.textContent];
-          }
-        }
-        return [];
-      }), width / 1200);
-      expect(clipped).toEqual([]);
+    const boxes = await editor.locator('[role="slider"], [role="button"], [role="radio"], [role="combobox"], [role="img"], [role="meter"]').evaluateAll(elements =>
+      elements.filter(element => element.getBoundingClientRect().width > 0).map(element => {
+        const rect = element.getBoundingClientRect();
+        return { name: element.getAttribute('aria-label') ?? element.textContent, x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+      }));
+    expect(boxes.length).toBeGreaterThan(20);
+    for (const box of boxes) {
+      expect(box.x, box.name ?? '').toBeGreaterThanOrEqual(0);
+      expect(box.y, box.name ?? '').toBeGreaterThanOrEqual(0);
+      expect(box.right, box.name ?? '').toBeLessThanOrEqual(width + 1);
+      expect(box.bottom, box.name ?? '').toBeLessThanOrEqual(height + 1);
     }
+    const clipped = await editor.locator('.sd-text').evaluateAll((elements, scale) => elements.flatMap(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      if (!text.width || !text.height) return [];
+      for (let parent: Element | null = element; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        const rect = parent.getBoundingClientRect();
+        if ((['hidden', 'clip'].includes(style.overflowX) && (text.left < rect.left - scale || text.right > rect.right + scale))
+          || (['hidden', 'clip'].includes(style.overflowY) && (text.top < rect.top - scale || text.bottom > rect.bottom + scale))) {
+          return [element.textContent];
+        }
+      }
+      return [];
+    }), width / 1200);
+    expect(clipped).toEqual([]);
     const plot = page.getByRole('img', { name: 'Input EQ response', exact: true });
     const graph = await plot.boundingBox();
-    expect(graph?.width).toBeCloseTo(328 * width / 1200, 0);
+    expect(graph?.width).toBeCloseTo(260 * width / 1200, 0);
     const marker = page.getByRole('slider', { name: 'Input EQ band', exact: true });
     await marker.focus();
     await expect(marker).toBeFocused();
@@ -684,7 +623,6 @@ test('Copy L to R pressed right after a wheel edit is undone first', async ({ pa
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
-  await page.getByRole('radio', { name: 'Input', exact: true }).click();
   const gain = page.getByRole('slider', { name: 'EQ Gain', exact: true });
   const flat = await gain.getAttribute('aria-valuetext');
   await page.getByRole('radio', { name: 'R', exact: true }).click();
@@ -713,9 +651,7 @@ test('Save keeps the panel as a user preset, which the menu lists after a reload
   await expect(presetMenu(page, 'Clean Rhythm, modified')).toBeVisible();
   const edited = await panel(page);
 
-  // Also set non-default boost values on the Input page before saving.
-  const lower = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
-  await lower.getByRole('radio', { name: 'Input', exact: true }).click();
+  // Also set non-default boost values on the input panel before saving.
   await page.getByRole('button', { name: 'Input Boost', exact: true }).click();
   await page.getByRole('combobox', { name: 'Boost Type', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Super OD', exact: true }).click();
@@ -737,7 +673,7 @@ test('Save keeps the panel as a user preset, which the menu lists after a reload
   await expect(presetMenu(page, 'Web Tone')).toBeVisible();
 
   // The browser keeps it (IndexedDB): after a reload, the menu lists it, and
-  // it loads both the Amp page and the Input page boost settings.
+  // it loads both the amp and the input panel boost settings.
   await page.reload();
   await page.getByRole('button', { name: /^Preset menu: / }).click();
   await page.getByRole('menuitem', { name: 'Default', exact: true }).click();
@@ -747,20 +683,15 @@ test('Save keeps the panel as a user preset, which the menu lists after a reload
   await expect(presetMenu(page, 'Web Tone')).toBeVisible();
   expect(await panel(page)).toEqual(edited);
 
-  await page.getByRole('radiogroup', { name: 'Lower panel', exact: true }).getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Input Boost', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('combobox', { name: 'Boost Type', exact: true })).toContainText('Super OD');
   await expect(page.getByRole('slider', { name: 'Boost Level', exact: true })).toHaveAttribute('aria-valuetext', savedLevel);
 });
 
-test('the Input page retains the boost through presets and A/B', async ({ page }) => {
+test('the input panel retains the boost through presets and A/B', async ({ page }) => {
   await page.goto('./');
-  const lower = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
   const compare = page.getByRole('radiogroup', { name: 'Compare A/B', exact: true });
-  await expect(lower.getByRole('radio', { name: 'Amp', exact: true })).toHaveAttribute('aria-checked', 'true');
 
-  await lower.getByRole('radio', { name: 'Input', exact: true }).click();
-  await expect(lower.getByRole('radio', { name: 'Input', exact: true })).toHaveAttribute('aria-checked', 'true');
   const toggle = page.getByRole('button', { name: 'Input Boost', exact: true });
   const type = page.getByRole('combobox', { name: 'Boost Type', exact: true });
   const level = page.getByRole('slider', { name: 'Boost Level', exact: true });
@@ -796,17 +727,13 @@ test('the Input page retains the boost through presets and A/B', async ({ page }
   await expect(type).toContainText('T808');
   await expect(level).toHaveAttribute('aria-valuetext', editedLevel);
 
-  // Switch back to Amp and confirm the Amp page controls are back.
-  await lower.getByRole('radio', { name: 'Amp', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Lead', exact: true })).toBeVisible();
 });
 
 test('the Input EQ responds to keyboard edits, switch, endpoints, Reset, A/B and plays demo DI', async ({ page }) => {
   await page.goto('./');
-  const lower = page.getByRole('radiogroup', { name: 'Lower panel', exact: true });
   const compare = page.getByRole('radiogroup', { name: 'Compare A/B', exact: true });
 
-  await lower.getByRole('radio', { name: 'Input', exact: true }).click();
   const eqToggle = page.getByRole('button', { name: 'Input EQ', exact: true });
   const eqType = page.getByRole('radiogroup', { name: 'EQ Type', exact: true });
   const freq = page.getByRole('slider', { name: 'EQ Frequency', exact: true });
@@ -882,7 +809,6 @@ test('the Input EQ responds to keyboard edits, switch, endpoints, Reset, A/B and
     .poll(async () => Number(await output.getAttribute('aria-valuenow')), { timeout: 20_000 })
     .toBeGreaterThan(-40);
 });
-
 
 type WebStore = 'presets' | 'storage';
 type WebDocument = {
@@ -1112,7 +1038,6 @@ async function fixturePage(page: Page) {
 }
 
 async function expectLeftControls(page: Page, left: typeof leftInput | typeof otherInput) {
-  await page.getByRole('radiogroup', { name: 'Lower panel', exact: true }).getByRole('radio', { name: 'Input', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Input Boost', exact: true })).toHaveAttribute('aria-pressed', String(left.inputBoost));
   await expect(page.getByRole('button', { name: 'Input EQ', exact: true })).toHaveAttribute('aria-pressed', String(left.inEq));
   await expect(page.getByRole('combobox', { name: 'Boost Type', exact: true })).toContainText(left.boostType === 't808' ? 'T808' : 'Treble Boost');

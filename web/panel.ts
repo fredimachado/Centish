@@ -7,8 +7,8 @@ import { canChooseOutput, findSaved, listDevices, revealDeviceNames, saveChannel
 import { measureLoopback, measureSoftwareLoop, type LatencyResult } from './latency';
 
 const styles = `
-.centish-devices-button { position: fixed; right: 12px; bottom: 12px; z-index: 2147483000; font: 600 12px system-ui, sans-serif;
-  color: #e8ecef; background: #1c2227; border: 1px solid #3a444c; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+.centish-devices-button { position: fixed; right: 12px; bottom: 2px; z-index: 2147483000; font: 600 12px system-ui, sans-serif;
+  color: #e8ecef; background: #1c2227; border: 1px solid #3a444c; border-radius: 8px; padding: 3px 10px; cursor: pointer; }
 .centish-devices-button:hover { background: #262e34; }
 .centish-devices { font: 14px/1.45 system-ui, sans-serif; color: #e8ecef; background: #14181c; border: 1px solid #3a444c;
   border-radius: 12px; padding: 20px 22px; width: min(460px, calc(100vw - 32px)); }

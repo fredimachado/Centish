@@ -6,8 +6,8 @@ import { inputSides, type InputSide, type SelectedInput } from './input-sides';
 
 import { responsePoints, type InputEqValues } from './input-eq';
 
-const PLOT_WIDTH = 328;
-const PLOT_HEIGHT = 214;
+const PLOT_WIDTH = 260;
+const PLOT_HEIGHT = 132;
 const PLOT_POINTS = PLOT_WIDTH;
 const FLAT_RESPONSE: readonly (readonly [number, number])[] = [[20, 0], [20000, 0]];
 
@@ -156,8 +156,6 @@ export function InputEqPanel({ side, inactive }: {
               styles={knobStyles}
             />
           </View>
-        </View>
-        <View style={styles.knobRow}>
           <View style={styles.knobCell}>
             <Knob parameter={input.inLowCut} label="Low Cut" accessibilityLabel={input.inLowCut.info.label} size="sm" resetOnHome styles={knobStyles} />
           </View>
@@ -174,7 +172,7 @@ export function InputEqPanel({ side, inactive }: {
           <Plot.XAxis
             domain={[20, 20000]}
             scale="log"
-            ticks={[20, 100, 1000, 5000, 20000]}
+            ticks={[20, 100, 1000, 20000]}
             format={hz => (hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`)}
           />
           <Plot.YAxis
@@ -183,7 +181,7 @@ export function InputEqPanel({ side, inactive }: {
             format={formatters.decibels}
           />
           <Plot.Grid />
-          <Plot.Line points={otherResponse.points} extend color="#485047" opacity={0.25} hideInReadout />
+          <Plot.Line points={otherResponse.points} extend color="#bbc1c5" opacity={0.25} hideInReadout />
           <Plot.Line
             points={points}
             extend
@@ -212,22 +210,22 @@ export function InputEqPanel({ side, inactive }: {
 }
 
 const styles = StyleSheet.create({
-  plotColumn: { width: PLOT_WIDTH },
+  plotColumn: { width: PLOT_WIDTH, marginTop: 26 },
   inactiveControls: { opacity: 0.8 },
   root: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 32,
+    gap: 12,
   },
   rule: {
     width: 1,
-    height: 236,
-    backgroundColor: '#c5ccba',
+    height: 174,
+    backgroundColor: '#51575b',
   },
   controls: {
-    width: 367,
-    gap: 10,
+    width: 450,
+    gap: 26,
   },
   headerRow: {
     flexDirection: 'row',
@@ -245,10 +243,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 14,
+    gap: 0,
   },
   knobCell: {
-    width: 113,
+    width: 75,
     alignItems: 'center',
   },
 });

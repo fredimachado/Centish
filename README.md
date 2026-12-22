@@ -2,7 +2,7 @@
 
 A mono guitar amp with a built-in cabinet and an optional second performance. Its valve stages, tone controls and graphic equaliser follow the circuit of the MESA/Boogie Studio Preamp, with that preamp's front panel. The matched sound is the default. **Reset** restores it and turns **Double** off.
 
-![Centish at defaults on the Amp page, with Amp and Input icons](docs/editor.png)
+![Centish Studio Preamp with its rack and input controls at their defaults](docs/editor.png)
 
 ## Hear the difference
 
@@ -62,16 +62,16 @@ Live defaults to Soundor's CPU renderer to avoid a blank editor observed with AN
 
 ## Dial in the sound
 
-The editor opens at 1200 × 768 and scales from 900 × 576 to 3600 × 2304. The lower panel has **Amp** and **Input** pages. Amp has a five-band Graphic EQ icon with handles approximately at the default slider positions; Input has a diagonal mono guitar plug and looped cable.
+The editor opens at 1200 × 768 and scales from 900 × 576 to 3600 × 2304. The rack keeps all seven amp knobs, channel switches and five-band graphic EQ in view. Click the EQ lever to cycle modes or select In, Out or Auto directly. The illuminated **CAB** push button below the rack switches the cabinet on and off.
 
 | Control | Default | What to listen for |
 | --- | --- | --- |
 | Input | 0 dB | Match pickup level before adjusting drive: full scale is 1.5 V at the amp's input jack. The supplied DI peaks near −2 dBFS. A guitar on just one side of a stereo device loses 6 dB when averaged. |
 | Gate | −40 dB | Noise gate on the guitar after Input, before both voices. Sets the level in dBFS above which the gate is fully open, from −90 to −20 dB, with −90 shown as Off. Below the threshold it attenuates softly across an 11.3 dB knee rather than switching hard; the light beside the knob glows while the gate is open and stays dark at Off. Raise it to quiet noisy pickups, or lower it (or set Off) so soft passages and sustained notes ring out. |
-| Input Boost | Off | Switches the selected side's linear input boost in after the shared gate and before that side's amp voice (open the **Input** page with the selector on the left of the lower panel). Leaves the gate detector and input meter untouched. |
+| Input Boost | Off | Switches the selected side's linear input boost in after the shared gate and before that side's amp voice. Leaves the gate detector and input meter untouched. |
 | Boost Type | Neutral | Voicing of the input boost: **Neutral** (flat gain), **T808** (Tube Screamer hump near 790 Hz, tight bass), **Super OD** (SD-1, higher hump near 930 Hz and tighter low end), **AC Boost** (wider mid push near 650 Hz) or **Treble Boost** (Rangemaster 2.65 kHz high-pass). Each curve is linear, derived at minimum pedal drive, and peaks at 0 dB before Boost Level; the valves supply the distortion. |
 | Boost Level | 12 dB | Clean gain added on top of the selected boost voicing, from 0 to 24 dB in 0.1 dB steps. Editable while the boost is off. |
-| Input EQ | Off | Switches the selected side's linear pre-valve equaliser in before its first valve (on the **Input** page beside Input Boost, with a response graph). Leaves the gate detector and input meter untouched, rests with zero filter work once its off fade finishes, and keeps all seven stored settings when turned off. |
+| Input EQ | Off | Switches the selected side's linear pre-valve equaliser in before its first valve. Leaves the gate detector and input meter untouched, rests with zero filter work once its off fade finishes, and keeps all seven stored settings when turned off. |
 | EQ Type | Peaking | Shape of the input EQ band: **Peaking** (bell boost or cut), **Low Shelf** or **High Shelf**. Shelves pass through half their gain at EQ Frequency; Q 0.707 has no overshoot and higher Q adds resonance. |
 | EQ Frequency | 1000 Hz | Centre or corner frequency of the input EQ band, from 20 to 20000 Hz (logarithmic). Also draggable horizontally on the response graph's band handle. |
 | EQ Q | 0.707 | Width of the peaking band or resonance of the shelves, from 0.1 to 4 (logarithmic). Adjust it on the knob or with the mouse wheel over the selected band marker; hold Shift for fine steps. |
@@ -101,9 +101,9 @@ The default bus takes a mono guitar and sends the first voice to both outputs wh
 
 ### Left and Right Input
 
-On the **Input** page, the editing bar across the top of both sections holds **L | R** and the two copy buttons. **L | R** selects which complete Input set you edit: Input Boost, Boost Type, Boost Level, Input EQ, EQ Type, EQ Frequency, EQ Q, EQ Gain, Low Cut, High Cut and Definition. The Input rows above give the defaults and ranges for either side. Each side has its own boost and EQ switches; there is no shared master switch. With **Double** off, only Left is heard. Right stays stored and editable, with an inactive appearance and an explanation in the editing bar.
+Above the input response graph you’ll find **L | R** and the two copy buttons. **L | R** selects which complete Input set you edit: Input Boost, Boost Type, Boost Level, Input EQ, EQ Type, EQ Frequency, EQ Q, EQ Gain, Low Cut, High Cut and Definition. The Input rows above give the defaults and ranges for either side. Each side has its own boost and EQ switches; there is no shared master switch. With **Double** off, only Left is heard. Right stays stored and editable, with an inactive appearance and an explanation below the input EQ controls.
 
-**Copy L → R** and **Copy R → L** copy exactly those eleven values to the destination as one undoable edit. The editing selection is local to the editor, survives Amp/Input page changes and starts on Left when the editor is recreated. It is neither saved nor automated. The existing unsuffixed host parameter names control Left; the eleven new Right parameter names carry the ` R` suffix, such as **Input Boost R** and **EQ Q R**. Centish declares 47 parameters.
+**Copy L → R** and **Copy R → L** copy exactly those eleven values to the destination as one undoable edit. The editing selection is local to the editor and starts on Left when the editor is recreated. It is neither saved nor automated. The existing unsuffixed host parameter names control Left; the eleven new Right parameter names carry the ` R` suffix, such as **Input Boost R** and **EQ Q R**. Centish declares 47 parameters.
 
 The graph shows the selected side's response and one draggable band marker. The faint other-side curve has no marker or interaction. Both curves follow their own stored settings and EQ switches, even with Double off; an EQ switched off shows a flat response. Drag the selected marker for Frequency and Gain. The mouse wheel adjusts Q only over that marker, with Shift for fine steps, and remains usable while EQ or Double is off.
 
@@ -113,7 +113,7 @@ Old sessions and presets give their saved Input values to both sides when loaded
 
 ### Presets, A/B and undo
 
-The row under the header holds the presets, A/B and undo.
+The top toolbar holds presets, A/B, undo, redo, Reset, meters and Bypass.
 
 - **Preset** lists seven factory presets: Default (the sound matched to the reference recording), Clean Rhythm, Edge of Breakup, Open Crunch, Singing Lead, Deep Scoop and No Equaliser. The arrows step through them. A preset sets the amp's front panel — Volume through the equaliser sliders, plus both complete Left and Right Input sets; all seven factory presets keep both boosts off at Neutral and 12 dB, and both Input EQs off and neutral — and leaves Input, Gate, Output, Cab, Double, Spread, Bypass and Oversampling alone. A dot beside the name means the panel has changed since the preset was loaded. Each preset's Master is set so that the supplied DI comes out as loud as Default. The presets are in the plug-in's own menu, and a DAW's preset list does not show them.
 - **Save** is the disk button beside the arrows. It saves the front panel as a preset of your own and asks for a name, starting from the current preset's. A new name makes a new preset, listed under **User** in the menu. The name of one of your own presets replaces that preset with the current settings. Factory presets never change: saving under a factory name makes a preset of your own with that name. Your presets are files in `Centish/Centish/Presets` in your Documents folder, shared by the plug-in and Live. To remove one, delete its file. In the browser they are kept in the page's storage in that browser.

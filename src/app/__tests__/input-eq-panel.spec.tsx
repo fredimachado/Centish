@@ -22,7 +22,7 @@ function unrelatedToQ(input: SelectedInput) {
 
 test('marker wheel adjusts only the selected Q like its knob', async () => {
   vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
-  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  await render(<App />); const user = userEvent.setup();
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
     const input = inputSides[side], suffix = side === 'left' ? '' : ' R';
@@ -44,7 +44,7 @@ test('marker wheel adjusts only the selected Q like its knob', async () => {
 
 test('marker wheel uses normalized fine steps and clamps at the endpoints', async () => {
   vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
-  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  await render(<App />); const user = userEvent.setup();
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
     const input = inputSides[side], suffix = side === 'left' ? '' : ' R';
@@ -73,7 +73,7 @@ test('marker wheel uses normalized fine steps and clamps at the endpoints', asyn
 
 test('marker wheel prefers vertical motion and ignores zero', async () => {
   vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
-  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  await render(<App />); const user = userEvent.setup();
   const marker = bandMarker(), input = inputSides.left;
   testParameters.set('inEqQ', 1.5); history.clear();
   const snapshot = history.snapshot();
@@ -92,7 +92,7 @@ test('marker wheel prefers vertical motion and ignores zero', async () => {
 
 test('marker wheel produces one undo step per gesture', async () => {
   vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
-  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  await render(<App />); const user = userEvent.setup();
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
     const input = inputSides[side], suffix = side === 'left' ? '' : ' R';
@@ -122,7 +122,7 @@ test('marker wheel produces one undo step per gesture', async () => {
 test('marker wheel edits stored Q while EQ is off', async () => {
   vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
   const lines = observeMountedLines(); await render(<App />);
-  const user = userEvent.setup(); await openInput(user); seedResponses();
+  const user = userEvent.setup(); seedResponses();
   for (const side of ['left', 'right'] as const) for (const double of [false, true]) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
     testParameters.set('double', double);
@@ -138,29 +138,25 @@ test('marker wheel edits stored Q while EQ is off', async () => {
 
 test('changing Input side closes the old Q wheel gesture', async () => {
   vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
-  await render(<App />); const user = userEvent.setup(); await openInput(user);
-  for (const pageChange of [false, true]) {
-    fireEvent.click(screen.getByRole('radio', { name: 'L', exact: true }));
-    testParameters.set('inEqQ', 1.5); testParameters.set('rightInEqQ', 2); history.clear();
-    fireEvent(bandMarker(), 'wheel', { deltaY: -10 }); const left = p.inEqQ.get();
-    expect(left).toBeGreaterThan(1.5);
-    fireEvent.click(pageChange ? pageRadio('Amp') : screen.getByRole('radio', { name: 'R', exact: true }));
-    expect(() => history.transaction('Closure probe', () => p.inEqQ.set(left))).not.toThrow();
-    expect(history.canUndo()).toBe(true);
-    if (pageChange) { fireEvent.click(pageRadio('Input')); fireEvent.click(screen.getByRole('radio', { name: 'R', exact: true })); }
-    fireEvent(screen.getByRole('adjustable', { name: 'Input EQ band R', exact: true }), 'wheel', { deltaY: 10 });
-    const right = p.rightInEqQ.get(); expect(right).toBeLessThan(2);
-    fireEvent.click(pageChange ? pageRadio('Amp') : screen.getByRole('radio', { name: 'L', exact: true }));
-    await advanceTime(1000); expect(p.inEqQ.get()).toBe(left); expect(p.rightInEqQ.get()).toBe(right);
-    history.undo(); expect(p.rightInEqQ.get()).toBe(2); expect(p.inEqQ.get()).toBe(left);
-    history.undo(); expect(p.inEqQ.get()).toBe(1.5); expect(history.canUndo()).toBe(false);
-    if (pageChange) fireEvent.click(pageRadio('Input'));
-  }
+  await render(<App />);
+  fireEvent.click(screen.getByRole('radio', { name: 'L', exact: true }));
+  testParameters.set('inEqQ', 1.5); testParameters.set('rightInEqQ', 2); history.clear();
+  fireEvent(bandMarker(), 'wheel', { deltaY: -10 }); const left = p.inEqQ.get();
+  expect(left).toBeGreaterThan(1.5);
+  fireEvent.click(screen.getByRole('radio', { name: 'R', exact: true }));
+  expect(() => history.transaction('Closure probe', () => p.inEqQ.set(left))).not.toThrow();
+  expect(history.canUndo()).toBe(true);
+  fireEvent(screen.getByRole('adjustable', { name: 'Input EQ band R', exact: true }), 'wheel', { deltaY: 10 });
+  const right = p.rightInEqQ.get(); expect(right).toBeLessThan(2);
+  fireEvent.click(screen.getByRole('radio', { name: 'L', exact: true }));
+  await advanceTime(1000); expect(p.inEqQ.get()).toBe(left); expect(p.rightInEqQ.get()).toBe(right);
+  history.undo(); expect(p.rightInEqQ.get()).toBe(2); expect(p.inEqQ.get()).toBe(left);
+  history.undo(); expect(p.inEqQ.get()).toBe(1.5); expect(history.canUndo()).toBe(false);
 });
 
 test('wheel outside the selected marker leaves Q alone', async () => {
   vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); });
-  await render(<App />); const user = userEvent.setup(); await openInput(user); seedResponses(); history.clear();
+  await render(<App />); const user = userEvent.setup(); seedResponses(); history.clear();
   const values = unrelatedToQ(inputSides.left), q = p.inEqQ.get(), snapshot = history.snapshot();
   const plot = screen.getByRole('image', { name: 'Input EQ response', exact: true });
   for (const point of [{ clientX: 10, clientY: 10 }, { clientX: 100, clientY: 100 }]) {
@@ -198,8 +194,8 @@ function expectLayers(lines: ReturnType<typeof observeMountedLines>, selected: S
 
 test('the other Input response is a faint line behind the selected response', async () => {
   const lines = observeMountedLines(); await render(<App />);
-  expect(lines.count()).toBe(0);
-  const user = userEvent.setup(); await openInput(user); seedResponses();
+  expect(lines.count()).toBe(2);
+  const user = userEvent.setup(); seedResponses();
   expectLayers(lines, inputSides.left, inputSides.right);
   const foreground = lines.selectedLine().points;
   const background = lines.otherLine().points;
@@ -209,13 +205,13 @@ test('the other Input response is a faint line behind the selected response', as
   expect(lines.selectedLine().points).toEqual(background);
   expect(lines.otherLine().points).toEqual(foreground);
   expect(screen.getAllByRole('adjustable', { name: /Input EQ band/ })).toHaveLength(1);
-  await user.click(pageRadio('Amp')); expect(lines.count()).toBe(0);
+  expect(lines.count()).toBe(2);
 });
 
 test('both responses follow their own live settings and enables', async () => {
   const lines = observeMountedLines();
   const calculate = vi.spyOn(inputEq, 'responsePoints'); onTestFinished(() => calculate.mockRestore());
-  await render(<App />); const user = userEvent.setup(); await openInput(user); seedResponses();
+  await render(<App />); const user = userEvent.setup(); seedResponses();
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
     const selected = inputSides[side], other = inputSides[side === 'left' ? 'right' : 'left'];
@@ -244,7 +240,7 @@ test('both responses follow their own live settings and enables', async () => {
 
 test('the faint response stays visible when Double is off', async () => {
   const lines = observeMountedLines(); await render(<App />);
-  const user = userEvent.setup(); await openInput(user); seedResponses();
+  const user = userEvent.setup(); seedResponses();
   for (const side of ['left', 'right'] as const) {
     await user.click(screen.getByRole('radio', { name: side === 'left' ? 'L' : 'R', exact: true }));
     const selected = inputSides[side], other = inputSides[side === 'left' ? 'right' : 'left'];
@@ -275,7 +271,7 @@ test('the other response has no interaction or accessible control', async () => 
   });
   onTestFinished(() => markerSpy.mockRestore());
   const lines = observeMountedLines(); await render(<App />);
-  const user = userEvent.setup(); await openInput(user); seedResponses();
+  const user = userEvent.setup(); seedResponses();
   expect(markers.size).toBe(1);
   expect(screen.getAllByRole('image', { name: /Input EQ response/ })).toHaveLength(1);
   expect(screen.getAllByRole('adjustable', { name: /Input EQ band/ })).toHaveLength(1);
@@ -293,7 +289,7 @@ test('the other response has no interaction or accessible control', async () => 
 
 test('the two response layers survive copy recall and remount', async () => {
   const lines = observeMountedLines(); await render(<App />);
-  const user = userEvent.setup(); await openInput(user); seedResponses();
+  const user = userEvent.setup(); seedResponses();
   const check = () => expectLayers(lines, inputSides.left, inputSides.right);
   for (const name of ['Copy L to R', 'Copy R to L']) {
     await user.click(screen.getByRole('button', { name })); check();
@@ -309,15 +305,15 @@ test('the two response layers survive copy recall and remount', async () => {
   await user.click(within(compare).getByRole('radio', { name: 'A' })); check();
   await user.click(screen.getByRole('button', { name: 'Next preset' })); check();
   await user.click(screen.getByRole('button', { name: 'Undo' })); check();
-  await user.click(pageRadio('Amp')); expect(lines.count()).toBe(0);
+  await user.click(screen.getByRole('radio', { name: 'R', exact: true }));
   testParameters.set('rightDefinition', 8);
-  await openInput(user); check(); testParameters.set('rightInEqFreq', 2500); check();
+  await user.click(screen.getByRole('radio', { name: 'L', exact: true })); check(); testParameters.set('rightInEqFreq', 2500); check();
   await user.click(screen.getByRole('button', { name: 'Reset' })); check();
 });
 
 test('the selected response and band handle follow the selected Input', async () => {
   const lines = observeMountedLines();
-  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  await render(<App />); const user = userEvent.setup();
   testParameters.set('inEq', true); testParameters.set('inEqGain', -4);
   testParameters.set('rightInEq', true); testParameters.set('rightInEqType', 'highShelf');
   testParameters.set('rightInEqFreq', 4000); testParameters.set('rightInEqGain', 6);
@@ -343,7 +339,7 @@ test('the selected response and band handle follow the selected Input', async ()
 });
 
 test('changing Input side closes the old band and control gestures', async () => {
-  await render(<App />); const user = userEvent.setup(); await openInput(user);
+  await render(<App />); const user = userEvent.setup();
   await dragMarker(user, bandMarker(), 30, -20, { end: 'none' });
   fireEvent.click(screen.getByRole('radio', { name: 'R', exact: true }));
   expect(p.inEqFreq.get()).toBe(1000); expect(p.inEqGain.get()).toBe(0);
@@ -436,20 +432,14 @@ function expectActiveLineMatches(
   }
 }
 
-const lowerPanel = () => screen.getByRole('radiogroup', { name: 'Lower panel' });
-const pageRadio = (name: 'Amp' | 'Input') => within(lowerPanel()).getByRole('radio', { name });
 const typeGroup = () => screen.getByRole('radiogroup', { name: 'EQ Type' });
 const bandMarker = () => screen.getByRole('adjustable', { name: 'Input EQ band' });
-
-async function openInput(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(pageRadio('Input'));
-}
 
 function stubPlotBounds(marker: ReturnType<typeof bandMarker>) {
   const plotRoot = marker.parent;
   if (!plotRoot) throw new Error('Expected Plot root parent for band marker');
   Object.defineProperty(plotRoot, 'getBoundingClientRect', {
-    value: () => ({ x: 0, y: 0, width: 328, height: 214 }),
+    value: () => ({ x: 0, y: 0, width: 260, height: 132 }),
     configurable: true,
   });
 }
@@ -485,14 +475,6 @@ test('Input exposes the boost and all eight EQ controls', async () => {
   await render(<App />);
   const user = userEvent.setup();
 
-  // Hidden on Amp: none of the Input EQ controls exist in the tree or tab order.
-  expect(screen.queryByRole('togglebutton', { name: 'Input EQ' })).toBeNull();
-  expect(screen.queryByRole('radiogroup', { name: 'EQ Type' })).toBeNull();
-  expect(screen.queryByRole('adjustable', { name: 'EQ Frequency' })).toBeNull();
-  expect(screen.queryByRole('adjustable', { name: 'Input EQ band' })).toBeNull();
-
-  await openInput(user);
-
   // Boost controls stay intact.
   expect(screen.getByRole('togglebutton', { name: 'Input Boost' })).toBeDefined();
   expect(screen.getByRole('combobox', { name: 'Boost Type' })).toBeDefined();
@@ -520,7 +502,7 @@ test('Input exposes the boost and all eight EQ controls', async () => {
     expect(knob).toBeDefined();
     expect(knob.accessibility.value?.text).toBe(expectedText);
   }
-  // Short visible captions stay on the Input page knobs while accessible names use the host labels.
+  // Short visible captions stay on the input panel knobs while accessible names use the host labels.
   for (const caption of ['Frequency', 'Q', 'Gain']) {
     expect(screen.getByText(caption)).toBeDefined();
   }
@@ -528,12 +510,8 @@ test('Input exposes the boost and all eight EQ controls', async () => {
   expect(screen.getByRole('image', { name: 'Input EQ response' })).toBeDefined();
   expect(bandMarker().accessibility.value?.text).toBe(`${p.inEqFreq.format(1000)}, ${p.inEqGain.format(0)}`);
 
-  // Returning to Amp restores switches and graphic EQ, and removes Input EQ from traversal.
-  await user.click(pageRadio('Amp'));
   expect(screen.getByRole('togglebutton', { name: 'Lead' })).toBeDefined();
   expect(screen.getByRole('adjustable', { name: 'EQ 80' })).toBeDefined();
-  expect(screen.queryByRole('togglebutton', { name: 'Input EQ' })).toBeNull();
-  expect(screen.queryByRole('adjustable', { name: 'Input EQ band' })).toBeNull();
 });
 
 test('input EQ switches without losing its settings', async () => {
@@ -543,8 +521,7 @@ test('input EQ switches without losing its settings', async () => {
 
   await render(<App />);
   const user = userEvent.setup();
-  expect(lines.count()).toBe(0);
-  await openInput(user);
+  expect(lines.count()).toBe(2);
 
   // Disabled at start: two flat lines are mounted and active curve calculation is skipped.
   expect(curveSpy).not.toHaveBeenCalled();
@@ -609,14 +586,14 @@ test('input EQ switches without losing its settings', async () => {
   expect(curveSpy).toHaveBeenCalled();
   expectActiveLineMatches(lines.selectedLine().points, currentEqSettings(inputSides.left));
 
-  // Host automation in both directions, including while unmounted on Amp.
-  await user.click(pageRadio('Amp'));
-  expect(lines.count()).toBe(0);
+  // Host automation in both directions, including while editing Right.
+  await user.click(screen.getByRole('radio', { name: 'R', exact: true }));
+  expect(lines.count()).toBe(2);
   testParameters.set('inEq', false);
   testParameters.set('inEqType', 'peaking');
   testParameters.set('inEqFreq', 2400);
   testParameters.set('inEqGain', -3.5);
-  await openInput(user);
+  await user.click(screen.getByRole('radio', { name: 'L', exact: true }));
   expect(screen.getByRole('togglebutton', { name: 'Input EQ' }).accessibility.state?.checked).toBe(false);
   expect(within(typeGroup()).getByRole('radio', { name: 'Peaking' }).accessibility.state?.checked).toBe(true);
   expect(screen.getByRole('adjustable', { name: 'EQ Frequency' }).accessibility.value?.text).toBe(p.inEqFreq.format(2400));
@@ -631,7 +608,6 @@ test('input EQ switches without losing its settings', async () => {
 test('input EQ follows keyboard wheel reset and automation', async () => {
   await render(<App />);
   const user = userEvent.setup();
-  await openInput(user);
 
   // Switch Type through all three options.
   for (const [value, label] of [
@@ -705,7 +681,6 @@ test('the band handle moves Frequency and Gain together', async () => {
 
   await render(<App />);
   const user = userEvent.setup();
-  await openInput(user);
 
   // Set non-default neighbours to prove dragging leaves them untouched.
   testParameters.set('inEq', true);
@@ -911,7 +886,6 @@ test('invalid band points cannot partially edit the controls', () => {
 test('cancelling or leaving the graph closes its gestures', async () => {
   const view = await render(<App />);
   const user = userEvent.setup();
-  await openInput(user);
 
   // 1. Escape during pointer drag restores values and closes gestures.
   testParameters.set('inEqFreq', 1000);
@@ -933,14 +907,14 @@ test('cancelling or leaving the graph closes its gestures', async () => {
   expect(history.canUndo()).toBe(false);
   await user.click(screen.getByRole('button', { name: 'Reset' }));
 
-  // 3. Page change mid-drag cancels/closes gestures so Reset (history.transaction) and later edits succeed.
+  // 3. Side change mid-drag cancels/closes gestures so Reset (history.transaction) and later edits succeed.
   testParameters.set('inEqFreq', 500);
   testParameters.set('inEqGain', 6);
   history.clear();
   await dragMarker(user, bandMarker(), 80, -60, { pointerId: 12, end: 'none' });
   expect(p.inEqFreq.get()).not.toBeCloseTo(500, 1);
-  // Click Amp radio without pre-blurring the marker so page change unmounts mid-drag.
-  fireEvent.click(pageRadio('Amp'));
+  // Switch sides without pre-blurring the marker so side change unmounts mid-drag.
+  fireEvent.click(screen.getByRole('radio', { name: 'R', exact: true }));
   // Pointer drag cancellation on unmount restores the pre-drag point and closes both gestures.
   expect(p.inEqFreq.get()).toBeCloseTo(500, 1);
   expect(p.inEqGain.get()).toBeCloseTo(6, 1);
@@ -950,18 +924,18 @@ test('cancelling or leaving the graph closes its gestures', async () => {
   expect(p.inEqGain.get()).toBeCloseTo(0, 2);
   expect(history.undoLabel()).toBe('Reset amp');
 
-  // Also check page change mid-keyboard-gesture (before the 250 ms deferEnd timer fires).
-  await openInput(user);
+  // Also check side change mid-keyboard-gesture (before the 250 ms deferEnd timer fires).
+  await user.click(screen.getByRole('radio', { name: 'L', exact: true }));
   bandMarker().focus();
   await user.keyboard('{ArrowRight}');
   expect(p.inEqFreq.get()).toBeGreaterThan(1000);
-  await user.click(pageRadio('Amp'));
+  await user.click(screen.getByRole('radio', { name: 'R', exact: true }));
   await user.click(screen.getByRole('button', { name: 'Reset' }));
   expect(p.inEqFreq.get()).toBeCloseTo(1000, 1);
   expect(history.undoLabel()).toBe('Reset amp');
 
   // Subsequent edit on Input works normally.
-  await openInput(user);
+  await user.click(screen.getByRole('radio', { name: 'L', exact: true }));
   await user.click(screen.getByRole('togglebutton', { name: 'Input EQ' }));
   expect(p.inEq.get()).toBe(true);
 
@@ -982,8 +956,7 @@ test('the response follows a preset compare switch and restored session', async 
   const lines = observeMountedLines();
   await render(<App />);
   const user = userEvent.setup();
-  expect(lines.count()).toBe(0);
-  await openInput(user);
+  expect(lines.count()).toBe(2);
   expect(lines.selectedLine().points).toEqual(FLAT_LINE);
 
   // Combined measured example: Low Cut 303.8 Hz with Peaking 800.03 Hz, Q 0.463, +6 dB.
@@ -1077,25 +1050,25 @@ test('the response follows a preset compare switch and restored session', async 
   expectActiveLineMatches(lines.selectedLine().points, currentEqSettings(inputSides.left));
   expectResponse(lines.otherLine(), inputSides.right);
 
-  // Page selection alone never changes parameters, presets, state or history;
-  // switching to Amp unmounts the line and returning to Input remounts both live lines.
-  const beforePage = {
+  // Side selection alone never changes parameters, presets, state or history;
+  // switching sides remounts both live lines.
+  const beforeSideChange = {
     values: Object.values(p).map(param => param.get()),
     compareSide: state.compareSide.get(),
     preset: presets.getSnapshot(),
     canUndo: history.canUndo(),
     canRedo: history.canRedo(),
   };
-  await user.click(pageRadio('Amp'));
-  expect(lines.count()).toBe(0);
-  await user.click(pageRadio('Input'));
+  await user.click(screen.getByRole('radio', { name: 'R', exact: true }));
+  expect(lines.count()).toBe(2);
+  await user.click(screen.getByRole('radio', { name: 'L', exact: true }));
   expect({
     values: Object.values(p).map(param => param.get()),
     compareSide: state.compareSide.get(),
     preset: presets.getSnapshot(),
     canUndo: history.canUndo(),
     canRedo: history.canRedo(),
-  }).toEqual(beforePage);
+  }).toEqual(beforeSideChange);
   expectActiveLineMatches(lines.selectedLine().points, currentEqSettings(inputSides.left));
   expectResponse(lines.otherLine(), inputSides.right);
 });

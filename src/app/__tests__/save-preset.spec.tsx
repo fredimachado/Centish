@@ -315,7 +315,6 @@ test('a saved boost preset reloads all three values', async () => {
 test('saved presets reload both complete Inputs and disabled EQ settings', async () => {
   const user = await openDialog();
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('radio', { name: 'Input', exact: true }));
   await user.click(screen.getByRole('radio', { name: 'R', exact: true }));
 
   const rightActive = {

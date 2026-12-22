@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { presets, type Preset, type PresetRef } from 'soundor:presets';
 import type { UiNode } from 'soundor:ui';
 
-const ink = '#222926';
+const ink = '#f2f0e6';
 
 // Soundor's file name for a preset name: the name without the characters
 // file systems refuse. Two names with the same file name, letter case aside,
@@ -95,8 +95,8 @@ const styles = StyleSheet.create({
   backdrop: { backgroundColor: 'rgba(23, 28, 26, 0.45)' },
   // Presses beside the card reach the backdrop, which cancels.
   centre: { flex: 1, alignItems: 'center', justifyContent: 'center', pointerEvents: 'box-none' },
-  card: { width: DIALOG_WIDTH, padding: PADDING, gap: 14, borderRadius: 6, backgroundColor: '#eaece4',
-    borderWidth: 1, borderColor: '#9eae86', boxShadow: [{ offsetY: 6, blur: 24, color: 'rgba(23, 28, 26, 0.35)' }] },
+  card: { width: DIALOG_WIDTH, padding: PADDING, gap: 14, borderRadius: 6, backgroundColor: '#202529',
+    borderWidth: 1, borderColor: '#51575b', boxShadow: [{ offsetY: 6, blur: 24, color: 'rgba(23, 28, 26, 0.35)' }] },
   title: { fontSize: 14, fontWeight: 'bold', color: ink },
   buttons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
 });
