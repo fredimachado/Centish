@@ -1,0 +1,162 @@
+import { readSnapshot } from '@soundor/core/state';
+import type { PluginState, Vst3Host } from '@soundor/vst3-host';
+import { launchHost, launchPlugin, rms, sine } from '@soundor/vitest-e2e';
+import { expect, test } from 'vitest';
+import { sessionSchema3B } from './fixtures/centish-schema-3-b';
+
+// Impulse responses embedded in the session, recalled by the Debug VST3 with
+// no editor and no file. The responses are made here.
+const rate = 48000;
+const input = sine(146.83, { seconds: 0.25, amplitude: 0.18 });
+
+/** A state field's value, as lib/src/ir.rs packs it. */
+function pack(name: string, samples: Float32Array, at = rate) {
+  const bits = [...new Uint32Array(samples.buffer, samples.byteOffset, samples.length)];
+  let hash = 0x811c9dc5;
+  for (const word of [at, ...bits])
+    for (let shift = 0; shift < 32; shift += 8) hash = Math.imul(hash ^ ((word >>> shift) & 255), 0x01000193);
+  const text = Buffer.from(name);
+  const padded = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4)]);
+  const words = Array.from({ length: padded.length / 4 }, (_, i) => padded.readUInt32LE(4 * i));
+  return [1, at, Math.max(hash >>> 0, 1), text.length, ...words, ...bits];
+}
+
+function response(length: number, seed: number) {
+  return Float32Array.from({ length }, (_, i) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return 0.1 * (seed / 2 ** 31 - 1) * Math.exp((-7 * i) / length);
+  });
+}
+
+const unit = pack('Unit', Float32Array.of(1));
+const long = pack('Long', response(9600, 1));
+const other = pack('Other 44.1', response(6000, 2), 44100);
+
+const parse = (saved: PluginState) => readSnapshot(Buffer.from(saved.component).toString('utf8'));
+
+/** The host's own saved state, with these responses in it. */
+async function session(host: Vst3Host, state: { irLeft?: number[]; irRight?: number[]; irLinked?: boolean }) {
+  const saved = await host.getState();
+  const document = JSON.parse(Buffer.from(saved.component).toString('utf8'));
+  Object.assign(document.state, state);
+  return { component: Buffer.from(JSON.stringify(document)), controller: saved.controller };
+}
+
+const first = async (host: Vst3Host, frames = input.length) =>
+  (await host.process({ inputs: [[input.subarray(0, frames)]] })).outputs[0]!;
+
+test('a restored response plays from the very first block, restored before or after activation', async () => {
+  const cabOff = await launchHost();
+  await cabOff.parameter('Cab').set(0);
+  await cabOff.parameter('Double').set(1);
+  await cabOff.reset();
+  const direct = await first(cabOff);
+
+  const host = await launchHost();
+  await host.parameter('Double').set(1);
+  const saved = await session(host, { irLeft: unit });
+  // As a DAW does it live: the plugin is active and gets another session.
+  await host.recreate();
+  await host.setState(saved);
+  const live = await first(host);
+  // As a DAW does it offline: state first, then activation, then the render.
+  await host.recreate();
+  await host.setState(saved);
+  await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'offline' });
+  const offline = await first(host);
+  for (const side of [0, 1]) {
+    // The unit impulse is the amp without its cabinet: the first sample on, no latency.
+    expect(offline[side]).toEqual(direct[side]);
+    expect(live[side]).toEqual(direct[side]);
+  }
+  // No latency; the tail is the amp's half second and the response's one sample.
+  expect(await host.getLatency()).toEqual({ latencySamples: 0, tailSamples: 24001 });
+  expect(await cabOff.getLatency()).toEqual({ latencySamples: 0, tailSamples: 24000 });
+});
+
+test('both responses, the link and Cab survive saving and a new instance', async () => {
+  const host = await launchHost();
+  await host.parameter('Double').set(1);
+  await host.setState(await session(host, { irLeft: long, irRight: other, irLinked: false }));
+  await host.reset();
+  const before = await first(host);
+  const saved = await host.getState();
+  expect(parse(saved).state).toMatchObject({ irLeft: long, irRight: other, irLinked: false });
+
+  const fresh = await launchHost();
+  await fresh.setState(saved);
+  await fresh.reset();
+  const after = await first(fresh);
+  expect(after[0]).toEqual(before[0]);
+  expect(after[1]).toEqual(before[1]);
+  expect(rms(before[0]!)).toBeGreaterThan(0.005);
+
+  // Another rate resamples both, still with nothing but the session.
+  for (const sampleRate of [44100, 96000]) {
+    await fresh.configure({ sampleRate });
+    const there = await first(fresh);
+    expect(rms(there[0]!)).toBeGreaterThan(0.005);
+    expect(there[0]).not.toEqual(there[1]);
+  }
+
+  await fresh.configure({ sampleRate: rate });
+  await fresh.parameter('Cab').set(0);
+  await fresh.reset();
+  const bypassed = await first(fresh);
+  const plain = await launchHost();
+  await plain.parameter('Double').set(1);
+  await plain.parameter('Cab').set(0);
+  await plain.reset();
+  expect(bypassed).toEqual(await first(plain));
+});
+
+test('sessions from before responses open with the built-in cabinet and save again', async () => {
+  const host = await launchHost();
+  await host.setState(sessionSchema3B());
+  const document = parse(await host.getState());
+  expect(document.state).toMatchObject({ irLeft: [], irRight: [], irLinked: true });
+});
+
+test('two responses of the longest kind fit the session', async () => {
+  const largest = pack('n'.repeat(120), response(38400, 3), 192000);
+  expect(largest.length).toBe(38434);
+  const host = await launchHost();
+  await host.setState(await session(host, { irLeft: largest, irRight: largest.slice(), irLinked: false }));
+  const saved = await host.getState();
+  expect(parse(saved).state).toMatchObject({ irLeft: largest, irRight: largest });
+  await host.recreate();
+  await host.setState(saved);
+  expect(rms((await first(host))[0]!)).toBeGreaterThan(0.001);
+});
+
+test('the editor shows the responses, links, clears and undoes, and A/B and presets leave them alone', async () => {
+  const plugin = await launchPlugin();
+  await plugin.host.setState(await session(plugin.host, { irLeft: long }));
+  const button = (name: string) => plugin.getByRole('button', { name, exact: true });
+  await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
+  const play = async () => {
+    await plugin.host.reset();
+    return (await first(plugin.host))[0]!;
+  };
+  const loaded = await play();
+
+  await button('Use built-in cabinet').click();
+  await expect(plugin.getByText('Built-in cabinet', { exact: true })).toBeVisible();
+  const builtIn = await play();
+  expect(rms(builtIn.map((v, i) => v - loaded[i]!)) / rms(loaded)).toBeGreaterThan(0.1);
+  await button('Undo').click();
+  await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
+  expect(await play()).toEqual(loaded);
+
+  await button('Unlink cabinets').click();
+  await button('Cabinet side: left').click();
+  // The right side starts as the left's copy.
+  await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
+  await button('Use built-in cabinet').click();
+  expect(await play()).toEqual(loaded);
+
+  await plugin.getByRole('radio', { name: 'B', exact: true }).click();
+  await button('Next preset').click();
+  const document = parse(await plugin.host.getState());
+  expect(document.state).toMatchObject({ irLeft: long, irRight: [], irLinked: false });
+}, 30_000);

@@ -16,6 +16,16 @@ name = "plugin"
 # by `soundor gen` (which `soundor dev` and `soundor build` run), from the
 # installed soundor package: run it once before `cargo test` or `cargo check`.
 soundor = { path = "../.soundor/generated/rust/soundor" }
+rustfft = "6.4.1"
+
+# The system's file dialog. Soundor 0.23 has none, and its editor takes no dropped files.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+raw-window-handle = "0.6"
+
+# Writes the tests' WAV files, independently of ir.rs's reader.
+[dev-dependencies]
+hound = "3.5.1"
 
 # soundor dev's builds, and tests: optimized enough to process audio in real
 # time, still with debug assertions and symbols.

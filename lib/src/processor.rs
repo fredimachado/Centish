@@ -1,11 +1,13 @@
 //! Mono guitar preamp, speaker voicing and a second, independent amp path.
 use crate::boost::Boost;
 use crate::cabinet::Cabinet;
+use crate::convolver::{BLOCK, Convolver, Partitioner};
 use crate::double::SecondTake;
 use crate::filters::{Filter, Shape::*, approach, cascade};
 use crate::gate::Gate;
 use crate::graphic::Graphic;
 use crate::input_eq::{BandKind, InputEq, Settings as EqSettings};
+use crate::ir::{self, Ir};
 use crate::lead_tail::LeadTail;
 use crate::preamp::{Knobs, Preamp};
 use soundor::choices::{BoostType, Eq, InEqType, Oversampling, RightInEqType};
@@ -20,6 +22,8 @@ const INPUT_VOLTS: f32 = 1.5;
 const VOICED_MASTERS: [f32; 2] = [0.4, 0.35];
 /// The amp-only output leaves headroom for an impulse response after it.
 const DIRECT: f32 = 0.764;
+/// What the valve stages take to recover after the hardest drive, in seconds.
+const RECOVERY: f64 = 0.5;
 /// Samples between the moments a moving control reaches the circuit.
 const REFRESH: u32 = 16;
 
@@ -42,6 +46,7 @@ struct Amp {
     anti_alias: [Filter; 3],
     tail: LeadTail,
     cabinet: Cabinet,
+    convolver: Convolver,
     dc_block: Filter,
     previous: f32,
     level: f32,
@@ -55,6 +60,8 @@ impl Amp {
         let pitch = if other { 1.016 } else { 1. };
         self.resample(oversample, controls);
         self.cabinet.prepare(rate, other, pitch);
+        let longest = (f64::from(rate) * ir::LONGEST).ceil() as usize;
+        self.convolver.prepare(rate, longest, BLOCK);
         self.tail.prepare(rate);
         // The raw amp path needs its own rejection of what is below the guitar.
         self.dc_block = Filter::new(rate, 25., std::f64::consts::FRAC_1_SQRT_2, High);
@@ -78,6 +85,7 @@ impl Amp {
         self.level = 0.;
         self.previous = 0.;
         self.cabinet.reset();
+        self.convolver.reset();
         self.tail.reset();
     }
 
@@ -142,7 +150,9 @@ impl Amp {
         // Keep both paths warm so toggling Cab never starts with empty filters.
         let y = y * send;
         let direct = self.dc_block.tick(y) * DIRECT;
-        let y = crossfade(direct, self.cabinet.tick(y), controls.cab);
+        let cabinet = self.cabinet.tick(y);
+        let cabinet = self.convolver.tick(direct, cabinet);
+        let y = crossfade(direct, cabinet, controls.cab);
         // Gentle bus compression, with no lookahead.
         let delta = y * y - self.level;
         self.level += delta
@@ -462,6 +472,20 @@ fn protect(x: f32) -> f32 {
     }
 }
 
+/// The response each voice plays, as the session holds it.
+fn responses(state: &StateSnapshot) -> [&[u32]; 2] {
+    let left = state.ir_left.as_slice();
+    if state.ir_linked {
+        [left, left]
+    } else {
+        [left, state.ir_right.as_slice()]
+    }
+}
+fn tail_seconds(state: &StateSnapshot) -> f64 {
+    let [left, right] = responses(state).map(ir::seconds);
+    RECOVERY + left.max(right)
+}
+
 impl PluginProcessor {
     fn frame(&mut self, left: f32, right: f32, stereo_out: bool) -> [f32; 2] {
         if self.want != self.factor {
@@ -563,6 +587,14 @@ impl Processor for PluginProcessor {
         self.amps[0].prepare(rate, false, self.factor, &self.controls);
         self.amps[1].prepare(rate, true, self.factor, &self.controls);
         self.reset();
+        // A restored session's first block already plays its responses.
+        for (amp, words) in self.amps.iter_mut().zip(responses(ctx.state)) {
+            if let Some(ir) = Ir::from_words(words) {
+                let kernel = Partitioner::new(BLOCK).kernel(&ir.at_rate(ctx.sample_rate));
+                amp.convolver.select(ir.id(), Some(&kernel), true);
+            }
+        }
+        ctx.report_tail_seconds(tail_seconds(ctx.state));
     }
     fn reset(&mut self) {
         self.settled = false;
@@ -581,6 +613,21 @@ impl Processor for PluginProcessor {
     fn process(&mut self, ctx: &mut ProcessContext) {
         let target = Controls::from(ctx.params);
         self.want = factor(ctx.params.oversampling);
+        // Another response, once the controller has prepared it. A voice that
+        // is not sounding takes it at once.
+        let [left, right] = responses(ctx.state).map(ir::id);
+        let first = ctx.resources.ir_left_kernel.get();
+        let second = if ctx.state.ir_linked {
+            first
+        } else {
+            ctx.resources.ir_right_kernel.get()
+        };
+        let quiet = [!self.settled, !self.settled || self.resting];
+        for (i, (id, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
+            let kernel = ir::find_kernel(kernels, id, ctx.sample_rate);
+            self.amps[i].convolver.select(id, kernel, quiet[i]);
+        }
+        ctx.report_tail_seconds(tail_seconds(ctx.state));
         let mut channels = ctx.audio.channels();
         let Some(left) = channels.next() else {
             return;

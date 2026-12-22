@@ -30,6 +30,11 @@ const boostOptions = [
 
 const INPUT_EQ_Q_MAX = 4;
 
+// A saved impulse response, as lib/src/ir.rs packs it: a header, the file's
+// name and up to 200 ms at 192 kHz of its samples. A session document may hold
+// 100,000 values in all, on every runtime, or none of it loads: two of these fit.
+const IR_WORDS = 38_434;
+
 const inputEqOptions = [
   { value: 'peaking',   label: 'Peaking' },
   { value: 'lowShelf',  label: 'Low Shelf' },
@@ -127,8 +132,9 @@ export default defineSoundorConfig({
     },
     // The amp starts in mono. Reserve a second output for switching Double live.
     defaultLayout: 'guitar',
-    // What the valve stages take to recover after the hardest drive.
-    tail: { mode: 'fixed', seconds: 0.5 },
+    // What the valve stages take to recover after the hardest drive (0.5 s),
+    // then the length of a loaded impulse response.
+    tail: { mode: 'dynamic' },
   },
   // Resizable, drawn larger or smaller with its layout intact: a DAW can resize it
   // and Centish Live's Size list scales it, from three quarters to three times.
@@ -144,15 +150,38 @@ export default defineSoundorConfig({
   // The same amp in the browser: its Rust crate runs as WebAssembly in an
   // AudioWorklet, and web/inputs.ts lists what can feed it.
   runtimes: [vst3Runtime(), webRuntime({ inputs: './web/inputs.ts' })],
-  native: { streams: {
-    inputPeak: { type: 'float32' },
-    outputPeak: { type: 'float32' },
-    gateGain: { type: 'float32' },
-  } },
+  native: {
+    types: {
+      IrSide: { enum: ['left', 'right'] },
+      // A response ready to play: `state` is what irLeft or irRight is to hold.
+      // `error` is empty when it worked, or was cancelled.
+      IrResult: { struct: { loaded: 'boolean', state: 'buffer<uint32>', truncated: 'boolean', error: 'string' } },
+    },
+    // They prepare the processing and return the state for the editor to set:
+    // what a controller sets itself is not recorded in the VST3's History.
+    methods: {
+      // Asks for a WAV with the system's file dialog (VST3 and Centish Live).
+      chooseIr: { args: { side: 'IrSide' }, returns: 'IrResult', async: true },
+      // Takes a WAV's bytes: what a browser's file input gives.
+      loadIr: { args: { side: 'IrSide', name: 'string', wav: 'buffer<uint8>' }, returns: 'IrResult', async: true },
+      // Prepares what the state holds, after any other change of it.
+      syncIrs: {},
+    },
+    // Kernels for the rates hosts use, for a state that changes while playing.
+    resources: {
+      irLeftKernel: { type: 'buffer<float32>' },
+      irRightKernel: { type: 'buffer<float32>' },
+    },
+    streams: {
+      inputPeak: { type: 'float32' },
+      outputPeak: { type: 'float32' },
+      gateGain: { type: 'float32' },
+    },
+  },
   // Settings of the amp's front panel: what a preset and an A/B setup hold.
   presets: factoryPresets,
   schema: {
-    version: 4,
+    version: 5,
     types: {
       CompareSide: { enum: ['a', 'b'] },
       // The EQ parameter's option values.
@@ -187,6 +216,12 @@ export default defineSoundorConfig({
     state: {
       compareSide: { type: 'CompareSide', default: 'a' },
       compareOther: { type: 'CompareSnapshot?', default: null },
+      // The cabinets' impulse responses, embedded; empty is the built-in one.
+      // Session settings like Cab and Double, so presets and A/B leave them alone.
+      irLeft: { type: 'uint32[]', maxLength: IR_WORDS, default: [], audio: true },
+      irRight: { type: 'uint32[]', maxLength: IR_WORDS, default: [], audio: true },
+      // Both voices play irLeft; irRight stays stored.
+      irLinked: { type: 'boolean', default: true, audio: true },
     },
     // The front panel of the preamp the amp is modelled on, then Centish's own.
     // The defaults are the settings matched to the reference recording.

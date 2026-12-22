@@ -1,11 +1,17 @@
 mod boost;
 mod cabinet;
 mod controller;
+// Public for examples/ir_bench.rs.
+#[doc(hidden)]
+pub mod convolver;
+#[cfg(not(target_arch = "wasm32"))]
+mod dialog;
 mod double;
 mod filters;
 mod gate;
 mod graphic;
 mod input_eq;
+mod ir;
 mod lead_tail;
 mod network;
 mod one_pole;
@@ -14,6 +20,7 @@ mod processor;
 mod triode;
 
 pub use controller::PluginController;
+pub use ir::Ir;
 pub use processor::PluginProcessor;
 
 const INPUT_PAIRS: [(&str, &str); 11] = [
