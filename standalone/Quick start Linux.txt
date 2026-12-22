@@ -14,17 +14,17 @@ example, Mono 2), outputs 1-2, 128 frames and 3 ALSA periods. Click Start
 audio. Use Apply after changing settings.
 
 Sample rate lists rates that work for both input and output. Auto prefers
-48000 Hz, then 44100 Hz. To compare rates, keep the same buffer and periods,
-choose 44100 Hz and click Apply. Check the actual rate in the status panel.
+44100 Hz, then 48000 Hz. To switch from a saved rate to automatic selection,
+choose Auto and click Apply. Check the actual rate in the status panel.
 Successful playback saves your choice. Switching devices returns to Auto.
 
 If you hear clicks, watch the input and output buffer error counts. If they
-keep rising, try 4 periods, then 256 frames. For less delay on a stable
-system try 2 periods. The panel shows the actual period size, input and
+keep rising, try 192 frames with 3 periods, then 256 frames. For less delay
+on a stable system try 2 periods. The panel shows the actual period size, input and
 output buffer capacities in frames, duplex link and scheduling status.
 Playback priming shows how much audio is queued at startup. After an output
 underrun the player can queue up to one extra period until you click Apply.
-At 128 frames and 48 kHz that adds about 2.7 ms.
+At 128 frames and 44.1 kHz that adds about 2.9 ms.
 
 If clicks continue, compare 30 seconds of playing with 30 seconds of
 Test I/O at the same settings. Test I/O reads input and sends silence to
