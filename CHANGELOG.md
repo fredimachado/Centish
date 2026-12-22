@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/fredimachado/Centish/compare/v0.10.0...v0.11.0) (2026-12-22)
+
+
+### Features
+
+* redesign Centish as a studio preamp rack with an illuminated CAB switch ([7fe5a3b](https://github.com/fredimachado/Centish/commit/7fe5a3b9f8f76dc07eb7652c4cb6fefd08287bc7))
+
 ## [0.10.0](https://github.com/fredimachado/Centish/compare/v0.9.5...v0.10.0) (2026-12-21)
 
 
