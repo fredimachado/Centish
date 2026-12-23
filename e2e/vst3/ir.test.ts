@@ -45,6 +45,19 @@ async function session(host: Vst3Host, state: { irLeft?: number[]; irRight?: num
 const first = async (host: Vst3Host, frames = input.length) =>
   (await host.process({ inputs: [[input.subarray(0, frames)]] })).outputs[0]!;
 
+/** The last tenth of a second of five parts, `then` restored after the first. */
+async function play(host: Vst3Host, state: PluginState, then?: PluginState) {
+  await host.recreate();
+  await host.setState(state);
+  await host.reset();
+  await first(host);
+  if (then) await host.setState(then);
+  for (let part = 1; part < 4; part += 1) await first(host);
+  return (await first(host)).map(channel => channel.slice(-4800));
+}
+
+const off = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(b);
+
 test('a restored response plays from the very first block, restored before or after activation', async () => {
   const cabOff = await launchHost();
   await cabOff.parameter('Cab').set(0);
@@ -80,23 +93,31 @@ test.each([48000, 47952, 44100 / 1.001])('responses restored while playing at %d
   await host.parameter('Double').set(1);
   const builtIn = await host.getState();
   const saved = await session(host, { irLeft: long, irRight: other, irLinked: false });
-  /** The last tenth of a second of five parts, `then` restored after the first. */
-  const play = async (state: PluginState, then?: PluginState) => {
-    await host.recreate();
-    await host.setState(state);
-    await host.reset();
-    await first(host);
-    if (then) await host.setState(then);
-    for (let part = 1; part < 4; part += 1) await first(host);
-    return (await first(host)).map(channel => channel.slice(-4800));
-  };
-  const live = await play(builtIn, saved);
-  const wanted = await play(saved);
-  const before = await play(builtIn);
-  const off = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(b);
+  const live = await play(host, builtIn, saved);
+  const wanted = await play(host, saved);
+  const before = await play(host, builtIn);
   for (const side of [0, 1]) {
     expect(off(live[side]!, wanted[side]!)).toBeLessThan(1e-3);
     expect(off(before[side]!, wanted[side]!)).toBeGreaterThan(0.1);
+  }
+});
+
+test('a damaged response restored over a playing one leaves the built-in cabinet', async () => {
+  const host = await launchHost();
+  const builtIn = await host.getState();
+  const saved = await session(host, { irLeft: long });
+  const wanted = await play(host, builtIn);
+  expect(off((await play(host, saved))[0]!, wanted[0]!)).toBeGreaterThan(0.1);
+  const changed = [...long];
+  changed[500]! ^= 1;
+  // The first has the id of the one that plays, the others the id their samples give.
+  for (const [why, irLeft] of Object.entries({
+    changed: changed.map(word => word >>> 0),
+    silent: pack('Silent', new Float32Array(100)),
+    'too long for its rate': pack('Long', response(1601, 1), 8000),
+  })) {
+    const heard = await play(host, saved, await session(host, { irLeft }));
+    expect(off(heard[0]!, wanted[0]!), why).toBeLessThan(1e-3);
   }
 });
 
