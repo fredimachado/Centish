@@ -848,4 +848,69 @@ string:version" ] && echo '   variant       uint32 4'"#;
         let written = sh.args(["-c", write]).arg(path).arg(script).status();
         assert!(written.unwrap().success());
     }
+
+    /// Through the real rfd and the real method, up to the words that the
+    /// editor saves. Each case is a process with programs of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_selection_reaches_the_editor() {
+        const TEST: &str = "dialog::tests::linux_selection_reaches_the_editor";
+        const CHOSEN: &str = "CENTISH_TEST_CHOSEN";
+        const SAID: &str = "CENTISH_TEST_SAID";
+        if let Ok(said) = std::env::var(SAID) {
+            let controller = TestController::<crate::PluginController>::new();
+            let context = controller.async_context();
+            let chosen = crate::PluginController::choose_ir(context, IrSide::Left, true);
+            let result = controller.block_on(chosen).unwrap();
+            assert_eq!(result.error, said);
+            let ir = crate::Ir::from_words(&result.state).map(|ir| (ir.name, ir.samples));
+            let name = std::env::var(CHOSEN).ok();
+            assert_eq!(ir, name.map(|name| (name, vec![0.5, -0.25])));
+            return;
+        }
+        let folder = Folder::new("centish chosen");
+        let programs = folder.0.join("programs");
+        std::fs::create_dir(&programs).unwrap();
+        let run = |chosen: Option<&str>, said: &str| {
+            let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+            test.args([TEST, "--exact", "--nocapture"])
+                .env("PATH", &programs)
+                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+                .env(SAID, said);
+            if let Some(name) = chosen {
+                test.env(CHOSEN, name);
+            }
+            let ran = test.output().unwrap();
+            let out = String::from_utf8_lossy(&ran.stdout);
+            let error = String::from_utf8_lossy(&ran.stderr);
+            // A name that matches no test would succeed too.
+            let passed = ran.status.success() && out.contains("1 passed");
+            assert!(passed, "{chosen:?}, {said:?}: {out}{error}");
+        };
+
+        // No bus, and first no zenity either.
+        let no_bus = format!("echo '{NO_BUS}' >&2; exit 1");
+        program(&programs.join("dbus-send"), &no_bus);
+        run(None, availability::NO_DIALOG);
+        for name in ["Cab", "My 4x12  Cab", "Schöne Box \u{7bb1} \u{1f3b8}"] {
+            let path = folder.0.join(format!("{name}.wav"));
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
+            let mut wav = hound::WavWriter::create(&path, spec).unwrap();
+            for x in [0.5_f32, -0.25] {
+                wav.write_sample(x).unwrap();
+            }
+            wav.finalize().unwrap();
+            let zenity = format!("printf '%s\\n' '{}'", path.display());
+            program(&programs.join("zenity"), &zenity);
+            run(Some(name), "");
+        }
+        // Cancel, of a zenity that works.
+        program(&programs.join("zenity"), r#"[ "$*" = --version ]"#);
+        run(None, "");
+    }
 }
