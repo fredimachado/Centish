@@ -14,6 +14,11 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 type Plugin = TestProcessor<PluginProcessor>;
 
+/// What `irPlayback` says of a voice's response, as soundor.config.ts has it.
+const FADING: u32 = 1;
+const WAITING: u32 = 2;
+const DAMAGED: u32 = 4;
+
 /// The rates hosts use, then a pulled-down one and one that is no `f32`.
 const RATES: [f64; 8] = [
     44_100.,
@@ -93,6 +98,7 @@ struct Session<'a> {
     /// Left and right, in tenths of a dB.
     trims: [i16; 2],
     linked: bool,
+    stereo: bool,
     double: bool,
     cab: bool,
     rate: f64,
@@ -104,6 +110,7 @@ const EMPTY: Session = Session {
     right: None,
     trims: [0; 2],
     linked: true,
+    stereo: false,
     double: false,
     cab: true,
     rate: 48_000.,
@@ -135,6 +142,7 @@ impl Session<'_> {
         assert!(state.ir_right.set(&words(self.right)));
         [state.ir_left_trim, state.ir_right_trim] = self.trims;
         state.ir_linked = self.linked;
+        state.ir_stereo = self.stereo;
     }
 }
 
@@ -145,7 +153,8 @@ fn publish(controller: &TestController<PluginController>, plugin: &mut Plugin) {
     assert!(state.ir_left.set(&words("irLeft")) && state.ir_right.set(&words("irRight")));
     let trim = |name| from_json(&controller.host().state_json(name)).unwrap();
     [state.ir_left_trim, state.ir_right_trim] = ["irLeftTrim", "irRightTrim"].map(trim);
-    state.ir_linked = from_json(&controller.host().state_json("irLinked")).unwrap();
+    let flag = |name| from_json(&controller.host().state_json(name)).unwrap();
+    [state.ir_linked, state.ir_stereo] = ["irLinked", "irStereo"].map(flag);
 }
 
 /// Trims in the session the host gives the controller, left and right.
@@ -153,6 +162,12 @@ fn hold_trims(controller: &TestController<PluginController>, trims: [i16; 2]) {
     for (field, trim) in ["irLeftTrim", "irRightTrim"].into_iter().zip(trims) {
         controller.host().set_state_json(field, &trim.to_string());
     }
+}
+
+/// Whether the two responses in that session are one file's channels.
+fn hold_stereo(controller: &TestController<PluginController>, stereo: bool) {
+    let stereo = if stereo { "true" } else { "false" };
+    controller.host().set_state_json("irStereo", stereo);
 }
 
 /// The session the host gives the controller, before it is told so.
@@ -234,6 +249,116 @@ impl Note {
     }
 }
 
+/// Gives the processing one side's kernels alone.
+fn deliver(controller: &TestController<PluginController>, side: usize, ir: &Ir) {
+    let kernels = ir.kernels(&[48_000.]);
+    controller.task(|ctx| {
+        let resources = ctx.processor.resources();
+        let sides = [resources.ir_left_kernel, resources.ir_right_kernel];
+        sides[side].publish(kernels);
+    });
+}
+
+/// A pair playing in blocks of 64, and the same one left as it is beside it.
+struct Pair {
+    note: Note,
+    controller: TestController<PluginController>,
+    steady: Plugin,
+    /// The left's and the right's response in every session so far.
+    sessions: Vec<[u32; 2]>,
+    /// The sound is no longer the steady one's.
+    changed: bool,
+}
+
+impl Pair {
+    const BLOCK: usize = 64;
+
+    fn new([left, right]: &[Ir; 2], double: bool) -> Self {
+        let session = Session {
+            left: Some(left),
+            right: Some(right),
+            linked: false,
+            stereo: true,
+            double,
+            block: Self::BLOCK,
+            ..EMPTY
+        };
+        let note = Note::new(&session);
+        Self {
+            controller: TestController::for_processor(&note.plugin),
+            note,
+            steady: session.open(),
+            sessions: vec![[left.id(), right.id()]],
+            changed: false,
+        }
+    }
+
+    /// Changes the session, whose responses' kernels are still to come.
+    fn ask(&mut self, words: [&[u32]; 2], trim: i16, linked: bool, stereo: bool) {
+        let [left, right] = words;
+        hold(&self.controller, left, right, linked);
+        hold_trims(&self.controller, [trim; 2]);
+        hold_stereo(&self.controller, stereo);
+        publish(&self.controller, &mut self.note.plugin);
+        let id = |words: &[u32]| Ir::from_words(words).map_or(0, |ir| ir.id());
+        let right = if linked { left } else { right };
+        self.sessions.push([left, right].map(id));
+    }
+
+    fn ask_pair(&mut self, irs: &[Ir; 2], trim: i16) {
+        let [left, right] = irs.each_ref().map(Ir::to_words);
+        self.ask([&left, &right], trim, false, true);
+    }
+
+    fn deliver(&self, side: usize, ir: &Ir) {
+        deliver(&self.controller, side, ir);
+    }
+
+    fn double(&mut self, on: bool) {
+        for plugin in [&mut self.note.plugin, &mut self.steady] {
+            plugin.set_parameter("double", f64::from(u8::from(on)));
+        }
+    }
+
+    /// Plays so many blocks, none of them with two sessions' responses side by
+    /// side, and says what plays in the last.
+    fn play(&mut self, blocks: usize) -> Vec<u32> {
+        for _ in 0..blocks {
+            let input = &self.note.input[self.note.played..][..Self::BLOCK];
+            self.note.played += Self::BLOCK;
+            let y = self.note.plugin.process(&[input]);
+            let steady = self.steady.process(&[input]);
+            let playing = self.note.playback();
+            assert!(
+                self.sessions.contains(&[playing[0], playing[1]]),
+                "{playing:?} of {:?}",
+                self.sessions
+            );
+            if !self.changed {
+                assert_eq!(y[0] != steady[0], y[1] != steady[1], "one side alone");
+                self.changed = y != steady;
+            }
+        }
+        self.note.playback()
+    }
+
+    /// Whether it settles into `irs`, each at `trim`.
+    fn becomes(&mut self, irs: [Option<&Ir>; 2], trim: i16) -> bool {
+        let y = self.note.play(2. * SETTLED);
+        let [left, right] = irs;
+        let wanted = Session {
+            left,
+            right,
+            trims: [trim; 2],
+            linked: false,
+            double: true,
+            block: Self::BLOCK,
+            ..EMPTY
+        };
+        self.note.plays(&y, &wanted)
+    }
+}
+
 fn wav(ir: &Ir) -> Vec<u8> {
     let mut file = std::io::Cursor::new(vec![]);
     let spec = hound::WavSpec {
@@ -308,22 +433,24 @@ fn the_built_in_cabinet_still_sounds_as_released() {
         .parameter("double", 1.)
         .build()
         .process(&[&input]);
-    // Bit for bit the same with trims and nothing for them to act on.
-    for linked in [true, false] {
+    // Bit for bit the same with trims, a link or a pair, and nothing for them to act on.
+    for (linked, stereo) in [(true, false), (false, false), (true, true), (false, true)] {
         let mut plugin = Session {
             trims: [-360, 120],
             linked,
+            stereo,
             double: true,
             ..EMPTY
         }
         .open();
-        assert_eq!(plugin.process(&[&input]), y, "linked {linked}");
+        let case = format!("linked {linked}, stereo {stereo}");
+        assert_eq!(plugin.process(&[&input]), y, "{case}");
         [
             plugin.state_mut().ir_left_trim,
             plugin.state_mut().ir_right_trim,
         ] = [120, i16::MIN];
         plugin.reset();
-        assert_eq!(plugin.process(&[&input]), y, "linked {linked}");
+        assert_eq!(plugin.process(&[&input]), y, "{case}");
     }
     let text = include_str!("built-in-cabinet.json").replace(['[', ']'], "");
     let released: Vec<f32> = text.split(',').map(|x| x.trim().parse().unwrap()).collect();
@@ -581,6 +708,222 @@ fn each_side_plays_its_own_response_and_linked_sides_share_the_left() {
 }
 
 #[test]
+fn stereo_waits_for_both_destinations() {
+    alone("stereo_waits_for_both_destinations", &[()], |()| {
+        let pair = |seed| [seed, seed + 1].map(|seed| cabinet(48_000, 0.1, seed));
+        let [a, b, c, d] = [1, 3, 5, 7].map(pair);
+        let ids = |pair: &[Ir; 2], left, right| vec![pair[0].id(), pair[1].id(), left, right];
+        for (early, late) in [(0, 1), (1, 0)] {
+            // One side's kernel is there and the other's is not.
+            let mut pair = Pair::new(&a, true);
+            pair.play(10);
+            pair.ask_pair(&b, -60);
+            pair.deliver(early, &b[early]);
+            let waiting = if late == 0 {
+                [WAITING, 0]
+            } else {
+                [0, WAITING]
+            };
+            assert_eq!(pair.play(40), ids(&a, waiting[0], waiting[1]));
+            assert!(!pair.changed);
+            pair.deliver(late, &b[late]);
+            assert_eq!(pair.play(1), ids(&b, FADING, FADING));
+            assert!(pair.changed);
+
+            // Replaced twice within the fade, which takes 15 blocks: only the last is heard.
+            pair.ask_pair(&c, 0);
+            pair.deliver(early, &c[early]);
+            pair.deliver(late, &c[late]);
+            assert_eq!(pair.play(3), ids(&b, FADING, FADING));
+            pair.ask_pair(&d, 40);
+            pair.deliver(early, &d[early]);
+            assert_eq!(pair.play(20)[..2], ids(&b, 0, 0)[..2]);
+            pair.deliver(late, &d[late]);
+            assert_eq!(pair.play(1), ids(&d, FADING, FADING));
+            assert!(pair.becomes(d.each_ref().map(Some), 40));
+
+            // One member is damaged: both wait until that is known, then go on.
+            let words = b.each_ref().map(Ir::to_words);
+            let mut broken = words.clone();
+            broken[late] = damaged(&b[late]);
+            pair.ask([&broken[0], &broken[1]], -30, false, true);
+            pair.deliver(early, &b[early]);
+            assert_eq!(pair.play(20)[..2], ids(&d, 0, 0)[..2]);
+            pair.controller.restored(&RestoreReport::default());
+            pair.play(1);
+            let mut whole = b.each_ref().map(Some);
+            whole[late] = None;
+            assert!(pair.becomes(whole, -30));
+            let mut playing = ids(&b, 0, 0);
+            (playing[late], playing[late + 2]) = (0, DAMAGED);
+            assert_eq!(pair.note.playback(), playing);
+
+            // While Double is off nobody hears the right, and it could change at once.
+            let mut pair = Pair::new(&a, true);
+            pair.double(false);
+            pair.play(200);
+            pair.ask_pair(&b, -60);
+            pair.deliver(early, &b[early]);
+            assert_eq!(pair.play(5), ids(&a, waiting[0], waiting[1]));
+            pair.deliver(late, &b[late]);
+            assert_eq!(pair.play(1), ids(&b, FADING, 0));
+            // The left is still changing as another comes and Double wakes.
+            pair.ask_pair(&c, 20);
+            pair.deliver(early, &c[early]);
+            pair.deliver(late, &c[late]);
+            assert_eq!(pair.play(1), ids(&b, FADING, 0));
+            pair.double(true);
+            assert_eq!(pair.play(3), ids(&b, FADING, 0));
+            assert_eq!(pair.play(15), ids(&c, FADING, FADING));
+            assert!(pair.becomes(c.each_ref().map(Some), 20));
+
+            // Another session's separate responses replace a pair together, and
+            // then each other one by one.
+            let mut pair = Pair::new(&a, true);
+            let words = |left: &Ir, right: &Ir| [left.to_words(), right.to_words()];
+            let ask = |pair: &mut Pair, left, right| {
+                let [left, right] = words(left, right);
+                pair.ask([&left, &right], 0, false, false);
+            };
+            ask(&mut pair, &b[0], &c[1]);
+            pair.deliver(early, [&b[0], &c[1]][early]);
+            assert_eq!(pair.play(20), ids(&a, waiting[0], waiting[1]));
+            pair.deliver(late, [&b[0], &c[1]][late]);
+            assert_eq!(pair.play(1)[..2], [b[0].id(), c[1].id()]);
+            pair.play(20);
+            ask(&mut pair, &d[0], &d[1]);
+            pair.deliver(early, &d[early]);
+            let mut half = [b[0].id(), c[1].id()];
+            half[early] = d[early].id();
+            pair.sessions.push(half);
+            assert_eq!(pair.play(1)[..2], half);
+        }
+
+        // Linked, both sides leave a pair for the left's response, the right
+        // one asleep and the left one still fading.
+        let mut pair = Pair::new(&a, true);
+        pair.double(false);
+        pair.play(200);
+        pair.ask_pair(&b, 0);
+        pair.deliver(0, &b[0]);
+        pair.deliver(1, &b[1]);
+        pair.play(1);
+        pair.ask([&c[0].to_words(), &c[1].to_words()], 0, true, true);
+        pair.deliver(0, &c[0]);
+        pair.double(true);
+        assert_eq!(pair.play(3), ids(&b, FADING, 0));
+        pair.play(15);
+        assert!(pair.becomes([Some(&c[0]), Some(&c[0])], 0));
+    });
+}
+
+/// What a session cannot mean plays as the nearest that it can, from the first
+/// sample and when it is restored while playing.
+#[test]
+fn routing_repairs_invalid_saved_combinations() {
+    alone("routing_repairs_invalid_saved_combinations", &[()], |()| {
+        let (a, b) = (cabinet(48_000, 0.1, 1), cabinet(44_100, 0.1, 2));
+        let [left, right] = [&a, &b].map(Ir::to_words);
+        let broken = [&a, &b].map(damaged);
+        let none: &[u32] = &[];
+        let both = [Some(&a), Some(&b)];
+        const LINKED: [bool; 2] = [true, false];
+        const APART: [bool; 2] = [false, false];
+        const PAIR: [bool; 2] = [false, true];
+        const LINKED_PAIR: [bool; 2] = [true, true];
+        // The words, trims, link and pair saved, then what plays at which trims.
+        type Row<'a> = (
+            [&'a [u32]; 2],
+            [i16; 2],
+            [bool; 2],
+            [Option<&'a Ir>; 2],
+            [i16; 2],
+        );
+        let rows: [Row; 15] = [
+            ([&left, &right], [-60, 90], LINKED, [Some(&a); 2], [-60; 2]),
+            (
+                [&left, &right],
+                [-60, 90],
+                LINKED_PAIR,
+                [Some(&a); 2],
+                [-60; 2],
+            ),
+            (
+                [&broken[0], &right],
+                [-60, 90],
+                LINKED_PAIR,
+                [None; 2],
+                [0; 2],
+            ),
+            ([none, &right], [-60, 90], LINKED_PAIR, [None; 2], [0; 2]),
+            ([&left, &right], [-60, 90], PAIR, both, [-60; 2]),
+            ([&left, &left], [-60, 90], PAIR, [Some(&a); 2], [-60; 2]),
+            ([&left, &right], [3_000, 90], PAIR, both, [0; 2]),
+            ([&left, &right], [-60, i16::MIN], PAIR, both, [-60; 2]),
+            (
+                [&left, &broken[1]],
+                [-60, 90],
+                PAIR,
+                [Some(&a), None],
+                [-60; 2],
+            ),
+            (
+                [&broken[0], &right],
+                [-60, 90],
+                PAIR,
+                [None, Some(&b)],
+                [-60; 2],
+            ),
+            ([&left, none], [-60, 90], PAIR, [Some(&a), None], [-60; 2]),
+            ([none, &right], [-60, 90], PAIR, [None, Some(&b)], [-60; 2]),
+            ([&broken[0], &broken[1]], [-60, 90], PAIR, [None; 2], [0; 2]),
+            (
+                [&broken[0], &right],
+                [-60, 90],
+                APART,
+                [None, Some(&b)],
+                [0, 90],
+            ),
+            ([&left, &right], [-361, 90], APART, both, [0, 90]),
+        ];
+        for (row, (words, trims, [linked, stereo], [left, right], heard)) in
+            rows.into_iter().enumerate()
+        {
+            let empty = Session {
+                double: true,
+                ..EMPTY
+            };
+            let wanted = Session {
+                left,
+                right,
+                trims: heard,
+                linked: false,
+                ..empty
+            };
+            let mut note = Note::new(&empty);
+            let controller = TestController::<PluginController>::for_processor(&note.plugin);
+            note.play(0.1);
+            hold_trims(&controller, trims);
+            hold_stereo(&controller, stereo);
+            restore(&controller, &mut note.plugin, words[0], words[1], linked);
+            let y = note.play(2. * SETTLED);
+            assert!(note.plays(&y, &wanted), "row {row}, while playing");
+            let id = |ir: Option<&Ir>| ir.map_or(0, Ir::id);
+            let damaged = |side: usize| {
+                let words = words[if linked { 0 } else { side }];
+                u32::from(!words.is_empty() && Ir::from_words(words).is_none()) * DAMAGED
+            };
+            let said = [id(left), id(right), damaged(0), damaged(1)];
+            assert_eq!(note.playback(), said, "row {row}");
+
+            assert_eq!(note.plugin.prepare(48_000., 512), Status::Ok);
+            let y = note.plugin.process(&[guitar(48_000., 12_000)]);
+            assert!(y == wanted.render(), "row {row}, from the first sample");
+        }
+    });
+}
+
+#[test]
 fn cab_off_bypasses_loaded_responses_on_both_sides() {
     let (a, b) = (cabinet(48_000, 0.05, 1), cabinet(48_000, 0.08, 2));
     let off = Session {
@@ -799,9 +1142,6 @@ fn damaged_same_id_cannot_reuse_audio() {
 
 #[test]
 fn playback_reports_the_destination() {
-    const FADING: u32 = 1;
-    const WAITING: u32 = 2;
-    const DAMAGED: u32 = 4;
     alone("playback_reports_the_destination", &[()], |()| {
         let [a, b, c] = [1, 2, 3].map(|seed| cabinet(48_000, 0.1, seed));
         let empty = Session {
@@ -1099,6 +1439,38 @@ fn all_transitions_are_realtime_safe() {
         assert_eq!(play(&mut plugin, "asleep", 1), [0, a.id(), 0, 0]);
         plugin.set_parameter("double", 1.);
         play(&mut plugin, "wake", 20);
+
+        hold_stereo(&controller, true);
+        let pair = |plugin: &mut Plugin, left: &[u32], right: &[u32], trim| {
+            hold_trims(&controller, [trim, 0]);
+            hold(&controller, left, right, false);
+            publish(&controller, plugin);
+        };
+        pair(&mut plugin, &a.to_words(), &b.to_words(), -60);
+        deliver(&controller, 0, &a);
+        assert_eq!(play(&mut plugin, "half a pair", 2), [0, a.id(), 0, WAITING]);
+        deliver(&controller, 1, &b);
+        assert_eq!(play(&mut plugin, "a pair", 2), both(FADING, FADING));
+        pair(&mut plugin, &a.to_words(), &b.to_words(), 60);
+        play(&mut plugin, "a pair's gain in its fade", 2);
+        pair(&mut plugin, &c.to_words(), &damaged(&a), 30);
+        controller.restored(&RestoreReport::default());
+        let said = [a.id(), b.id(), FADING, FADING | DAMAGED];
+        assert_eq!(play(&mut plugin, "a pair in another's fade", 2), said);
+        let said = play(&mut plugin, "a damaged pair", 40);
+        assert_eq!(said, [c.id(), 0, 0, DAMAGED]);
+        plugin.set_parameter("double", 0.);
+        play(&mut plugin, "a pair falling asleep", 200);
+        pair(&mut plugin, &a.to_words(), &b.to_words(), 0);
+        controller.restored(&RestoreReport::default());
+        assert_eq!(play(&mut plugin, "a pair asleep", 1), both(FADING, 0));
+        plugin.set_parameter("double", 1.);
+        play(&mut plugin, "a pair wakes", 20);
+        hold(&controller, &c.to_words(), &[], true);
+        controller.restored(&RestoreReport::default());
+        publish(&controller, &mut plugin);
+        let said = [c.id(), c.id(), FADING, FADING];
+        assert_eq!(play(&mut plugin, "a pair linked", 2), said);
     });
 }
 

@@ -456,6 +456,8 @@ impl Controls {
 #[derive(Default)]
 pub struct PluginProcessor {
     amps: [Amp; 2],
+    /// The two cabinets are a stereo pair's: they are left together too.
+    paired: bool,
     extra: SecondTake,
     controls: Controls,
     smoothing: f32,
@@ -511,6 +513,12 @@ struct Selection<'a> {
     trim: i16,
 }
 
+/// Whether the session's two responses are the channels of one file. A link
+/// plays the left's alone, whatever else the session says.
+fn stereo(state: &StateSnapshot) -> bool {
+    state.ir_stereo && !state.ir_linked
+}
+
 /// The response each voice plays, as the session holds it.
 fn responses(state: &StateSnapshot) -> [Selection<'_>; 2] {
     // A damaged session must not play at a level nobody could have set.
@@ -524,7 +532,12 @@ fn responses(state: &StateSnapshot) -> [Selection<'_>; 2] {
     } else {
         let right = Selection {
             words: state.ir_right.as_slice(),
-            trim: trim(state.ir_right_trim),
+            // A pair has one level, and a member keeps it if the other is unusable.
+            trim: if stereo(state) {
+                left.trim
+            } else {
+                trim(state.ir_right_trim)
+            },
         };
         [left, right]
     }
@@ -640,6 +653,7 @@ impl Processor for PluginProcessor {
         self.amps[1].prepare(ctx.sample_rate, true, self.factor, &self.controls);
         self.reset();
         // A restored session's first block already plays its responses.
+        self.paired = stereo(ctx.state);
         for (amp, saved) in self.amps.iter_mut().zip(responses(ctx.state)) {
             if let Some(ir) = Ir::from_words(saved.words) {
                 let kernel = Partitioner::new(BLOCK).kernel(&ir.at_rate(ctx.sample_rate));
@@ -667,7 +681,7 @@ impl Processor for PluginProcessor {
         self.want = factor(ctx.params.oversampling);
         // Another response, once the controller has prepared it, or the
         // built-in cabinet, once it has refused it. A voice that is not sounding
-        // takes it at once.
+        // takes it at once. The sides of a pair come and go in one block.
         let [left, right] = responses(ctx.state);
         let first = ctx.resources.ir_left_kernel.get();
         let second = if ctx.state.ir_linked {
@@ -676,13 +690,26 @@ impl Processor for PluginProcessor {
             ctx.resources.ir_right_kernel.get()
         };
         let quiet = [!self.settled, !self.settled || self.resting];
-        let mut playback = [0; 4];
-        for (i, (saved, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
+        let wanted = [(left, first), (right, second)].map(|(saved, kernels)| {
             let id = ir::id(saved.words);
             let damaged = !saved.words.is_empty() && ir::rejected(kernels, id);
             let id = if damaged { 0 } else { id };
             let kernel = ir::find_kernel(kernels, id, ctx.sample_rate);
-            self.amps[i].select(id, kernel, saved, ctx.sample_rate, quiet[i]);
+            (saved, damaged, id, kernel)
+        });
+        let stereo = stereo(ctx.state);
+        let ready = (0..2).all(|i| {
+            let (_, _, id, kernel) = wanted[i];
+            self.amps[i].convolver.can_select(id, kernel, quiet[i])
+        });
+        if ready || !(stereo || self.paired) {
+            for (i, (saved, _, id, kernel)) in wanted.into_iter().enumerate() {
+                self.amps[i].select(id, kernel, saved, ctx.sample_rate, quiet[i]);
+            }
+            self.paired = stereo;
+        }
+        let mut playback = [0; 4];
+        for (i, (_, damaged, id, kernel)) in wanted.into_iter().enumerate() {
             let convolver = &self.amps[i].convolver;
             let waiting = id != 0 && id != convolver.playing() && kernel.is_none();
             playback[i] = convolver.playing();

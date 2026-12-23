@@ -309,7 +309,7 @@ test('a current session restores both boost and input EQ setups', () => {
     parameters: { ...b, input: 3, cab: false },
     state: {
       compareSide: 'b', compareOther: a,
-      irLeft: [], irRight: [], irLeftTrim: 0, irRightTrim: 0, irLinked: true,
+      irLeft: [], irRight: [], irLeftTrim: 0, irRightTrim: 0, irLinked: true, irStereo: false,
     },
   });
 

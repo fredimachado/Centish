@@ -194,6 +194,17 @@ impl Convolver {
         self.from != self.to
     }
 
+    /// Whether [`select`](Self::select) with the same arguments would leave
+    /// response `id` playing, or being faded to.
+    pub fn can_select(&self, id: u32, kernel: Option<&[f32]>, jump: bool) -> bool {
+        let fits = |kernel: &[f32]| {
+            kernel.len() >= self.block
+                && kernel.len() <= self.slots[0].kernel.len()
+                && (kernel.len() - self.block).is_multiple_of(self.bins())
+        };
+        id == self.playing() || (jump || !self.fading()) && (id == 0 || kernel.is_some_and(fits))
+    }
+
     /// Changes to response `id` (0: the built-in cabinet), at once with `jump`,
     /// else by a crossfade. Without its kernel, or during another crossfade,
     /// the one playing stays: ask again next block. Copies the kernel, so that
@@ -218,20 +229,16 @@ impl Convolver {
             }
             return;
         }
-        if self.fading() {
+        if !self.can_select(id, kernel, jump) {
             return;
         }
         let next = if id == 0 {
             Source::BuiltIn
         } else {
-            let free = usize::from(self.to == Source::Slot(0));
-            let Some(kernel) = kernel.filter(|kernel| {
-                kernel.len() >= self.block
-                    && kernel.len() <= self.slots[free].kernel.len()
-                    && (kernel.len() - self.block).is_multiple_of(self.bins())
-            }) else {
+            let Some(kernel) = kernel else {
                 return;
             };
+            let free = usize::from(self.to == Source::Slot(0));
             let slot = &mut self.slots[free];
             slot.id = id;
             slot.gain = Gain::new(gain);
@@ -462,6 +469,35 @@ mod tests {
             convolver.select(5, kernel.as_deref(), 0, true);
             assert_eq!(convolver.playing(), 0);
         }
+    }
+
+    #[test]
+    fn can_select_says_what_select_does() {
+        let kernel = |seed| Partitioner::new(BLOCK).kernel(&response(500, seed));
+        let (a, b) = (kernel(1), kernel(2));
+        // The long one of whole blocks, one more than fit.
+        let (short, long) = (vec![0.; 5], vec![0.; BLOCK + 4 * 2 * (BLOCK + 1)]);
+        let mut said = [0; 2];
+        for fading in [false, true] {
+            for jump in [false, true] {
+                for id in [0, 1, 2, 3] {
+                    for kernel in [None, Some(&b), Some(&short), Some(&long)] {
+                        let mut convolver = Convolver::default();
+                        convolver.prepare(48_000., 500, BLOCK);
+                        convolver.select(1, Some(&a), 0, true);
+                        if fading {
+                            convolver.select(2, Some(&b), 0, false);
+                        }
+                        let kernel = kernel.map(Vec::as_slice);
+                        let can = convolver.can_select(id, kernel, jump);
+                        convolver.select(id, kernel, 0, jump);
+                        assert_eq!(can, convolver.playing() == id);
+                        said[usize::from(can)] += 1;
+                    }
+                }
+            }
+        }
+        assert!(said[0] > 10 && said[1] > 10, "{said:?}");
     }
 
     #[test]

@@ -236,6 +236,9 @@ export default defineSoundorConfig({
       irRightTrim: { type: 'int16', default: 0, audio: true },
       // Both voices play irLeft at irLeftTrim; the right's stay stored.
       irLinked: { type: 'boolean', default: true, audio: true },
+      // Unlinked, the two are the channels of one file: they change together, both
+      // at irLeftTrim.
+      irStereo: { type: 'boolean', default: false, audio: true },
     },
     // The front panel of the preamp the amp is modelled on, then Centish's own.
     // The defaults are the settings matched to the reference recording.
