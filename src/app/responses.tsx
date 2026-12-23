@@ -230,6 +230,7 @@ const s = StyleSheet.create({
   link: { fontSize: 10, letterSpacing: 0 },
   level: { width: 56, gap: 0 },
   value: { fontSize: 10 },
-  slider: { height: 11 },
+  // The ring of the focus would cover the value, at its usual distance.
+  slider: { height: 11, outlineOffset: 0 },
   thumb: { height: 10 },
 });
