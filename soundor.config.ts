@@ -4,6 +4,11 @@ import { webRuntime } from '@soundor/web-runtime';
 
 import { factoryPresets, neutralInputEq } from './factory-presets';
 import manifest from './package.json' with { type: 'json' };
+import { pinOnLinux } from './tools/linux-pin';
+
+// Linux only: a host can crash on quit without this (tools/linux-pin.ts says
+// why). Soundor's builder evaluates this config in the process that links.
+pinOnLinux(process.platform, process.env);
 
 const dial = (label: string, value = 5) => ({
   type: 'float32', label, min: 0, max: 10, step: 0.1, default: value,
