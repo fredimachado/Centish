@@ -560,7 +560,9 @@ export function follow(): () => void {
   let following = true;
   see(look());
   heard = undefined;
-  hear(streams.irPlayback.get());
+  // Kept from before the editor opened, damage may be that of a response since replaced.
+  const kept = streams.irPlayback.get();
+  if (kept && !((kept[2]! | kept[3]!) & DAMAGED)) hear(kept);
   // Once for all that a transaction changes, when it is over.
   const sync = () => {
     if (due) return;

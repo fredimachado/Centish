@@ -1177,6 +1177,25 @@ test('selection_never_claims_unconfirmed_playback', async () => {
   expect(status()).toBe('Not heard: CAB is off.');
 });
 
+test('damage heard before the editor opened is not said of the response there is now', async () => {
+  const rows: [Parameters<typeof play>, string][] = [
+    [[0, 0, broken, broken], 'Waiting for audio.'],
+    [[11, 0, 0, broken], 'Waiting for audio.'],
+    // Nor is a healthy session, in a host that is stopped, any less sure than it was.
+    [[11, 11, 0, 0], ''],
+  ];
+  for (const [kept, opened] of rows) {
+    await restore(linked(a, 10));
+    await play(...kept);
+    const editor = await render(<App />);
+    await both();
+    expect([name(), status()]).toEqual(['Amber', opened]);
+    await play(11);
+    expect(status()).toBe('');
+    await editor.unmount();
+  }
+});
+
 test('a report that says the same again reads no response', async () => {
   await render(<App />);
   await both();
