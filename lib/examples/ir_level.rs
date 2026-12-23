@@ -821,14 +821,16 @@ mod tests {
                     error(di, capture, *trim, &settings, &built_in)
                 });
                 println!("{}", Summary::line(&id, &errors));
+                // A silent render has no level: its error is NaN.
+                assert!(errors.iter().all(|x| x.is_finite()), "{id}: {errors:?}");
                 let summary = Summary::of(&errors).expect("generated responses");
                 (id, summary.median)
             })
             .collect();
-        let far: Vec<_> = medians.iter().filter(|(_, x)| x.abs() > 2.5).collect();
+        // Asked of every median, so that NaN fails.
         assert!(
-            far.is_empty(),
-            "over 2.5 dB from the built-in cabinet: {far:?}"
+            medians.iter().all(|(_, x)| x.abs() <= 2.5),
+            "over 2.5 dB from the built-in cabinet: {medians:?}"
         );
     }
 }
