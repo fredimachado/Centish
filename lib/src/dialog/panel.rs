@@ -5,7 +5,8 @@
 //!   [`Choice`] with it, which has the main thread cancel the panel;
 //! - the plugin goes away: [`Kept`], in the controller's `LocalStore`, is
 //!   dropped on the control thread and cancels it there and then, as the main
-//!   thread may never get to anything asked of it later.
+//!   thread may never get to anything asked of it later;
+//! - it vanished without an answer: the next request, in [`open`], ends it.
 use soundor::prelude::*;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -183,8 +184,11 @@ fn open<P: Panel>(
     {
         return Err(OPEN_ALREADY.into());
     }
-    // One that is still closing, or went without an answer.
-    kept.0 = None;
+    // One that is still closing, or went without an answer: nobody is to wait
+    // for that any longer, nor to get it late.
+    if let Some(last) = kept.0.take() {
+        last.request.finish(Err(BROKE_OFF.into()));
+    }
     let request = Arc::new(Request {
         result: Mutex::new(PanelResult::Pending(None)),
         closed: AtomicBool::new(false),
@@ -462,13 +466,20 @@ mod tests {
         screen.panel(1).answer(OK, Some("Cab.wav"));
         assert_eq!(poll(&mut asked), Poll::Ready(Ok(Some("Cab.wav".into()))));
 
-        // One that went without a word does not keep the next from opening.
-        let gone = opened(&controller);
-        screen.panel(2).0.visible.store(false, Relaxed);
-        let mut asked = opened(&controller);
-        screen.panel(3).answer(CANCEL, None);
-        assert_eq!(poll(&mut asked), Poll::Ready(Ok(None)));
-        drop(gone);
+        // One that went without a word does not keep the next from opening, and
+        // is waited for no longer, whether its answer never comes or comes late.
+        for (index, late) in [(2, false), (4, true)] {
+            let mut gone = opened(&controller);
+            screen.panel(index).0.visible.store(false, Relaxed);
+            let mut asked = opened(&controller);
+            if late {
+                screen.panel(index).answer(OK, Some("late.wav"));
+            }
+            assert_eq!(poll(&mut gone), Poll::Ready(error(BROKE_OFF)), "{late}");
+            assert!(poll(&mut asked).is_pending());
+            screen.panel(index + 1).answer(CANCEL, None);
+            assert_eq!(poll(&mut asked), Poll::Ready(Ok(None)));
+        }
 
         // None opens: not the main thread, or not any more.
         let ctx = controller.async_context();
