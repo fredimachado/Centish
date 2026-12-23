@@ -349,12 +349,61 @@ let trims: Readonly<Record<IrSide, RangeParameter>> = { left: trimOf('left'), ri
 export const getTrim = (side: IrSide) => sides(readCabinets())[side].kind === 'response' ? trims[side] : null;
 
 /** What a browser has and the plugin's runtime does not. */
-interface Page {
-  createElement(tag: 'input'): {
-    type: string; accept: string; click(): void;
-    readonly files: ArrayLike<{ name: string; arrayBuffer(): Promise<ArrayBuffer> }>;
-    addEventListener(type: 'change' | 'cancel', listener: () => void): void;
-  };
+interface File { readonly name: string; readonly size: number; arrayBuffer(): Promise<ArrayBuffer> }
+interface FileInput {
+  type: string; accept: string; hidden: boolean;
+  readonly files: ArrayLike<File> | null;
+  click(): void;
+  remove(): void;
+  addEventListener(type: 'change' | 'cancel', listener: () => void): void;
+  removeEventListener(type: 'change' | 'cancel', listener: () => void): void;
+}
+interface Page { createElement(tag: 'input'): FileInput; readonly body: { append(input: FileInput): void } }
+
+type Pick =
+  | { kind: 'cancelled' }
+  | { kind: 'selected'; file: File }
+  | { kind: 'failed'; message: string };
+
+/** Ends the choosing of the last file window as cancelled. The window itself is the browser's to close. */
+let endPick = () => {};
+
+/**
+ * Opens the browser's file window, which it allows only within the player's own
+ * click: nothing may be waited for before this. Some browsers tell nothing when
+ * the window is closed, so this may last until the next one is asked for.
+ */
+function pickWav(owner: Owner): Promise<Pick> {
+  endPick();
+  loading = { kind: 'webChoosing', owner };
+  return new Promise(resolve => {
+    const { document } = globalThis as unknown as { document: Page };
+    const input = document.createElement('input');
+    const end = (pick: Pick) => {
+      input.removeEventListener('change', change);
+      input.removeEventListener('cancel', cancel);
+      input.remove();
+      resolve(pick);
+    };
+    const cancel = () => end({ kind: 'cancelled' });
+    const change = () => {
+      const file = input.files?.[0];
+      end(file ? { kind: 'selected', file } : { kind: 'cancelled' });
+    };
+    endPick = cancel;
+    input.type = 'file';
+    input.accept = '.wav,audio/wav';
+    input.hidden = true;
+    input.addEventListener('change', change);
+    input.addEventListener('cancel', cancel);
+    document.body.append(input);
+    try {
+      input.click();
+    } catch (error) {
+      console.warn('Centish: the file window did not open', error);
+      end({ kind: 'failed', message: 'The browser did not open its file window.' });
+    }
+  });
 }
 
 const nothing: IrResult = {
@@ -362,20 +411,36 @@ const nothing: IrResult = {
   trim: 0, truncated: false, clamped: false, error: '',
 };
 
+/** As the native side's own limit, which it tells of in the same words (lib/src/ir.rs). */
+const MAX_FILE = 16 * 1024 * 1024;
+/** Milliseconds for reading and decoding a chosen file. */
+const READING = 30_000;
+
 async function chooseInBrowser(owner: Owner): Promise<IrResult> {
-  loading = { kind: 'webChoosing', owner };
-  const input = (globalThis as unknown as { document: Page }).document.createElement('input');
-  input.type = 'file';
-  input.accept = '.wav,audio/wav';
-  const file = await new Promise<ArrayLike<{ name: string; arrayBuffer(): Promise<ArrayBuffer> }>[number] | undefined>(
-    resolve => {
-      input.addEventListener('change', () => resolve(input.files[0]));
-      input.addEventListener('cancel', () => resolve(undefined));
-      input.click();
-    });
-  if (!file) return nothing;
+  const pick = await pickWav(owner);
+  if (pick.kind === 'cancelled') return nothing;
+  if (pick.kind === 'failed') return { ...nothing, error: pick.message };
+  const { file } = pick;
+  // Before any of it is in memory.
+  if (file.size > MAX_FILE) return { ...nothing, error: 'This file is too large for an impulse response.' };
   if (owns(owner)) loading = { kind: 'webLoading', owner };
-  return loadIr(owner.side, owner.linked, file.name.replace(/\.wav$/i, ''), new Uint8Array(await file.arrayBuffer()));
+  const read = async () => {
+    const wav = new Uint8Array(await file.arrayBuffer());
+    if (wav.length !== file.size) throw new Error('The file changed while it was read');
+    return timer === undefined ? nothing : loadIr(owner.side, owner.linked, file.name.replace(/\.wav$/i, ''), wav);
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<IrResult>(resolve => {
+    timer = setTimeout(() => {
+      timer = undefined;
+      resolve({ ...nothing, error: 'The file took too long to load.' });
+    }, READING);
+  });
+  try {
+    return await Promise.race([read(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function chooseOnDesktop(owner: Owner): Promise<IrResult> {
@@ -520,6 +585,7 @@ export function follow(): () => void {
     following = false;
     cancelTrim();
     invalidateLoad();
+    endPick();
     unanswered.clear();
     notices = silence;
     stops.forEach(stop => stop());

@@ -17,13 +17,138 @@ const steady = Float32Array.from({ length: 48_000 }, (_, i) => 0.1 * Math.sin(2 
 const needsWebAudio = (browserName: string) =>
   test.skip(browserName === 'webkit' && process.platform === 'win32', 'No Web Audio in this WebKit');
 
-async function choose(page: Page, name: string, buffer: Buffer) {
+// Playwright's Firefox tells the page that the window was closed as soon as it has
+// opened, and then of the file. A player's Firefox tells one or the other.
+test.beforeEach(async ({ page, browserName }) => {
+  if (browserName !== 'firefox') return;
+  await page.addInitScript(() => {
+    window.addEventListener('cancel', event => { if (event.isTrusted) event.stopImmediatePropagation(); }, true);
+  });
+});
+
+const load = (page: Page) => page.getByRole('button', { name: 'Load IR', exact: true });
+/** The strip's file inputs in the document: the page has others of its own. */
+const inputs = (page: Page) => page.locator('input[type=file][accept=".wav,audio/wav"]');
+
+async function openWindow(page: Page) {
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Load IR', exact: true }).click();
-  await (await chooser).setFiles({ name, mimeType: 'audio/wav', buffer });
+  await load(page).click();
+  return chooser;
+}
+async function choose(page: Page, name: string, buffer: Buffer) {
+  await (await openWindow(page)).setFiles({ name, mimeType: 'audio/wav', buffer });
 }
 const peak = async (page: Page) =>
   Number(await page.getByRole('progressbar', { name: 'Output peak', exact: true }).getAttribute('aria-valuenow'));
+
+const click = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.exp(-i / 40));
+
+test('picker_opens_in_the_user_action', async ({ page }) => {
+  await page.addInitScript(() => {
+    const click = HTMLInputElement.prototype.click;
+    HTMLInputElement.prototype.click = function () {
+      // Only while the browser tells of the player's own click is there such an event.
+      const { event } = window;
+      Object.assign(window, { opened: {
+        by: event?.isTrusted ? event.type : 'nothing of the player',
+        allowed: navigator.userActivation.isActive,
+        attached: this.isConnected,
+        seen: this.checkVisibility(),
+      } });
+      click.call(this);
+    };
+  });
+  await page.goto('./');
+  await choose(page, 'Click.wav', wav(48_000, click));
+  await expect(page.getByText('Click', { exact: true })).toBeVisible();
+  const opened = await page.evaluate(() => (window as unknown as { opened: { by: string } }).opened);
+  expect(opened).toEqual({ by: expect.stringMatching(/^(click|pointerup|mouseup)$/) as unknown, allowed: true, attached: true, seen: false });
+  await expect(inputs(page)).toHaveCount(0);
+
+  // By the keyboard as well.
+  await load(page).focus();
+  const chooser = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  await (await chooser).setFiles({ name: 'Key.wav', mimeType: 'audio/wav', buffer: wav(48_000, click) });
+  await expect(page.getByText('Key', { exact: true })).toBeVisible();
+});
+
+test('picker_releases_superseded_inputs', async ({ page }) => {
+  await page.goto('./');
+  const line = (text: string) => expect(page.getByText(text, { exact: true })).toBeVisible();
+  // However a window ends, nothing of it stays and the next one loads.
+  const nextLoads = async (name: string) => {
+    await expect(load(page)).toBeEnabled();
+    const chooser = await openWindow(page);
+    await expect(inputs(page)).toHaveCount(1);
+    await chooser.setFiles({ name: `${name}.wav`, mimeType: 'audio/wav', buffer: wav(48_000, click) });
+    await line(name);
+    await expect(inputs(page)).toHaveCount(0);
+  };
+  for (const type of ['cancel', 'change']) {
+    await openWindow(page);
+    await inputs(page).dispatchEvent(type);
+    await expect(inputs(page)).toHaveCount(0);
+    await nextLoads(`After ${type}`);
+  }
+
+  // The browser tells nothing of the first window. What it may still say is nobody's.
+  const first = await openWindow(page);
+  const forgotten = await first.element().evaluateHandle(input => input as HTMLInputElement);
+  await nextLoads('After silence');
+  await forgotten.evaluate(input => {
+    const files = new DataTransfer();
+    files.items.add(new File(['late'], 'Late.wav'));
+    input.files = files.files;
+    input.dispatchEvent(new Event('change'));
+  });
+  await line('After silence');
+
+  // The browser opens none, without a word or with one.
+  await page.evaluate(() => {
+    const click = HTMLInputElement.prototype.click;
+    const answers = [() => {}, () => { throw new DOMException('no', 'NotAllowedError'); }];
+    HTMLInputElement.prototype.click = function () { (answers.shift() ?? click).call(this); };
+  });
+  await load(page).click();
+  await expect(inputs(page)).toHaveCount(1);
+  await load(page).click();
+  await line('The browser did not open its file window.');
+  await nextLoads('After a refusal');
+
+  // The same file again is another load.
+  await page.getByRole('button', { name: 'Use built-in cabinet', exact: true }).click();
+  await line('Built-in cabinet');
+  await nextLoads('After a refusal');
+});
+
+test('browser_rejects_without_reading_oversize', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.addInitScript(() => {
+    const read = File.prototype.arrayBuffer;
+    const names: string[] = [];
+    Object.assign(window, { read: names });
+    File.prototype.arrayBuffer = function () { names.push(this.name); return read.call(this); };
+  });
+  await page.goto('./');
+  // A response, and then a chunk that no reader knows, up to the size wanted.
+  const sized = (size: number) => {
+    const response = wav(48_000, click);
+    const padding = Buffer.alloc(size - response.length);
+    padding.write('JUNK', 0);
+    padding.writeUInt32LE(padding.length - 8, 4);
+    const file = Buffer.concat([response, padding]);
+    file.writeUInt32LE(size - 8, 4);
+    return file;
+  };
+  const limit = 16 * 1024 * 1024;
+  await choose(page, 'Over.wav', sized(limit + 1));
+  await expect(page.getByText('This file is too large for an impulse response.', { exact: true })).toBeVisible();
+  await choose(page, 'Limit.wav', sized(limit));
+  // Soundor hands the plugin a file byte by byte: 9 to 16 s for this one.
+  await expect(page.getByText('Limit', { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(await page.evaluate(() => (window as unknown as { read: string[] }).read)).toEqual(['Limit.wav']);
+});
 
 test('a response is picked, played, undone and recalled after a reload', async ({ page }) => {
   test.setTimeout(90_000);
@@ -60,7 +185,6 @@ test('a stereo file is a pair or a left channel, and a refused or overtaken file
   await page.goto('./');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const line = (text: string) => expect(page.getByText(text, { exact: true })).toBeVisible();
-  const click = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.exp(-i / 40));
   const thud = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.sin(i / 20) * Math.exp(-i / 400));
 
   await choose(page, 'Pair.wav', wav(48_000, click, thud));
