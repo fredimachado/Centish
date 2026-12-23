@@ -521,3 +521,66 @@ test('the editor shows the responses, links, clears and undoes, and A/B and pres
   const document = parse(await plugin.host.getState());
   expect(document.state).toMatchObject({ irLeft: long, irRight: [], irLinked: false });
 }, 30_000);
+
+test('a level is heard while it moves, saved once at the end, and goes with the editor and before a render', async () => {
+  const plugin = await launchPlugin();
+  const twin = await launchHost();
+  const level = plugin.getByRole('adjustable', { name: 'IR level', exact: true });
+  await expect(plugin.getByText('Built-in cabinet', { exact: true })).toBeVisible();
+  expect(await level.isVisible()).toBe(false);
+  const before = await session(plugin.host, { irLeft: long });
+  const after = await session(plugin.host, { irLeft: long, irLeftTrim: -360 });
+  // Of 100 ms, less than a preview lasts by itself: the editor has to say it again.
+  const loudness = async (host: Vst3Host) =>
+    20 * Math.log10(rms((await first(host, 4800))[0]!));
+  const steady = async (state: PluginState) => {
+    await twin.setState(state);
+    for (let i = 0; i < 10; i += 1) await first(twin, 4800);
+    return loudness(twin);
+  };
+  const [loud, quiet] = [await steady(before), await steady(after)];
+  expect(loud - quiet).toBeGreaterThan(20);
+  const heard = (wanted: number) => expect.poll(() => loudness(plugin.host), { interval: 50 }).toBeCloseTo(wanted, 1);
+  const trim = async () => parse(await plugin.host.getState()).state['irLeftTrim'];
+
+  /** Holds the control at its lowest. */
+  const drag = async () => {
+    await expect(level).toBeVisible();
+    const box = await level.getBounds();
+    const y = box.y + box.height / 2;
+    await plugin.pointer.move(box.x + box.width / 2, y);
+    await plugin.pointer.down();
+    for (let x = 0.4; x > -0.2; x -= 0.1) await plugin.pointer.move(box.x + x * box.width, y);
+    await heard(quiet);
+    expect(await trim()).toBe(0);
+  };
+  await plugin.host.setState(before);
+  await drag();
+  await plugin.pointer.up();
+  await expect.poll(trim).toBe(-360);
+  await heard(quiet);
+  const undo = plugin.getByRole('button', { name: 'Undo', exact: true });
+  await undo.click();
+  await expect.poll(trim).toBe(0);
+  await heard(loud);
+  await expect(undo).not.toBeEnabled();
+
+  // The editor goes in a drag, and nobody ends the preview: it ends by itself.
+  await drag();
+  await plugin.host.closeEditor();
+  const rest = [];
+  for (let i = 0; i < 8; i += 1) rest.push(await loudness(plugin.host));
+  for (const value of rest.slice(5)) expect(value).toBeCloseTo(loud, 1);
+  expect(await trim()).toBe(0);
+
+  // Rendered at once instead, there is nothing of it from the first sample.
+  await plugin.openEditor();
+  await drag();
+  await plugin.host.closeEditor();
+  const render = async (host: Vst3Host) => {
+    await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'offline' });
+    return first(host);
+  };
+  await twin.setState(before);
+  expect(await render(plugin.host)).toEqual(await render(twin));
+}, 60_000);
