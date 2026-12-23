@@ -1,4 +1,5 @@
 import { readSnapshot } from '@soundor/core/state';
+import type { Vst3Plugin } from '@soundor/driver/vst3';
 import type { PluginState, Vst3Host } from '@soundor/vst3-host';
 import { launchHost, launchPlugin, rms, sine } from '@soundor/vitest-e2e';
 import { expect, test } from 'vitest';
@@ -60,6 +61,18 @@ const session = async (host: Vst3Host, state: Cabinets) =>
 
 /** One changed sample, and the id of the whole response. */
 const damaged = (words: number[]) => words.map((word, i) => i === 500 ? (word ^ 1) >>> 0 : word);
+
+/** Presses a button of the strip, or the switch that links and unlinks. */
+const press = (plugin: Vst3Plugin, action: string) => (/ink cabinets$/.test(action)
+  ? plugin.getByRole('togglebutton', { name: 'Link cabinets', exact: true })
+  : plugin.getByRole('button', { name: action, exact: true })).click();
+
+/** Presses L or R in the strip: the input below it has two of the same name. */
+async function show(plugin: Vst3Plugin, side: 'L' | 'R') {
+  const sides = plugin.getByRole('radiogroup', { name: 'Cabinet side', exact: true });
+  const { width, height } = await sides.getBounds();
+  await sides.click({ position: { x: width * (side === 'L' ? 0.25 : 0.75), y: height / 2 } });
+}
 
 const first = async (host: Vst3Host, frames = input.length) =>
   (await host.process({ inputs: [[input.subarray(0, frames)]] })).outputs[0]!;
@@ -440,7 +453,8 @@ test('maximum project round trips', async () => {
   // An editor has to take it too.
   const plugin = await launchPlugin();
   await plugin.host.setState(saved);
-  await expect(plugin.getByText('n'.repeat(120), { exact: true })).toBeVisible();
+  // Too long for the strip, it is whole for a screen reader.
+  await expect(plugin.getByRole('text', { name: `Left cabinet: ${'n'.repeat(120)}`, exact: true })).toBeVisible();
   expect(parse(await plugin.host.getState())).toEqual(document);
 }, 30_000);
 
@@ -474,7 +488,7 @@ test('each action of the editor leaves whole cabinets, is heard, and is one step
     await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
     const old = await play();
 
-    await button(action).click();
+    await press(plugin, action);
     await expect.poll(cabinets).toMatchObject(after);
     const heard = await play();
     for (const side of [0, 1]) expect(off(heard[side]!, wanted[side]!), action).toBeLessThan(1e-3);
@@ -509,8 +523,8 @@ test('the editor shows the responses, links, clears and undoes, and A/B and pres
   await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
   expect(await play()).toEqual(loaded);
 
-  await button('Unlink cabinets').click();
-  await button('Cabinet side: left').click();
+  await press(plugin, 'Unlink cabinets');
+  await show(plugin, 'R');
   // The right side starts as the left's copy.
   await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
   await button('Use built-in cabinet').click();
@@ -597,3 +611,110 @@ test('a level is heard while it moves, saved once at the end, and goes with the 
   await twin.setState(before);
   expect(await render(plugin.host)).toEqual(await render(twin));
 }, 60_000);
+
+test('the strip says of the real processing which response is not heard, and why', async () => {
+  const plugin = await launchPlugin();
+  const { host } = plugin;
+  await host.parameter('Double').set(1);
+  const status = async () => (await plugin.driver.getTree()).nodes
+    .map(node => String(node.accessibility?.['name'] ?? '')).find(name => name.startsWith('Cabinet status: '))?.slice(16) ?? '';
+  const says = (wanted: string, playing = true) => expect.poll(async () => {
+    // Long enough for a fade, at each look.
+    if (playing) await first(host, 4800);
+    return status();
+  }).toBe(wanted);
+  const restore = async (cabinets: Cabinets) => host.setState(await session(host, { ...none, ...cabinets }));
+  const apart = { irLeft: long, irRight: other, irLinked: false };
+  await says('');
+  await restore({ irLeft: long });
+  await says('Waiting for audio.', false);
+  await says('');
+  await restore({ irLeft: damaged(long) });
+  await says('Damaged, the built-in plays.');
+  await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
+  await restore({ ...apart, irRight: damaged(other) });
+  await says('Right: Damaged, the built-in plays.');
+  await restore({ ...apart, irStereo: true });
+  await says('Stereo, one level.');
+  await host.parameter('Double').set(0);
+  await says('Stereo, one level. Right not heard: Double is off.');
+  await host.parameter('Cab').set(0);
+  await says('Stereo, one level. Not heard: CAB is off.');
+}, 60_000);
+
+test('strip_fits_supported_sizes', async () => {
+  const plugin = await launchPlugin({ scale: 1 });
+  const { host } = plugin;
+  type Box = { x: number; y: number; width: number; height: number };
+  // Every box is drawn on whole pixels, so that an edge may be one of them off.
+  let pixel = 1;
+  const inside = (a: Box, b: Box) => a.x >= b.x - pixel && a.y >= b.y - pixel
+    && a.x + a.width <= b.x + b.width + pixel && a.y + a.height <= b.y + b.height + pixel;
+  const apart = (a: Box, b: Box) => a.x + a.width <= b.x + pixel || b.x + b.width <= a.x + pixel
+    || a.y + a.height <= b.y + pixel || b.y + b.height <= a.y + pixel;
+  /** Every text and control of the strip, by what it says. */
+  const strip = async () => {
+    const { nodes } = await plugin.driver.getTree();
+    const under = (node: (typeof nodes)[number], role: string): (typeof nodes)[number] | undefined => {
+      const parent = nodes.find(({ ref }) => ref.id === node.parent);
+      return parent && (parent.accessibility?.['role'] === role ? parent : under(parent, role));
+    };
+    const title = nodes.find(node => node.text === 'STUDIO PREAMP')!;
+    const whole = nodes.find(node => node.ref.id === title.parent)!;
+    const within = (id: string): typeof nodes => nodes.filter(node => node.parent === id)
+      .flatMap(node => [node, ...within(node.ref.id)]);
+    return { whole: whole.bounds!, nodes: within(whole.ref.id), under };
+  };
+  const names = {
+    letters: 'W'.repeat(120), words: 'Größter Lautsprecher 4×12, 30 cm off axis, '.repeat(3).slice(0, 100), 'no spaces': 'キャビネット'.repeat(6), short: 'V30',
+  };
+  const sides = { irLinked: false, irLeftTrim: -360, irRightTrim: -360 };
+  for (const [width, height] of [[900, 576], [1200, 768], [2100, 1344], [3600, 2304]] as const) {
+    await host.resizeEditor(width, height);
+    pixel = 1200 / width + 0.01;
+    for (const [kind, name] of Object.entries(names)) {
+      const response_ = pack(name, response(4800, 5));
+      for (const [what, cabinets, [cab, double]] of [
+        ['built-in', none, [1, 0]],
+        ['linked', { ...none, irLeft: response_, irLeftTrim: -360 }, [1, 1]],
+        ['pair', { ...sides, irLeft: response_, irRight: response_, irStereo: true }, [1, 0]],
+        ['damaged', { ...sides, irStereo: false, irLeft: long, irRight: damaged(response_) }, [0, 1]],
+      ] as const) {
+        // The other names are no other for these.
+        if (kind !== 'letters' && (what === 'built-in' || what === 'damaged')) continue;
+        const why = `${width} ${kind} ${what}`;
+        await host.setState(await session(host, cabinets));
+        await host.parameter('Cab').set(cab);
+        await host.parameter('Double').set(double);
+        await first(host, 4800);
+        if (!cabinets.irLinked) await show(plugin, 'R');
+        const whole = `${cabinets.irLinked ? 'Both cabinets' : 'Right cabinet'}: ${what === 'built-in' ? 'Built-in cabinet' : name}`;
+        await expect(plugin.getByRole('text', { name: whole, exact: true })).toBeVisible();
+        expect(await plugin.getByRole('adjustable', { name: 'IR level', exact: true }).count(), why).toBe(what === 'built-in' ? 0 : 1);
+        const { whole: box, nodes, under } = await strip();
+        expect(box.height, why).toBeLessThanOrEqual(66);
+        const controls = nodes.filter(({ accessibility }) =>
+          ['button', 'togglebutton', 'adjustable', 'radiogroup'].includes(String(accessibility?.['role'])));
+        const texts = nodes.filter(node => node.type === 'Text' && node.text
+          && !['button', 'togglebutton', 'radiogroup'].some(role => under(node, role)) && node.visible);
+        const all = [...controls, ...texts, ...nodes.filter(node => node.type === 'Image' && node.parent === texts[0]!.parent)];
+        for (const node of all) {
+          expect(inside(node.bounds!, box), `${why}: ${node.text ?? node.accessibility?.['name']}`).toBe(true);
+          for (const other_ of all) {
+            if (node !== other_) expect(apart(node.bounds!, other_.bounds!), `${why}: ${JSON.stringify([node, other_])}`).toBe(true);
+          }
+        }
+        // Each label in its button.
+        for (const role of ['button', 'radio']) for (const label of nodes.filter(node => node.type === 'Text' && under(node, role))) {
+          expect(inside(label.bounds!, under(label, role)!.bounds!), `${why}: ${label.text}`).toBe(true);
+        }
+        // A name is there whole, or shows that it goes on.
+        const text = nodes.find(node => node.accessibility?.['name'] === whole)!.text!;
+        if (what !== 'built-in') {
+          expect(text, why).toMatch(kind === 'short' ? /^V30$/ : /^.{4,}….{4,}$/);
+          expect(name.startsWith(text.split('…')[0]!) && name.endsWith(text.split('…').at(-1)!), why).toBe(true);
+        }
+      }
+    }
+  }
+}, 180_000);

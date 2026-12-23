@@ -1,11 +1,14 @@
 import {
-  act, advanceTime, fireEvent, mockNative, render, screen, testHost, testParameters, testPresets, testState, userEvent,
+  act, advanceTime, fireEvent, mockNative, publishStream, render, screen, testHost, testParameters, testPresets, testState,
+  testView, userEvent, within,
 } from '@soundor/testing-library/react';
 import { history } from 'soundor:history';
 import type { IrResult, IrSide } from 'soundor:native';
 import { parameters } from 'soundor:parameters';
 import { presets } from 'soundor:presets';
 import { state } from 'soundor:state';
+import { focusedNode } from 'soundor:ui';
+import { Profiler } from 'react';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { App } from '../app';
 import { copyCompare, switchCompare } from '../compare';
@@ -138,12 +141,20 @@ async function ask(side: IrSide = 'left') {
     fail: () => act(async () => { request.reject(new Error('C:\\private\\path')); await done; }),
   };
 }
-/** What the strip says of the side it shows. */
-const line = () => {
-  type Node = ReturnType<typeof screen.getByLabelText>;
-  const text = (node: Node): string => node.text + node.kids.map(text).join('');
-  return text(screen.getByLabelText('Impulse response'));
-};
+type Node = ReturnType<typeof screen.getByLabelText>;
+const text = (node: Node | null): string => node ? node.text + node.kids.map(text).join('') : '';
+/** The name in the strip, of the side it shows. */
+const name = () => text(screen.getByLabelText(/^(Both|Left|Right) cabinets?: /));
+/** The small line under it: empty for nothing worth saying. */
+const status = () => text(screen.queryByLabelText(/^Cabinet status: /));
+/** What the strip tells of a file, or the name when there is nothing: apart from what is heard, with no audio here. */
+const line = () => status().replace(/^[LR]: /, '').replace(/ ?Waiting for audio\.| ?R not heard: Double is off\./g, '') || name();
+/** Presses L or R on the strip. */
+const show = (side: IrSide) => userEvent.setup().click(
+  within(screen.getByRole('radiogroup', { name: 'Cabinet side' })).getByRole('radio', { name: side === 'left' ? 'L' : 'R' }));
+/** A button, or the switch that links and unlinks. */
+const control = (name: string) => /ink cabinets$/.test(name)
+  ? screen.getByRole('togglebutton', { name: 'Link cabinets' }) : screen.getByRole('button', { name, exact: true });
 const steps = () => {
   const labels = [];
   while (history.canUndo()) {
@@ -154,6 +165,7 @@ const steps = () => {
   return labels;
 };
 const changed = 'The file was not loaded: the cabinets changed meanwhile.';
+const waiting = 'Waiting for the file…';
 const overtaken = 'The earlier file was not loaded: you asked for another one.';
 
 test('only_the_latest_load_can_commit', async () => {
@@ -191,7 +203,8 @@ test('only_the_latest_load_can_commit', async () => {
   for (const end of [refused('This file is too large.'), null, cancelled]) {
     [older, newer] = [await ask(), await ask()];
     await (end ? older.answer(end) : older.fail());
-    expect(line()).toBe('Combo');
+    expect(line()).toBe(waiting);
+    expect(name()).toBe('Combo');
     await newer.answer(mono(d, 40, { truncated: true }));
     expect(session()).toEqual(linked(d, 40));
     expect(line()).toBe('Cut to its first 200 ms.');
@@ -291,10 +304,11 @@ test('discarded_selection_is_explained', async () => {
   await request.answer(mono(c, 30));
   expect(session()).toEqual(apart(a, 10, [], 0));
   expect(line()).toBe(changed);
-  // It is about the left side, and goes with the next change of it.
-  await user.click(screen.getByRole('button', { name: 'Cabinet side: left' }));
-  expect(line()).toBe('Built-in cabinet');
-  await user.click(screen.getByRole('button', { name: 'Cabinet side: right' }));
+  // It is about the left side, which the right one says too, and goes with the next change of it.
+  await show('right');
+  expect(name()).toBe('Built-in cabinet');
+  expect(status()).toMatch(`L: ${changed}`);
+  await show('left');
   expect(line()).toBe(changed);
   await act(() => { history.undo(); });
   expect(line()).toBe('Amber');
@@ -318,9 +332,9 @@ test('discarded_selection_is_explained', async () => {
   // Said while the newer one is under way, and still when that is cancelled; gone when it lands.
   for (const [end, said] of [[cancelled, overtaken], [mono(d, 40), 'Dark 4']] as const) {
     const [older, newer] = [await ask(), await ask()];
-    expect(line()).toBe('Amber');
+    expect(line()).toBe(waiting);
     await older.answer(mono(c, 30));
-    expect(line()).toBe(overtaken);
+    expect(line()).toBe(`${overtaken} ${waiting}`);
     await newer.answer(end);
     expect(line()).toBe(said);
   }
@@ -347,14 +361,14 @@ test('capture_commits_as_one_step', async () => {
     [apart(a, 10, b, 20), 'left', leftOnly, apart(c, 30, b, 20), channel],
     [apart(a, 10, b, 20), 'right', leftOnly, apart(a, 10, c, 30), channel],
     [none, 'left', mono(c, 120, { clamped: true }), linked(c, 120),
-      'Turned up fully: may still be quieter than the built-in.'],
+      'Level at its limit, may sound quiet.'],
     [none, 'left', mono(c, -360, { clamped: true }), linked(c, -360),
-      'Turned down fully: may still be louder than the built-in.'],
+      'Level at its limit, may sound loud.'],
     [apart(a, 10, b, 20), 'right', { ...leftOnly, truncated: true, trim: 120, clamped: true }, apart(a, 10, c, 120),
-      `Cut to its first 200 ms. ${channel} Turned up fully: may still be quieter than the built-in.`],
+      `Cut to its first 200 ms. ${channel} Level at its limit, may sound quiet.`],
   ] as const) {
     await restore(before);
-    if (side === 'right') await userEvent.setup().click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+    if (side === 'right') await show('right');
     const request = await ask(side);
     expect(request).toMatchObject({ side, linked: before.irLinked });
     await request.answer(result);
@@ -368,7 +382,7 @@ test('capture_commits_as_one_step', async () => {
     await act(() => { history.redo(); });
     expect(session()).toEqual(after);
     expect(history.canRedo()).toBe(false);
-    if (side === 'right') await userEvent.setup().click(screen.getByRole('button', { name: 'Cabinet side: right' }));
+    if (side === 'right') await show('left');
   }
 });
 
@@ -437,7 +451,7 @@ test('ir_actions_follow_pending_knobs', async () => {
   const user = userEvent.setup();
   const dial = screen.getByRole('adjustable', { name: 'Lead Drive', exact: true });
   const both = () => ({ ...session(), drive: parameters.leadDrive.get() });
-  const press = (name: string) => () => user.click(screen.getByRole('button', { name, exact: true }));
+  const press = (name: string) => () => user.click(control(name));
   for (const turn of [
     () => user.wheel(dial, { deltaY: -1 }),
     () => { dial.focus(); return user.keyboard('{ArrowUp}'); },
@@ -511,7 +525,7 @@ test('refusal_preserves_the_session', async () => {
   onTestFinished(() => { warn.mockRestore(); });
   for (const before of [linked(a, 10), apart(b, 20, a, 10), pair(b, a, -35)]) {
     await restore(before);
-    if (!before.irLinked) await userEvent.setup().click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+    if (!before.irLinked) await show('right');
     // An undone step, to see that Redo is kept as well.
     parameters.treble.set(9, { history: true });
     history.undo();
@@ -537,7 +551,7 @@ test('refusal_preserves_the_session', async () => {
     }
     // The audio was told of nothing.
     expect(told()).toEqual([]);
-    if (!before.irLinked) await userEvent.setup().click(screen.getByRole('button', { name: 'Cabinet side: right' }));
+    if (!before.irLinked) await show('left');
   }
 
   // What was said goes with the player's next action.
@@ -705,11 +719,11 @@ test('the level is one plain control for what is shown', async () => {
   expect(screen.queryByRole('adjustable', { name: 'IR level' })).toBeNull();
   await restore(apart(a, -35, b, 20));
   expect(level().accessibility.value).toMatchObject({ min: -36, max: 12, now: -3.5, text: '-3.5 dB' });
-  await user.click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+  await show('right');
   expect(level().accessibility.value?.text).toBe('2.0 dB');
   await restore(apart(a, -35, [], 0));
   expect(screen.queryByRole('adjustable', { name: 'IR level' })).toBeNull();
-  await user.click(screen.getByRole('button', { name: 'Cabinet side: right' }));
+  await show('left');
 
   // By the mouse, over its whole length and past its ends.
   const { release } = await drag(50, 25, -50);
@@ -928,7 +942,7 @@ test('a level of the other side comes after the first', async () => {
   const wheel = () => user.wheel(level(), { deltaY: -1 });
   await restore(apart(a, 10, b, 20));
   await wheel();
-  await user.click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+  await show('right');
   await wheel();
   await advanceTime(300);
   expect(state.irLeftTrim.get()).toBeGreaterThan(10);
@@ -1007,7 +1021,7 @@ test('wheel_and_arrows_share_gesture_order', async () => {
     ] as const) {
       await restore(before);
       await turn();
-      await user.click(screen.getByRole('button', { name: press, exact: true }));
+      await user.click(control(press));
       const after = session();
       await advanceTime(300);
       expect(session()).toEqual(after);
@@ -1029,7 +1043,7 @@ test('wheel_and_arrows_share_gesture_order', async () => {
 
   // The one side's level is kept when the other's response goes.
   await restore(apart(a, 10, b, 20));
-  await user.click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+  await show('right');
   await wheel();
   await act(() => ir.clear('left'));
   expect(session()).toMatchObject({ irLeft: [], irRight: b });
@@ -1051,4 +1065,387 @@ test('trim_does_not_rebuild_kernels', async () => {
   await act(() => { history.undo(); });
   await settle();
   expect(told()).toEqual([]);
+});
+
+// The strip: which cabinet is chosen, and on a line of its own what there is to
+// say of it, above all when it is not the one that is heard.
+
+/** What the processing says it plays, as `irPlayback` has it. */
+const [fading, unready, broken] = [1, 2, 4];
+const play = (left: number, right = left, leftFlags = 0, rightFlags = leftFlags) =>
+  act(() => publishStream('irPlayback', Uint32Array.of(left, right, leftFlags, rightFlags)));
+const spokenName = () => screen.getByLabelText(/^(Both|Left|Right) cabinets?: /).accessibility.label;
+const focused = () => {
+  const node = focusedNode();
+  const group = node?.parent?.accessibility;
+  return node && `${group?.role === 'radiogroup' ? group.label : node.accessibility.role} ${node.accessibility.label}`;
+};
+const both = () => act(() => testParameters.set('double', true));
+
+test('selection_never_claims_unconfirmed_playback', async () => {
+  await render(<App />);
+  await both();
+  const [silent, last, first] = ['Waiting for audio.', 'The last one still plays.', 'The built-in still plays.'];
+  const damaged = 'Damaged, the built-in plays.';
+  expect([name(), status()]).toEqual(['Built-in cabinet', '']);
+  // What is chosen, what the processing says, and what that makes of the left and of the right side.
+  const rows: [Session, Parameters<typeof play> | null, string, string][] = [
+    [linked(a, 10), null, silent, silent],
+    [linked(a, 10), [11], '', ''],
+    [linked(a, 10), [0, 0, unready], first, first],
+    [linked(a, 10), [12, 12, unready], last, last],
+    // Between the state and the audio, no flag says so yet.
+    [linked(a, 10), [12], last, last],
+    [linked(a, 10), [11, 11, fading], 'Fading in.', 'Fading in.'],
+    [linked(a, 10), [11, 12], last, last],
+    [linked(a, 10), [0, 0, broken], damaged, damaged],
+    // The built-in cabinet has yet to take its place.
+    [linked(a, 10), [12, 12, broken], last, last],
+    [none, [11], last, last],
+    [none, [0], '', ''],
+    [apart(a, 10, b, 20), [11, 12], '', ''],
+    [apart(a, 10, b, 20), [12, 11], `L: ${last}`, `R: ${last}`],
+    [apart(a, 10, b, 20), [11, 0, 0, unready], `R: ${first}`, `R: ${first}`],
+    [apart(a, 10, b, 20), [0, 12, broken, 0], `L: ${damaged}`, `L: ${damaged}`],
+    [apart(a, 10, [], 0), [11, 0], '', ''],
+    // One of a pair waits, and neither is heard.
+    [pair(a, b, 10), [0, 0, 0, unready], `L: ${first}`, `R: ${first}`],
+    [pair(a, b, 10), [11, 12], 'Stereo, one level.', 'Stereo, one level.'],
+  ];
+  for (const [cabinets, playback, left, right] of rows) {
+    // Another session's word is none about this one.
+    await restore(linked(d, 0));
+    await play(14);
+    await restore(cabinets);
+    if (playback) await play(...playback);
+    for (const [side, said] of [['left', left], ['right', right]] as const) {
+      if (!cabinets.irLinked) await show(side);
+      expect(status(), JSON.stringify([cabinets.irLinked, playback, side])).toBe(said);
+      expect(name()).toBe(ir.irName(side === 'left' || cabinets.irLinked ? cabinets.irLeft : cabinets.irRight) ?? 'Built-in cabinet');
+    }
+    if (!cabinets.irLinked) await show('left');
+  }
+
+  // The same id, and other samples: what was said of the whole one is not said of its damaged copy.
+  await restore(linked(a, 10));
+  await play(11);
+  expect(status()).toBe('');
+  await restore(linked([...a.slice(0, -1), 99], 10));
+  expect(status()).toBe(silent);
+  await play(0, 0, broken);
+  expect([name(), status()]).toEqual(['Amber', damaged]);
+  // Nor is what was said of the damaged one said of what replaces it.
+  await restore(linked(b, 10));
+  expect(status()).toBe(silent);
+  await play(12);
+  expect(status()).toBe('');
+  // A level is no other response.
+  await act(() => { const level = ir.getTrim('left')!; level.beginGesture(); level.set(-5); level.endGesture(); });
+  expect(status()).toBe('');
+
+  // Not heard at all, whatever the processing has ready: by CAB neither, by Double the right one.
+  await restore(apart(a, 10, b, 20));
+  await play(11, 0, 0, broken);
+  await act(() => testParameters.set('double', false));
+  for (const side of ['left', 'right'] as const) {
+    await show(side);
+    expect(status()).toBe('R: Damaged. R not heard: Double is off.');
+  }
+  await act(() => testParameters.set('cab', false));
+  expect(status()).toBe('R: Damaged. Not heard: CAB is off.');
+  await restore(apart(a, 10, c, 20));
+  expect(status()).toBe('Not heard: CAB is off.');
+});
+
+test('name_and_status_are_independent', async () => {
+  await render(<App />);
+  await both();
+  const long = 'Größe キャビ'.repeat(7);
+  const whole = words(long, 21);
+  const noDialog = 'No file dialog could be opened. Install zenity or an XDG desktop portal.';
+  const limit = 'Level at its limit, may sound quiet.';
+  // What an answer to Load for a side says beside its name, whatever is heard.
+  const rows: [IrResult | null, string][] = [
+    [refused(noDialog), noDialog],
+    [refused('The file dialog may not be available. Try again.'), 'The file dialog may not be available. Try again.'],
+    [refused('The file dialog did not tell which file was chosen. Try again.'), 'The file dialog did not tell which file was chosen. Try again.'],
+    [null, 'The file could not be loaded.'],
+    [cancelled, ''],
+    [mono(whole, 10), ''],
+    [mono(whole, 10, { truncated: true }), 'Cut to its first 200 ms.'],
+    [mono(whole, 120, { truncated: true, clamped: true }), `Cut to its first 200 ms. ${limit}`],
+    [mono(whole, 120, { truncated: true, clamped: true, stereo: true, right: Uint32Array.from(whole) }),
+      `Cut to its first 200 ms. Left channel only: sides not linked. ${limit}`],
+  ];
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => { warn.mockRestore(); });
+  for (const side of ['left', 'right'] as const) {
+    const [letter, word] = side === 'left' ? ['L', 'Left'] : ['R', 'Right'];
+    for (const [answer, said] of rows) for (const [id, flags] of [[21, 0], [0, unready], [0, broken]] as const) {
+      await restore(apart(whole, 10, whole, 10));
+      const request = await ask(side);
+      await (answer ? request.answer(answer) : request.fail());
+      await play(id, id, flags);
+      const audio = !flags ? '' : flags === broken ? 'Damaged, the built-in plays.' : 'The built-in still plays.';
+      for (const shown of ['left', 'right'] as const) {
+        await show(shown);
+        expect(name()).toBe(long);
+        expect(spokenName()).toBe(`${shown === 'left' ? 'Left' : 'Right'} cabinet: ${long}`);
+        // A side that has nothing to say leaves the line to the other.
+        const lines = shown === side || !audio
+          ? [said, audio].filter(Boolean).join(' ') && `${letter}: ${[said, audio].filter(Boolean).join(' ')}`
+          : `${shown === 'left' ? 'L' : 'R'}: ${audio}`;
+        expect(status()).toBe(lines);
+        // In whole words for whoever does not see the switch.
+        if (lines && shown === side) {
+          expect(screen.getByLabelText(/^Cabinet status: /).accessibility.label)
+            .toBe(`Cabinet status: ${word}${lines.slice(1)}`);
+        }
+      }
+    }
+  }
+
+  // Linked, it is about both. The name stays while a file is waited for, in a browser once one is chosen.
+  await restore(linked(whole, 10));
+  await play(21);
+  let request = await ask();
+  expect([name(), spokenName(), status()]).toEqual([long, `Both cabinets: ${long}`, waiting]);
+  await request.answer(cancelled);
+  expect(status()).toBe('');
+  // Whatever overtakes the request ends the waiting.
+  request = await ask();
+  await act(() => ir.link(false));
+  await play(21);
+  expect(status()).toBe('');
+  await request.answer(mono(b, 20));
+  expect(status()).toBe(`L: ${changed}`);
+  // The side it was for is the left's no more.
+  request = await ask('right');
+  await act(() => ir.link(true));
+  await play(21);
+  await request.answer(mono(b, 20));
+  expect([name(), status()]).toEqual([long, changed]);
+});
+
+test('both_cabinets_are_reachable', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+  await both();
+  /** Tab from the mode of the graphic EQ, on to the CAB switch. */
+  const stops = async () => {
+    await act(() => screen.getByRole('radio', { name: /^In$/, checked: true }).focus());
+    const found: string[] = [];
+    while (focused() !== 'togglebutton Cab') {
+      await user.tab();
+      found.push(focused()!);
+      expect(found.length).toBeLessThan(20);
+    }
+    return found.slice(found.findIndex(stop => /cabinet|IR|^Cabinet side/.test(stop)), -1);
+  };
+  const tabTo = async (stop: string) => {
+    while (focused() !== stop) await user.tab();
+  };
+  const [clear, load, level, link] =
+    ['button Use built-in cabinet', 'button Load IR', 'adjustable IR level', 'togglebutton Link cabinets'];
+  expect(await stops()).toEqual([load, link]);
+  expect(await stops()).toEqual([load, link]);
+
+  await tabTo(load);
+  await user.keyboard('{Enter}');
+  expect(requests.at(-1)).toMatchObject({ side: 'left', linked: true });
+  await act(async () => { requests.at(-1)!.resolve(mono(a, 10)); });
+  expect(session()).toEqual(linked(a, 10));
+  expect(focused()).toBe(load);
+  expect(await stops()).toEqual([clear, load, level, link]);
+
+  // Apart: each side by the arrows, and what is done is done to that side.
+  await tabTo(link);
+  await user.keyboard(' ');
+  expect(session()).toEqual(apart(a, 10, a, 10));
+  expect(focused()).toBe(link);
+  expect(await stops()).toEqual(['Cabinet side L', clear, load, level, link]);
+  await tabTo('Cabinet side L');
+  await user.keyboard('{ArrowRight}');
+  expect(focused()).toBe('Cabinet side R');
+  expect(await stops()).toEqual(['Cabinet side R', clear, load, level, link]);
+  await tabTo(load);
+  await user.keyboard('{Enter}');
+  expect(requests.at(-1)).toMatchObject({ side: 'right', linked: false });
+  await act(async () => { requests.at(-1)!.resolve(mono(b, 20)); });
+  expect(session()).toEqual(apart(a, 10, b, 20));
+  // Both names, without going there.
+  expect(screen.getByRole('radio', { name: 'L', checked: false }).accessibility.hint).toBe('Left cabinet: Amber');
+  expect(screen.getByRole('radio', { name: 'R', checked: true }).accessibility.hint).toBe('Right cabinet: Bright');
+  // The right one is there to be changed with Double off as well.
+  await act(() => testParameters.set('double', false));
+  await tabTo(level);
+  await user.keyboard('{Delete}');
+  expect(session()).toEqual(apart(a, 10, b, 0));
+  await tabTo(clear);
+  await user.keyboard('{Enter}');
+  expect(session()).toEqual(apart(a, 10, [], 0));
+  expect(focused()).toBe(load);
+
+  // A pair has one level, from either side.
+  await restore(pair(a, b, -35));
+  for (const arrow of ['{ArrowLeft}', '{ArrowRight}']) {
+    await tabTo(arrow === '{ArrowLeft}' ? 'Cabinet side R' : 'Cabinet side L');
+    await user.keyboard(arrow);
+    expect(await stops()).toHaveLength(5);
+    await tabTo(level);
+    expect(focusedNode()!.accessibility).toMatchObject({ value: { text: '-3.5 dB' }, hint: 'Both cabinets. Delete for 0 dB.' });
+  }
+});
+
+test('trim_is_accessible_only_for_a_response', async () => {
+  clock();
+  await render(<App />);
+  const user = userEvent.setup();
+  const there = () => screen.queryByRole('adjustable', { name: 'IR level' });
+  expect(there()).toBeNull();
+  for (const [cabinets, side, text, hint] of [
+    [linked(a, -35), 'left', '-3.5 dB', 'Both cabinets'],
+    [apart(a, -35, b, 20), 'left', '-3.5 dB', 'Left cabinet'],
+    [apart(a, -35, b, 20), 'right', '2.0 dB', 'Right cabinet'],
+    [pair(a, b, 120), 'right', '12.0 dB', 'Both cabinets'],
+    // Out of range, it plays as 0.
+    [linked(a, 3000), 'left', '0.0 dB', 'Both cabinets'],
+  ] as const) {
+    await restore(cabinets);
+    if (!cabinets.irLinked) await show(side);
+    expect(there()!.accessibility).toMatchObject({ value: { min: -36, max: 12, text }, hint: `${hint}. Delete for 0 dB.` });
+  }
+  await restore(apart(a, 10, [], 0));
+  await show('left');
+  expect(there()).not.toBeNull();
+  await show('right');
+  expect(there()).toBeNull();
+
+  // By the keys to its ends and to 0 dB, and back by Escape with the focus where it was.
+  await restore(linked(a, -35));
+  await act(() => level().focus());
+  for (const [key, trim] of [['{Home}', -360], ['{End}', 120], ['{Backspace}', 0]] as const) {
+    await user.keyboard(key);
+    await advanceTime(300);
+    expect(state.irLeftTrim.get()).toBe(trim);
+  }
+  await user.keyboard('{ArrowUp}{Escape}');
+  await advanceTime(300);
+  expect(state.irLeftTrim.get()).toBe(0);
+  expect(focused()).toBe('adjustable IR level');
+});
+
+test('the focus stays on the strip when its control goes', async () => {
+  await render(<App />);
+  const user = userEvent.setup();
+  const undo = '{Control>}z{/Control}';
+  const focus = (role: 'button' | 'adjustable' | 'radio', name: string) => act(() => {
+    (role === 'radio' ? within(screen.getByRole('radiogroup', { name: 'Cabinet side' })) : screen)
+      .getByRole(role, { name, exact: true }).focus();
+  });
+  const load = 'button Load IR';
+  for (const [why, before, leave, left] of [
+    ['clear', none, async () => {
+      await restore(linked(a, 10));
+      await focus('button', 'Use built-in cabinet');
+      await user.keyboard('{Enter}');
+    }, load],
+    ['undo of a load', none, async () => {
+      await (await ask()).answer(mono(a, 10));
+      await focus('adjustable', 'IR level');
+      await user.keyboard(undo);
+    }, load],
+    ['undo of an unlink', linked(a, 10), async () => {
+      await act(() => ir.link(false));
+      await focus('radio', 'L');
+      await user.keyboard(undo);
+    }, load],
+    ['a restore', apart(a, 10, b, 20), async () => {
+      await focus('radio', 'L');
+      await restore(none);
+    }, load],
+    // Not taken from anything else, nor from a control that stays.
+    ['clear, with the focus elsewhere', none, async () => {
+      await restore(linked(a, 10));
+      await act(() => screen.getByRole('button', { name: 'Reset' }).focus());
+      await act(() => ir.clear('left'));
+    }, 'button Reset'],
+    ['cancel', none, async () => {
+      const request = await ask();
+      await focus('button', 'Load IR');
+      await request.answer(cancelled);
+    }, load],
+    ['another response', linked(b, 0), async () => {
+      await restore(linked(a, 10));
+      await focus('adjustable', 'IR level');
+      await restore(linked(b, 0));
+    }, 'adjustable IR level'],
+  ] as const) {
+    await restore(before);
+    await leave();
+    expect(session(), why).toEqual(why === 'cancel' ? none : why === 'a restore' ? none : before);
+    expect(focused(), why).toBe(left);
+  }
+});
+
+test('announcements_follow_transitions', async () => {
+  clock();
+  let renders = 0;
+  await render(<Profiler id="editor" onRender={() => { renders += 1; }}><App /></Profiler>);
+  await both();
+  const spoken = () => testView.announcements().map(({ message }) => message);
+  let before = spoken().length;
+  /** What was said since, once everything has settled, and nothing more after that. */
+  const said = async () => {
+    await advanceTime(1000);
+    const now = spoken().slice(before);
+    before = spoken().length;
+    await advanceTime(5000);
+    expect(spoken()).toHaveLength(before);
+    return now;
+  };
+  expect(await said()).toEqual([]);
+
+  // A file: the wait for it, then its name once it plays, and none of the moments between.
+  const request = await ask();
+  expect(await said()).toEqual([waiting]);
+  await request.answer(mono(a, 10, { truncated: true }));
+  await play(0, 0, unready);
+  await advanceTime(20);
+  await play(11, 11, fading);
+  await advanceTime(20);
+  await play(11);
+  expect(await said()).toEqual(['Both cabinets: Amber. Cut to its first 200 ms.']);
+
+  // Every block says the same again: nobody is told, and nothing is drawn.
+  renders = 0;
+  for (let i = 0; i < 100; i++) await play(11);
+  expect(renders).toBe(0);
+  expect(await said()).toEqual([]);
+
+  // What lasts is said once, however often the processing repeats it.
+  await restore(linked(b, 10));
+  for (let i = 0; i < 100; i++) { await play(11, 11, unready); await advanceTime(16); }
+  expect(await said()).toEqual(['Both cabinets: Bright. The last one still plays.']);
+  await restore(linked(c, 10));
+  for (let i = 0; i < 100; i++) { await play(0, 0, broken); await advanceTime(16); }
+  expect(await said()).toEqual(['Both cabinets: Combo. Damaged, the built-in plays.']);
+  await play(13);
+  expect(await said()).toEqual([]);
+
+  // A refusal alone: the name is what it was. The other side by its name.
+  await (await ask()).answer(refused('This is not a file.'));
+  expect(await said()).toEqual(['This is not a file.']);
+  await act(() => ir.link(false));
+  await play(13);
+  await said();
+  await show('right');
+  expect(await said()).toEqual(['Right cabinet: Combo.']);
+  await act(() => testParameters.set('double', false));
+  expect(await said()).toEqual(['Right not heard: Double is off.']);
+  // Off and on again at once is as it was.
+  await act(() => testParameters.set('cab', false));
+  await advanceTime(20);
+  await act(() => testParameters.set('cab', true));
+  expect(await said()).toEqual([]);
 });

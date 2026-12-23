@@ -1,7 +1,7 @@
 import { parsers, type RangeParameter } from '@soundor/components';
 import { history } from 'soundor:history';
 import { environment, getHostState, subscribeHostState } from 'soundor:host';
-import { chooseIr, loadIr, previewIrTrim, syncIrs, type IrResult, type IrSide } from 'soundor:native';
+import { chooseIr, loadIr, previewIrTrim, streams, syncIrs, type IrResult, type IrSide } from 'soundor:native';
 import { state } from 'soundor:state';
 import { closeGestures, track } from './gestures';
 
@@ -10,13 +10,13 @@ import { closeGestures, track } from './gestures';
 // fields, so that none is left over from what was there before.
 
 /** An impulse response as lib/src/ir.rs packs it. */
-type Response = { words: readonly number[]; id: number; name: string };
+export type Response = { words: readonly number[]; id: number; name: string };
 /** `trim` is in tenths of a dB. */
-type Cabinet =
+export type Cabinet =
   | { kind: 'builtIn' }
   | { kind: 'response'; response: Response; trim: number };
 
-type Cabinets =
+export type Cabinets =
   | { kind: 'linked'; left: Cabinet }
   | { kind: 'independent'; left: Cabinet; right: Cabinet }
   /** The channels of one file, at one level. */
@@ -60,7 +60,7 @@ function cabinet(words: readonly number[], trim: number): Cabinet {
 }
 
 /** What the state's fields amount to, in any combination an older or damaged session has. */
-function readCabinets(): Cabinets {
+export function readCabinets(): Cabinets {
   const shared = state.irLeftTrim.get();
   const left = cabinet(state.irLeft.get(), shared);
   if (state.irLinked.get()) return { kind: 'linked', left };
@@ -81,6 +81,34 @@ function sides(value: Cabinets): Record<IrSide, Cabinet> {
       right: { kind: 'response', response: value.right, trim: value.trim },
     };
   }
+}
+
+/** What is heard of a side, next to what the state holds for it. */
+export type Playback =
+  /** The processing has said nothing of these cabinets yet. */
+  | { kind: 'unconfirmed' }
+  /** Another cabinet is still heard: the response with the id `playing`, or the built-in one for 0. */
+  | { kind: 'pending'; playing: number }
+  | { kind: 'fading'; destination: number }
+  | { kind: 'ready' }
+  /** The built-in cabinet plays in place of a damaged response. */
+  | { kind: 'damaged' };
+
+/** The flags of `irPlayback`, as soundor.config.ts has them. */
+const FADING = 1;
+const DAMAGED = 4;
+
+/** `playback` is what `irPlayback` said of these cabinets, or undefined while it has not. */
+export function playbackFor(side: IrSide, cabinets: Cabinets, playback: Uint32Array | undefined): Playback {
+  if (playback?.length !== 4) return { kind: 'unconfirmed' };
+  const [playing, flags] = side === 'left' ? [playback[0]!, playback[2]!] : [playback[1]!, playback[3]!];
+  const cabinet = sides(cabinets)[side];
+  // The damaged one's own id is never heard: the built-in cabinet's is.
+  const damaged = (flags & DAMAGED) !== 0;
+  const wanted = damaged || cabinet.kind === 'builtIn' ? 0 : cabinet.response.id;
+  if (playing !== wanted) return { kind: 'pending', playing };
+  if (damaged) return { kind: 'damaged' };
+  return flags & FADING ? { kind: 'fading', destination: playing } : { kind: 'ready' };
 }
 
 /** Run inside a History transaction. */
@@ -118,14 +146,17 @@ function tell(next: Partial<Notices>) {
 }
 
 export const getNotices = () => notices;
-/** Tells of what is here and not in the state: the notices and a trim being changed. */
+/**
+ * Tells of what is here and not in the state: the notices, a file being waited
+ * for, what is heard, and a trim being changed.
+ */
 export function subscribe(reader: () => void) {
   readers.add(reader);
   return () => { readers.delete(reader); };
 }
 
 /** One request for a file, as it was made: only the object itself is the request. */
-type Owner = { side: IrSide; linked: boolean };
+export type Owner = { side: IrSide; linked: boolean };
 type Import =
   | { kind: 'idle' }
   | { kind: 'desktopBusy'; owner: Owner }
@@ -143,9 +174,15 @@ const unanswered = new Set<Owner>();
 /** Replaces what is said of the sides `owner` is about. */
 const say = ({ side, linked }: Owner, text: string) => tell({ ...(linked && silence), [side]: text });
 
-function invalidateLoad(): void {
-  loading = idle;
+function setLoading(next: Import): void {
+  if (loading === next) return;
+  loading = next;
+  wakeReaders();
 }
+const invalidateLoad = () => setLoading(idle);
+
+/** The request whose file is waited for. That a browser's dialog is open is not known to be true. */
+export const getAwaited = () => loading.kind === 'desktopBusy' || loading.kind === 'webLoading' ? loading.owner : null;
 
 const look = () => [
   state.irLeft.get(), state.irRight.get(), state.irLeftTrim.get(), state.irRightTrim.get(),
@@ -171,6 +208,26 @@ function reconcile() {
   cancelTrim();
   invalidateLoad();
   tell(silence);
+}
+
+// What the processing says it plays is about the responses it had then. Kept
+// with them, it is no word about another one: not about one of the same id
+// either, as a damaged copy of a response has.
+
+const responses = () => [state.irLeft.get(), state.irRight.get(), state.irLinked.get()] as const;
+let heard: { playback: Uint32Array; of: ReturnType<typeof responses> } | undefined;
+
+/** What `irPlayback` last said, if it was of the responses there are now. The same object until it says something else. */
+export const getPlayback = () =>
+  heard && responses().every((value, i) => same(value, heard!.of[i])) ? heard.playback : undefined;
+
+function hear(playback: Uint32Array | undefined) {
+  if (!playback) return;
+  const before = getPlayback();
+  const news = !before || before.length !== playback.length || before.some((value, i) => value !== playback[i]);
+  heard = { playback: news ? playback : before, of: responses() };
+  // Of every block it plays, the processing says the same again.
+  if (news) wakeReaders();
 }
 
 const owns = (owner: Owner) => {
@@ -363,7 +420,7 @@ const nothing: IrResult = {
 };
 
 async function chooseInBrowser(owner: Owner): Promise<IrResult> {
-  loading = { kind: 'webChoosing', owner };
+  setLoading({ kind: 'webChoosing', owner });
   const input = (globalThis as unknown as { document: Page }).document.createElement('input');
   input.type = 'file';
   input.accept = '.wav,audio/wav';
@@ -374,12 +431,12 @@ async function chooseInBrowser(owner: Owner): Promise<IrResult> {
       input.click();
     });
   if (!file) return nothing;
-  if (owns(owner)) loading = { kind: 'webLoading', owner };
+  if (owns(owner)) setLoading({ kind: 'webLoading', owner });
   return loadIr(owner.side, owner.linked, file.name.replace(/\.wav$/i, ''), new Uint8Array(await file.arrayBuffer()));
 }
 
 function chooseOnDesktop(owner: Owner): Promise<IrResult> {
-  loading = { kind: 'desktopBusy', owner };
+  setLoading({ kind: 'desktopBusy', owner });
   return chooseIr(owner.side, owner.linked);
 }
 
@@ -399,9 +456,7 @@ function withFile({ side, linked }: Owner, { state: first, right, stereo, trim }
 const remarks = ({ linked }: Owner, { truncated, stereo, clamped, trim }: IrResult) => [
   truncated && 'Cut to its first 200 ms.',
   stereo && !linked && 'Left channel only: sides not linked.',
-  clamped && (trim > 0
-    ? 'Turned up fully: may still be quieter than the built-in.'
-    : 'Turned down fully: may still be louder than the built-in.'),
+  clamped && `Level at its limit, may sound ${trim > 0 ? 'quiet' : 'loud'}.`,
 ].filter(Boolean).join(' ');
 
 /** Says why a file the player chose is not loaded, without a word over what a newer request has to say. */
@@ -491,6 +546,8 @@ export function follow(): () => void {
   let due = false;
   let following = true;
   seen = look();
+  heard = undefined;
+  hear(streams.irPlayback.get());
   // Once for all that a transaction changes, when it is over.
   const sync = () => {
     if (due) return;
@@ -508,6 +565,7 @@ export function follow(): () => void {
     ...[state.irLeftTrim, state.irRightTrim].map(field => field.subscribe(changed)),
     ...[state.irLinked, state.irStereo].map(field => field.subscribe(changed)),
     state.onRestored(changed),
+    streams.irPlayback.subscribe(hear),
     // Told of every move of the transport too.
     subscribeHostState(host => {
       if (host.sampleRate === rate) return;
