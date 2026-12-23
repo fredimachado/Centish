@@ -20,7 +20,7 @@ mod processor;
 mod triode;
 
 pub use controller::PluginController;
-pub use ir::Ir;
+pub use ir::{Capture, Ir};
 pub use processor::PluginProcessor;
 
 const INPUT_PAIRS: [(&str, &str); 11] = [

@@ -25,13 +25,17 @@ const RATES: [f64; 6] = [44_100., 48_000., 88_200., 96_000., 176_400., 192_000.]
 pub static PREPARED: RateSet = RateSet::new();
 
 const MAX_RATE: u32 = 192_000;
-const MAX_SAMPLES: usize = 38_400;
 const FORMAT: u32 = 1;
 const HEADER: usize = 4;
 const MAX_NAME: usize = 120;
 /// `IR_WORDS` in soundor.config.ts.
 #[cfg(test)]
-const MAX_WORDS: usize = HEADER + MAX_NAME / 4 + MAX_SAMPLES;
+const MAX_WORDS: usize = HEADER + MAX_NAME / 4 + limit(MAX_RATE);
+
+/// The most samples a response at `rate` has.
+const fn limit(rate: u32) -> usize {
+    (rate as f64 * SECONDS) as usize
+}
 
 /// One mono response at the rate it was recorded at.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +45,19 @@ pub struct Ir {
     pub samples: Vec<f32>,
     /// The file held more than [`SECONDS`]. Not saved.
     pub truncated: bool,
+}
+
+/// What a WAV file holds for the cabinets.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Capture {
+    Mono(Ir),
+    /// The channels as recorded: what one is behind the other is kept.
+    Stereo {
+        left: Ir,
+        right: Ir,
+    },
+    /// The left channel of a stereo file, read for one cabinet.
+    LeftOnly(Ir),
 }
 
 /// The last eight different rates it was given, from any thread, without a wait.
@@ -144,18 +161,22 @@ impl Encoding {
     }
 }
 
-/// A mono WAV file's samples, still encoded. Reads what real response packs
-/// hold: unknown chunks anywhere, odd ones padded, and data that ends in part
-/// of a sample, which is ignored.
+/// A WAV file's samples, still encoded. Reads what real response packs hold:
+/// unknown chunks anywhere, odd ones padded, and data that ends in part of a
+/// frame, which is ignored.
 struct Wav<'a> {
     rate: u32,
     encoding: Encoding,
+    channels: usize,
     data: &'a [u8],
 }
 
 impl<'a> Wav<'a> {
     fn read(file: &'a [u8]) -> Result<Self, String> {
         const UNREADABLE: &str = "This is not a readable WAV file.";
+        if file.len() > MAX_FILE {
+            return Err("This file is too large for an impulse response.".into());
+        }
         if file.get(..4) != Some(b"RIFF") || file.get(8..12) != Some(b"WAVE") {
             return Err(UNREADABLE.into());
         }
@@ -167,10 +188,11 @@ impl<'a> Wav<'a> {
             match &header[..4] {
                 b"fmt " => format = Some(Self::format(chunk)?),
                 b"data" => {
-                    let (rate, encoding) = format.ok_or(UNREADABLE)?;
+                    let (rate, encoding, channels) = format.ok_or(UNREADABLE)?;
                     return Ok(Self {
                         rate,
                         encoding,
+                        channels,
                         data: chunk,
                     });
                 }
@@ -181,22 +203,25 @@ impl<'a> Wav<'a> {
         Err(UNREADABLE.into())
     }
 
-    fn format(chunk: &[u8]) -> Result<(u32, Encoding), String> {
+    /// The rate, the encoding and how many channels.
+    fn format(chunk: &[u8]) -> Result<(u32, Encoding, usize), String> {
+        /// What follows the format's code in an extensible format's sub-format.
+        const SUBTYPE: [u8; 14] = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71];
         let short = |at: usize| {
             let bytes = chunk.get(at..at + 2)?;
             Some(u16::from_le_bytes([bytes[0], bytes[1]]))
         };
         let unsupported = || "This WAV format is not supported.".to_owned();
         let field = |at| short(at).ok_or_else(unsupported);
-        // An extensible format says what it holds in its sub-format's first bytes.
         let code = match field(0)? {
-            0xFFFE => field(24)?,
+            0xFFFE if chunk.get(26..40) == Some(&SUBTYPE) => field(24)?,
+            0xFFFE => return Err(unsupported()),
             code => code,
         };
-        let (channels, align, bits) = (field(2)?, field(12)?, field(14)?);
+        let (channels, align, bits) = (usize::from(field(2)?), field(12)?, field(14)?);
         let rate = u32::from(field(4)?) | u32::from(field(6)?) << 16;
-        if channels != 1 {
-            return Err("Only mono impulse responses are supported.".into());
+        if !(1..=2).contains(&channels) {
+            return Err("Only mono and stereo impulse responses are supported.".into());
         }
         if !(8_000..=MAX_RATE).contains(&rate) {
             return Err("This file's sample rate is not supported.".into());
@@ -208,10 +233,63 @@ impl<'a> Wav<'a> {
             (3, 64) => Encoding::Float64,
             _ => return Err(unsupported()),
         };
-        if usize::from(align) != encoding.bytes() {
+        if usize::from(align) != channels * encoding.bytes() {
             return Err(unsupported());
         }
-        Ok((rate, encoding))
+        Ok((rate, encoding, channels))
+    }
+
+    /// One channel, cut to [`SECONDS`] and without the zeros at its end.
+    fn response(&self, name: &str, channel: usize) -> Result<Ir, String> {
+        let size = self.encoding.bytes();
+        let frames = self.data.chunks_exact(self.channels * size);
+        let limit = limit(self.rate);
+        let truncated = frames.len() > limit;
+        let mut samples: Vec<f32> = frames
+            .take(limit)
+            .map(|frame| self.encoding.sample(&frame[channel * size..][..size]))
+            .collect();
+        if truncated {
+            // End at zero instead of on a step.
+            let fade = (self.rate as usize / 200).min(samples.len());
+            let start = samples.len() - fade;
+            for (i, x) in samples[start..].iter_mut().enumerate() {
+                *x *= 1. - (i + 1) as f32 / fade as f32;
+            }
+        }
+        while samples.last() == Some(&0.) {
+            samples.pop();
+        }
+        let mut end = name.len().min(MAX_NAME);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let ir = Ir {
+            name: name[..end].to_owned(),
+            rate: self.rate,
+            samples,
+            truncated,
+        };
+        ir.check()?;
+        Ok(ir)
+    }
+}
+
+impl Capture {
+    /// Reads PCM of 8, 16, 24 or 32 bits, or float of 32 or 64, for both
+    /// cabinets when they are `linked`, else for one. A channel that is not
+    /// asked for is not looked at.
+    pub fn from_wav(name: &str, wav: &[u8], linked: bool) -> Result<Self, String> {
+        let wav = Wav::read(wav)?;
+        let left = wav.response(name, 0)?;
+        Ok(if wav.channels == 1 {
+            Self::Mono(left)
+        } else if linked {
+            let right = wav.response(name, 1)?;
+            Self::Stereo { left, right }
+        } else {
+            Self::LeftOnly(left)
+        })
     }
 }
 
@@ -242,46 +320,13 @@ pub fn seconds(words: &[u32]) -> f64 {
 }
 
 impl Ir {
-    /// Reads mono PCM of 8, 16, 24 or 32 bits, or float of 32 or 64.
+    /// Reads a mono file, as [`Capture::from_wav`] does.
     pub fn from_wav(name: &str, wav: &[u8]) -> Result<Self, String> {
-        if wav.len() > MAX_FILE {
-            return Err("This file is too large for an impulse response.".into());
+        let wav = Wav::read(wav)?;
+        if wav.channels != 1 {
+            return Err("Only mono impulse responses are supported.".into());
         }
-        let Wav {
-            rate,
-            encoding,
-            data,
-        } = Wav::read(wav)?;
-        let limit = (f64::from(rate) * SECONDS) as usize;
-        let truncated = data.len() / encoding.bytes() > limit;
-        let mut samples: Vec<f32> = data
-            .chunks_exact(encoding.bytes())
-            .take(limit)
-            .map(|bytes| encoding.sample(bytes))
-            .collect();
-        if truncated {
-            // End at zero instead of on a step.
-            let fade = (rate as usize / 200).min(samples.len());
-            let start = samples.len() - fade;
-            for (i, x) in samples[start..].iter_mut().enumerate() {
-                *x *= 1. - (i + 1) as f32 / fade as f32;
-            }
-        }
-        while samples.last() == Some(&0.) {
-            samples.pop();
-        }
-        let mut end = name.len().min(MAX_NAME);
-        while !name.is_char_boundary(end) {
-            end -= 1;
-        }
-        let ir = Self {
-            name: name[..end].to_owned(),
-            rate,
-            samples,
-            truncated,
-        };
-        ir.check()?;
-        Ok(ir)
+        wav.response(name, 0)
     }
 
     fn check(&self) -> Result<(), String> {
@@ -334,7 +379,7 @@ impl Ir {
             samples: samples.iter().map(|&bits| f32::from_bits(bits)).collect(),
             truncated: false,
         };
-        (ir.samples.len() <= MAX_SAMPLES && ir.check().is_ok() && ir.id() == *id).then_some(ir)
+        (ir.samples.len() <= limit(MAX_RATE) && ir.check().is_ok() && ir.id() == *id).then_some(ir)
     }
 
     /// The response as a filter at `rate`: the samples themselves when that is theirs.
@@ -475,10 +520,10 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    fn wav(rate: u32, bits: u16, float: bool, channels: u16, frames: &[f32]) -> Vec<u8> {
+    fn wav(rate: u32, bits: u16, float: bool, channels: &[&[f32]]) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
         let spec = hound::WavSpec {
-            channels,
+            channels: channels.len() as u16,
             sample_rate: rate,
             bits_per_sample: bits,
             sample_format: if float {
@@ -488,19 +533,56 @@ mod tests {
             },
         };
         let mut writer = hound::WavWriter::new(&mut out, spec).unwrap();
-        for x in frames {
-            for _ in 0..channels {
+        for i in 0..channels[0].len() {
+            for channel in channels {
+                let x = channel[i];
                 if float {
-                    writer.write_sample(*x).unwrap();
+                    writer.write_sample(x).unwrap();
                 } else {
                     let full = (1_i64 << (bits - 1)) as f64;
-                    let x = (f64::from(*x) * full).round().clamp(-full, full - 1.);
+                    let x = (f64::from(x) * full).round().clamp(-full, full - 1.);
                     writer.write_sample(x as i32).unwrap();
                 }
             }
         }
         writer.finalize().unwrap();
         out.into_inner()
+    }
+
+    /// A WAV of these chunks, whether they make sense or not.
+    fn riff(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut out = b"RIFF\0\0\0\0WAVE".to_vec();
+        for (name, body) in chunks {
+            out.extend(*name);
+            out.extend((body.len() as u32).to_le_bytes());
+            out.extend(*body);
+            out.extend(&[0][..body.len() % 2]);
+        }
+        let size = (out.len() - 8) as u32;
+        out[4..8].copy_from_slice(&size.to_le_bytes());
+        out
+    }
+
+    fn format(code: u16, channels: u16, rate: u32, bits: u16) -> Vec<u8> {
+        let align = channels * bits / 8;
+        let second = rate * u32::from(align);
+        let [rate, second] = [rate, second].map(u32::to_le_bytes);
+        let [code, channels, align, bits] = [code, channels, align, bits].map(u16::to_le_bytes);
+        [&code[..], &channels, &rate, &second, &align, &bits].concat()
+    }
+
+    /// The same, said in an extensible format.
+    fn extensible(code: u16, channels: u16, rate: u32, bits: u16) -> Vec<u8> {
+        let mut out = format(0xFFFE, channels, rate, bits);
+        out.extend([22, 0, bits as u8, 0, 0, 0, 0, 0]);
+        out.extend(code.to_le_bytes());
+        // KSDATAFORMAT_SUBTYPE_PCM's and _IEEE_FLOAT's: 0000-0010-8000-00AA00389B71.
+        out.extend(b"\0\0\0\0\x10\0\x80\0\0\xAA\0\x38\x9B\x71");
+        out
+    }
+
+    fn floats(x: &[f32]) -> Vec<u8> {
+        x.iter().flat_map(|x| x.to_le_bytes()).collect()
     }
 
     /// Decaying noise-like taps, different at every index.
@@ -533,7 +615,7 @@ mod tests {
             (32, true, 0.),
         ] {
             for rate in [44_100, 48_000, 96_000, 192_000] {
-                let ir = Ir::from_wav("cab.wav", &wav(rate, bits, float, 1, &x)).unwrap();
+                let ir = Ir::from_wav("cab.wav", &wav(rate, bits, float, &[&x])).unwrap();
                 assert_eq!((ir.rate, ir.truncated), (rate, false));
                 let mut read = ir.samples.clone();
                 read.resize(x.len(), 0.);
@@ -545,7 +627,7 @@ mod tests {
 
     #[test]
     fn skips_chunks_it_does_not_know() {
-        let plain = wav(48_000, 24, false, 1, &response(300));
+        let plain = wav(48_000, 24, false, &[&response(300)]);
         // An odd-sized chunk, with its padding byte, before the format.
         let mut extra = plain[..12].to_vec();
         extra.extend(b"junk\x03\0\0\0abc\0");
@@ -563,7 +645,7 @@ mod tests {
     fn ignores_part_of_a_sample_at_the_end() {
         // As several files of a real pack are: 24-bit data of 3n + 1 bytes.
         let x = response(300);
-        let mut file = wav(48_000, 24, false, 1, &x);
+        let mut file = wav(48_000, 24, false, &[&x]);
         let at = file.windows(4).position(|w| w == b"data").unwrap() + 4;
         file[at..at + 4].copy_from_slice(&901_u32.to_le_bytes());
         file.push(7);
@@ -571,33 +653,233 @@ mod tests {
         assert!(worst(&ir.samples, &x) < 1e-6);
     }
 
-    #[test]
-    fn refuses_what_it_cannot_play_and_never_panics() {
-        let good = wav(48_000, 24, false, 1, &response(300));
-        let refused = |bytes: &[u8], why: &str| {
-            let error = Ir::from_wav("a", bytes).unwrap_err();
-            assert!(error.contains(why), "{error:?} instead of {why:?}");
-        };
-        refused(&[], "not a readable");
-        refused(b"ID3 this is an mp3, not a wav at all", "not a readable");
-        refused(&good[..good.len() - 7], "not a readable");
-        refused(&wav(48_000, 24, false, 2, &response(300)), "mono");
-        refused(&wav(4_000, 24, false, 1, &response(300)), "sample rate");
-        refused(&wav(384_000, 24, false, 1, &response(300)), "sample rate");
-        refused(&wav(48_000, 24, false, 1, &[0.; 300]), "silent");
-        refused(&wav(48_000, 24, false, 1, &[]), "silent");
-        refused(&wav(48_000, 32, true, 1, &[1., f32::NAN]), "invalid");
-        refused(&wav(48_000, 32, true, 1, &[1., f32::INFINITY]), "invalid");
-        refused(&vec![0; MAX_FILE + 1], "too large");
-        // Every cut and every changed header byte: an answer, not a panic.
-        for end in 0..good.len() {
-            let _ = Ir::from_wav("a", &good[..end]);
+    /// Reads a stereo file's channels, for linked cabinets.
+    fn both(file: &[u8]) -> (Ir, Ir) {
+        match Capture::from_wav("a", file, true).unwrap() {
+            Capture::Stereo { left, right } => (left, right),
+            other => panic!("{other:?}"),
         }
-        for i in 0..60 {
-            for value in [0, 1, 0x7F, 0xFF] {
+    }
+
+    #[test]
+    fn reads_complete_stereo_frames() {
+        let x = response(1_001);
+        let (l, r) = (&x[..500], &x[501..]);
+        let interleaved = l.iter().zip(r).flat_map(|(l, r)| [*l, *r]);
+        let doubles: Vec<u8> = interleaved
+            .flat_map(|x| f64::from(x).to_le_bytes())
+            .collect();
+        let of_doubles = |code: fn(u16, u16, u32, u16) -> Vec<u8>| {
+            riff(&[(b"fmt ", &code(3, 2, 96_000, 64)), (b"data", &doubles)])
+        };
+        for (file, bytes, error) in [
+            (wav(96_000, 8, false, &[l, r]), 1, 0.005),
+            (wav(96_000, 16, false, &[l, r]), 2, 2e-5),
+            (wav(96_000, 24, false, &[l, r]), 3, 1e-7),
+            (wav(96_000, 32, false, &[l, r]), 4, 1e-7),
+            (wav(96_000, 32, true, &[l, r]), 4, 0.),
+            (of_doubles(format), 8, 0.),
+            (of_doubles(extensible), 8, 0.),
+        ] {
+            let read = both(&file);
+            for (ir, x) in [(&read.0, l), (&read.1, r)] {
+                assert_eq!((ir.rate, ir.truncated), (96_000, false));
+                let mut samples = ir.samples.clone();
+                samples.resize(x.len(), 0.);
+                let off = worst(&samples, x);
+                assert!(off <= error, "{bytes} bytes a sample: {off}");
+            }
+            // The same between odd chunks, with all but a byte of another frame.
+            let at = file.windows(4).position(|w| w == b"data").unwrap();
+            let mut data = file[at + 8..].to_vec();
+            data.extend(vec![0x3E; 2 * bytes - 1]);
+            let size = u32::from_le_bytes(file[16..20].try_into().unwrap()) as usize;
+            let odd = riff(&[
+                (b"junk", b"abc"),
+                (b"fmt ", &file[20..20 + size]),
+                (b"LIST", b"x"),
+                (b"data", &data),
+            ]);
+            assert!(both(&odd) == read, "{bytes} bytes a sample");
+        }
+    }
+
+    #[test]
+    fn extensible_requires_the_supported_subtype() {
+        let x = response(300);
+        let halves: Vec<u8> = x
+            .iter()
+            .flat_map(|x| ((x * 32_768.) as i16).to_le_bytes())
+            .collect();
+        for (code, bits, data) in [(1, 16, halves), (3, 32, floats(&x))] {
+            let file = |format: &[u8]| riff(&[(b"fmt ", format), (b"data", &data)]);
+            let read = |format: &[u8]| Capture::from_wav("a", &file(format), true);
+            let good = extensible(code, 1, 48_000, bits);
+            let plain = read(&format(code, 1, 48_000, bits)).unwrap();
+            assert_eq!(read(&good).unwrap(), plain);
+            for i in 24..40 {
                 let mut bad = good.clone();
-                bad[i] = value;
-                let _ = Ir::from_wav("a", &bad);
+                bad[i] ^= 0x40;
+                let error = read(&bad).unwrap_err();
+                assert!(error.contains("not supported"), "byte {i}: {error}");
+            }
+            for end in 0..40 {
+                let error = read(&good[..end]).unwrap_err();
+                assert!(error.contains("not supported"), "cut to {end}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn linked_keeps_both_unlinked_keeps_left() {
+        let x = response(600);
+        let (l, r) = (&x[..300], &x[300..]);
+        let read = |channels: &[&[f32]], linked| {
+            Capture::from_wav("a", &wav(48_000, 32, true, channels), linked)
+        };
+        let alone = |x: &[f32]| Ir::from_wav("a", &wav(48_000, 32, true, &[x])).unwrap();
+        let (left, right) = (alone(l), alone(r));
+        assert_eq!(left.samples, l);
+        for linked in [false, true] {
+            assert_eq!(read(&[l], linked), Ok(Capture::Mono(left.clone())));
+        }
+        let stereo = Capture::Stereo {
+            left: left.clone(),
+            right,
+        };
+        assert_eq!(read(&[l, r], true), Ok(stereo));
+        let left = Ok(Capture::LeftOnly(left));
+        assert_eq!(read(&[l, r], false), left);
+
+        // A channel that cannot be played matters only where it is to play.
+        for (bad, why) in [(0., "silent"), (f32::NAN, "invalid")] {
+            let bad = [bad; 300];
+            assert!(read(&[l, &bad], true).unwrap_err().contains(why));
+            assert_eq!(read(&[l, &bad], false), left);
+            for linked in [false, true] {
+                assert!(read(&[&bad, r], linked).unwrap_err().contains(why));
+            }
+        }
+        for channels in [[l, r], [&[0.; 300], r]] {
+            let refused = Ir::from_wav("a", &wav(48_000, 32, true, &channels));
+            let mono = "Only mono impulse responses are supported.";
+            assert_eq!(refused, Err(mono.into()));
+        }
+    }
+
+    #[test]
+    fn shortening_preserves_channel_timing() {
+        for (rate, limit) in [(11_026, 2_205), (44_100, 8_820), (192_000, 38_400)] {
+            let l = vec![0.5; limit + 1];
+            let mut r = vec![0.25; limit + 1];
+            r[..37].fill(0.);
+            let file = |frames| wav(rate, 32, true, &[&l[..frames], &r[..frames]]);
+
+            let (left, right) = both(&file(limit));
+            assert!(!left.truncated && !right.truncated);
+            assert!(left.samples == l[..limit] && right.samples == r[..limit]);
+
+            let (left, right) = both(&file(limit + 1));
+            assert!(left.truncated && right.truncated);
+            // The last faded sample is an exact zero, which is not kept.
+            assert_eq!(
+                (left.samples.len(), right.samples.len()),
+                (limit - 1, limit - 1)
+            );
+            let start = limit - rate as usize / 200;
+            assert!(left.samples[..start] == l[..start] && right.samples[..start] == r[..start]);
+            assert!(left.samples[start] < 0.5 && left.samples[limit - 2] < 0.01);
+            for (l, r) in left.samples[start..].iter().zip(&right.samples[start..]) {
+                assert_eq!(l / 2., *r, "{rate} Hz");
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_invalid_capture() {
+        let good = wav(48_000, 24, false, &[&response(300)]);
+        let (fmt, data) = (format(3, 1, 48_000, 32), floats(&response(300)));
+        let with = |format: &[u8]| riff(&[(b"fmt ", format), (b"data", &data)]);
+        let of = |x: &[f32]| wav(48_000, 32, true, &[x]);
+        let changed = |at: usize, to: &[u8]| {
+            let mut bad = good.clone();
+            bad[at..at + to.len()].copy_from_slice(to);
+            bad
+        };
+        let mut too_large = with(&fmt);
+        too_large.resize(MAX_FILE + 1, 0);
+        for (case, file, why) in [
+            ("empty", vec![], "not a readable"),
+            (
+                "mp3",
+                b"ID3 this is an mp3, not a wav".to_vec(),
+                "not a readable",
+            ),
+            ("big-endian", changed(0, b"RIFX"), "not a readable"),
+            ("another RIFF", changed(8, b"AVI "), "not a readable"),
+            (
+                "cut short",
+                good[..good.len() - 7].to_vec(),
+                "not a readable",
+            ),
+            ("endless chunk", changed(16, &[0xFF; 4]), "not a readable"),
+            ("no format", riff(&[(b"data", &data)]), "not a readable"),
+            ("no data", riff(&[(b"fmt ", &fmt)]), "not a readable"),
+            (
+                "format last",
+                riff(&[(b"data", &data), (b"fmt ", &fmt)]),
+                "not a readable",
+            ),
+            ("too large", too_large, "too large"),
+            ("short format", with(&fmt[..15]), "not supported"),
+            ("ADPCM", with(&format(2, 1, 48_000, 16)), "not supported"),
+            ("12 bits", with(&format(1, 1, 48_000, 12)), "not supported"),
+            (
+                "half floats",
+                with(&format(3, 1, 48_000, 16)),
+                "not supported",
+            ),
+            (
+                "no channel",
+                with(&format(3, 0, 48_000, 32)),
+                "mono and stereo",
+            ),
+            (
+                "surround",
+                with(&format(3, 6, 48_000, 32)),
+                "mono and stereo",
+            ),
+            ("7999 Hz", with(&format(3, 1, 7_999, 32)), "sample rate"),
+            ("192001 Hz", with(&format(3, 1, 192_001, 32)), "sample rate"),
+            (
+                "frame of 8",
+                with(&[&fmt[..12], &[8, 0, 32, 0]].concat()),
+                "not supported",
+            ),
+            ("no samples", of(&[]), "silent"),
+            ("silence", of(&[0.; 300]), "silent"),
+            ("NaN", of(&[1., f32::NAN]), "invalid"),
+            ("infinity", of(&[1., f32::NEG_INFINITY]), "invalid"),
+            ("loud", of(&[1., -1_000.1]), "invalid"),
+        ] {
+            for linked in [false, true] {
+                let error = Capture::from_wav("a", &file, linked).expect_err(case);
+                assert!(error.contains(why), "{case}: {error:?} instead of {why:?}");
+            }
+        }
+        assert!(Capture::from_wav("a", &with(&fmt), true).is_ok());
+        assert!(Capture::from_wav("a", &of(&[1_000.]), true).is_ok());
+        // Every cut and every changed header byte: an answer, not a panic.
+        for good in [good, wav(48_000, 16, false, &[&[0.5; 100], &[0.5; 100]])] {
+            for end in 0..good.len() {
+                let _ = Capture::from_wav("a", &good[..end], true);
+            }
+            for i in 0..68 {
+                for value in [0, 1, 0x7F, 0xFF] {
+                    let mut bad = good.clone();
+                    bad[i] = value;
+                    let _ = Capture::from_wav("a", &bad, true);
+                }
             }
         }
     }
@@ -605,7 +887,7 @@ mod tests {
     #[test]
     fn keeps_200_ms_and_fades_the_cut() {
         for rate in [44_100, 48_000, 192_000] {
-            let ir = Ir::from_wav("a", &wav(rate, 32, true, 1, &vec![0.5; rate as usize])).unwrap();
+            let ir = Ir::from_wav("a", &wav(rate, 32, true, &[&vec![0.5; rate as usize]])).unwrap();
             assert!(ir.truncated);
             let limit = (f64::from(rate) * SECONDS) as usize;
             // The last faded sample is an exact zero, which is not kept.
@@ -644,7 +926,7 @@ mod tests {
     fn the_longest_response_fills_the_state_field_and_no_more() {
         let ir = Ir::from_wav(
             &"n".repeat(500),
-            &wav(192_000, 32, true, 1, &vec![0.5; 100_000]),
+            &wav(192_000, 32, true, &[&vec![0.5; 100_000]]),
         )
         .unwrap();
         // One less: the end of the fade is a zero, which is not kept.
