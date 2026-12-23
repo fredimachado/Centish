@@ -85,13 +85,16 @@ test('every committed change of the responses is prepared once, and an undo of i
 // Load, clear, link, unlink and Reset: one labelled step each, that leaves the
 // session linked, with two independent sides, or with one stereo file's pair.
 
-/** A response's words, as lib/src/ir.rs packs them. The samples are its id. */
+/**
+ * A response's words, as lib/src/ir.rs packs them. The samples are its id. The
+ * four are equally long, as files cut to 200 ms are: only what they hold differs.
+ */
 function words(name: string, id: number, bytes: Uint8Array = new TextEncoder().encode(name)) {
   const padded = new Uint8Array(4 * Math.ceil(bytes.length / 4));
   padded.set(bytes);
   return [1, 48000, id, bytes.length, ...new Uint32Array(padded.buffer), id];
 }
-const [a, b, c, d] = [words('A', 11), words('Bright', 12), words('Combo', 13), words('Dark 4x12', 14)];
+const [a, b, c, d] = [words('Amber', 11), words('Bright', 12), words('Combo', 13), words('Dark 4', 14)];
 
 interface Session {
   irLeft: number[]; irRight: number[]; irLeftTrim: number; irRightTrim: number; irLinked: boolean; irStereo: boolean;
@@ -200,34 +203,39 @@ test('only_the_latest_load_can_commit', async () => {
 test('a_load_follows_cabinet_changes_only', async () => {
   const editor = await render(<App />);
   await (await ask()).answer(mono(a, 10));
-  const lands = async (meanwhile: () => unknown, landed: boolean) => {
+  const lands = async (meanwhile: () => unknown, landed: boolean, first = () => {}) => {
+    // The last step put another response of the same length and trim on the right.
     await restore(linked(a, 10));
     ir.link(false);
-    ir.clear('right');
+    await (await ask('right')).answer(mono(c, 10));
+    first();
     const request = await ask('right');
     await act(async () => { await meanwhile(); });
     const before = session();
     await request.answer(mono(b, 20));
-    expect(session()).toEqual(landed ? { ...before, irRight: b, irRightTrim: 20 } : before);
+    expect(session(), String(meanwhile)).toEqual(landed ? { ...before, irRight: b, irRightTrim: 20 } : before);
   };
-  // Every field of the cabinets, an undo and a redo of one, and the player's own actions.
+  // Every field of the cabinets, an undo of one, and the player's own actions.
   for (const change of [
     () => state.irLeft.set(c),
-    () => state.irRight.set(c),
+    () => state.irRight.set(d),
     () => state.irLeftTrim.set(1),
     () => state.irRightTrim.set(1),
     () => state.irLinked.set(true),
     () => state.irStereo.set(true),
     () => history.undo(),
     () => { ir.clear('left'); },
-    // It changes nothing, but says what is wanted.
     () => { ir.clear('right'); },
     () => ir.link(true),
     reset,
     () => restore(linked(c, 0)),
+    () => restore(apart(a, 10, d, 10)),
     // The same project again.
     () => restore(session()),
   ]) await lands(change, false);
+  await lands(() => history.redo(), false, () => history.undo());
+  // It changes nothing, but says what is wanted.
+  await lands(() => ir.clear('right'), false, () => ir.clear('right'));
 
   // Anything else is no reason to drop a file.
   for (const change of [
@@ -261,14 +269,14 @@ test('a_load_follows_cabinet_changes_only', async () => {
   const reopened = await render(<App />);
   await request.answer(mono(b, 20));
   expect(session()).toEqual(linked(a, 10));
-  expect(line()).toBe('A');
+  expect(line()).toBe('Amber');
   expect(history.canUndo()).toBe(false);
   // Nor does it repeat what the old one said.
   await (await ask()).answer(refused('This is not a file.'));
   expect(line()).toBe('This is not a file.');
   await reopened.unmount();
   await render(<App />);
-  expect(line()).toBe('A');
+  expect(line()).toBe('Amber');
   expect(errors).not.toHaveBeenCalled();
 });
 
@@ -287,10 +295,10 @@ test('discarded_selection_is_explained', async () => {
   await user.click(screen.getByRole('button', { name: 'Cabinet side: right' }));
   expect(line()).toBe(changed);
   await act(() => { history.undo(); });
-  expect(line()).toBe('A');
+  expect(line()).toBe('Amber');
 
   // Its own reason, when it would not have loaded anyway; and no word when none was chosen.
-  for (const [end, said] of [[refused('This is not a file.'), 'This is not a file.'], [cancelled, 'A']] as const) {
+  for (const [end, said] of [[refused('This is not a file.'), 'This is not a file.'], [cancelled, 'Amber']] as const) {
     request = await ask('left');
     await act(() => { ir.clear('right'); });
     await request.answer(end);
@@ -306,9 +314,9 @@ test('discarded_selection_is_explained', async () => {
   expect(line()).toBe(changed);
 
   // Said while the newer one is under way, and still when that is cancelled; gone when it lands.
-  for (const [end, said] of [[cancelled, overtaken], [mono(d, 40), 'Dark 4x12']] as const) {
+  for (const [end, said] of [[cancelled, overtaken], [mono(d, 40), 'Dark 4']] as const) {
     const [older, newer] = [await ask(), await ask()];
-    expect(line()).toBe('A');
+    expect(line()).toBe('Amber');
     await older.answer(mono(c, 30));
     expect(line()).toBe(overtaken);
     await newer.answer(end);
@@ -325,6 +333,8 @@ test('capture_commits_as_one_step', async () => {
   for (const [before, side, result, after, said] of [
     [linked(a, 10), 'left', mono(c, 30), linked(c, 30), 'Combo'],
     [linked(a, 10), 'left', stereo(c, d, 30), pair(c, d, 30), 'Combo'],
+    // Nothing but the response is another.
+    [linked(a, 10), 'left', mono(c, 10, { truncated: true }), linked(c, 10), 'Cut to its first 200 ms.'],
     // Over what an older build left on the right.
     [{ ...linked(a, 10), irRight: b, irRightTrim: 20 }, 'left', mono(c, 30), linked(c, 30), 'Combo'],
     [{ ...linked(a, 10), irRight: b, irRightTrim: 20 }, 'left', stereo(c, d, 30), pair(c, d, 30), 'Combo'],
@@ -352,7 +362,7 @@ test('capture_commits_as_one_step', async () => {
     await act(() => { history.undo(); });
     expect(session()).toEqual(before);
     // What was said of the file went with it.
-    expect(line()).toBe(side === 'right' ? 'Bright' : before === none ? 'Built-in cabinet' : 'A');
+    expect(line()).toBe(side === 'right' ? 'Bright' : before === none ? 'Built-in cabinet' : 'Amber');
     await act(() => { history.redo(); });
     expect(session()).toEqual(after);
     expect(history.canRedo()).toBe(false);
@@ -485,6 +495,12 @@ test('reset_restores_both_cabinets_once', async () => {
   await (await ask()).answer(refused('This is not a file.'));
   await restore(none);
   expect(line()).toBe('Built-in cabinet');
+  // A file still being read is dropped, though the cabinets are the built-in one already.
+  const request = await ask();
+  await act(reset);
+  await request.answer(mono(a, 10));
+  expect(session()).toEqual(none);
+  expect(line()).toBe(changed);
 });
 
 test('refusal_preserves_the_session', async () => {
@@ -501,7 +517,7 @@ test('refusal_preserves_the_session', async () => {
     const side = before.irLinked ? 'left' : 'right';
     const words38435 = [...a, ...new Array<number>(38435 - a.length).fill(1)];
     for (const [end, said] of [
-      [cancelled, 'A'],
+      [cancelled, 'Amber'],
       [refused('This impulse response is silent.'), 'This impulse response is silent.'],
       [refused('This impulse response has no level that can be matched.'), 'This impulse response has no level that can be matched.'],
       [null, 'The file could not be loaded.'],
@@ -520,6 +536,21 @@ test('refusal_preserves_the_session', async () => {
     // The audio was told of nothing.
     expect(told()).toEqual([]);
     if (!before.irLinked) await userEvent.setup().click(screen.getByRole('button', { name: 'Cabinet side: right' }));
+  }
+
+  // What was said goes with the player's next action.
+  for (const [before, action, name] of [
+    [linked(a, 10), () => ir.link(false), 'Amber'],
+    [apart(a, 10, b, 20), () => ir.link(true), 'Amber'],
+    [linked(a, 10), () => ir.clear('left'), 'Built-in cabinet'],
+    [apart(a, 10, b, 20), () => ir.clear('left'), 'Built-in cabinet'],
+    [none, () => ir.clear('left'), 'Built-in cabinet'],
+  ] as const) {
+    await restore(before);
+    await (await ask()).answer(refused('This is not a file.'));
+    expect(line()).toBe('This is not a file.');
+    await act(action);
+    expect(line(), String(action)).toBe(name);
   }
 });
 
