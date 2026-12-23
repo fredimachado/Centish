@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { damage, feed, hear, holdUp, leaveOut, listen, loudest, measurePlayback, opening, wav } from './ir-audio';
+import { damage, feed, hear, heardFrames, holdUp, leaveOut, levels, listen, loudest, measurePlayback, opening, wav } from './ir-audio';
 
 // Impulse responses in the web build: a file picked in the page, played by the
 // AudioWorklet, and recalled from the browser's own storage after a reload.
@@ -440,16 +440,25 @@ test('a level is heard while it moves, and not after', async ({ page, browserNam
     // Held for longer than a preview lasts by itself: 0.3 s of sound.
     expect(await loudest(page, 1)).toBeLessThan(loud - 10);
   };
+  // From before it to a second after: some of it may be heard before it returns.
+  const around = async (act: () => Promise<void>) => {
+    const from = await heardFrames(page);
+    await act();
+    return levels(page, (await heardFrames(page) - from) / 48_000 + 1, from);
+  };
+  // From the held level up to the one before, and there it stays.
+  const goesBack = async (act: () => Promise<void>) => {
+    const heard = await around(act);
+    await expect(level).toHaveAttribute('aria-valuetext', text!);
+    const there = heard.findIndex(value => value > loud - 1);
+    expect(there).toBeGreaterThanOrEqual(0);
+    expect(Math.min(...heard.slice(there))).toBeGreaterThan(loud - 3);
+  };
   await drag();
-  await page.keyboard.press('Escape');
-  await expect(level).toHaveAttribute('aria-valuetext', text!);
-  await hear(page, { above: loud - 1 });
+  await goesBack(() => page.keyboard.press('Escape'));
   await page.mouse.up();
 
   await drag();
-  await page.mouse.up();
-  expect(await loudest(page, 1)).toBeLessThan(loud - 10);
-  await button('Undo').click();
-  await expect(level).toHaveAttribute('aria-valuetext', text!);
-  await hear(page, { above: loud - 1 });
+  expect(Math.max(...await around(() => page.mouse.up()))).toBeLessThan(loud - 10);
+  await goesBack(() => button('Undo').click());
 });

@@ -162,27 +162,40 @@ const situation = (page: Page) => page.evaluate(async () => {
   });
 });
 
+/** How many frames have been heard since the page opened. */
+export const heardFrames = (page: Page) => page.evaluate(() => (window as Listening).recording?.frames ?? 0);
+
 /**
- * The loudest sample, in dB, of the next `seconds` of sound: not of the time they
- * take, but of the sound itself. With `begin`, of the first since the page opened.
+ * The loudest sample, in dB, of each 240 frames of the next `seconds` of sound: not
+ * of the time they take, but of the sound itself. From frame `begin` on, if given:
+ * what an action does to the sound may be there before the action returns.
  */
-export async function loudest(page: Page, seconds: number, begin?: number): Promise<number> {
+export async function levels(page: Page, seconds: number, begin?: number): Promise<number[]> {
   try {
-    const from = begin ?? await page.evaluate(() => (window as Listening).recording?.frames ?? 0);
+    const from = begin ?? await heardFrames(page);
     const stretch = await page.waitForFunction(({ from, seconds }) => {
       const recording = (window as Listening).recording;
       if (!recording) return null;
-      const end = from + Math.ceil(seconds * recording.context.sampleRate);
+      // Whole ones: a shorter last one could miss the note's peak.
+      const end = from + 240 * Math.ceil(seconds * recording.context.sampleRate / 240);
       if (recording.frames < end) return null;
-      let peak = 0;
-      for (let i = from; i < end; i += 1) peak = Math.max(peak, Math.abs(recording.samples[i]!));
-      return { peak };
+      const peaks: number[] = [];
+      for (let at = from; at < end; at += 240) {
+        let peak = 0;
+        for (let i = at; i < at + 240; i += 1) peak = Math.max(peak, Math.abs(recording.samples[i]!));
+        peaks.push(20 * Math.log10(Math.max(1e-10, peak)));
+      }
+      return peaks;
     }, { from, seconds }, { timeout: 20_000 });
-    return 20 * Math.log10(Math.max(1e-10, (await stretch.jsonValue())!.peak));
+    return (await stretch.jsonValue())!;
   } catch (error) {
     throw new Error(`Heard no ${seconds} s of sound: ${await situation(page)}`, { cause: error });
   }
 }
+
+/** The loudest of them. */
+export const loudest = async (page: Page, seconds: number, begin?: number) =>
+  Math.max(...await levels(page, seconds, begin));
 
 /** Until the sound is louder than `above` dB, or quieter than `below`. Fails with what it heard instead. */
 export async function hear(page: Page, { above = -Infinity, below = Infinity }: { above?: number; below?: number }) {
