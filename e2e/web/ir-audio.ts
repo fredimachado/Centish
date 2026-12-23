@@ -112,6 +112,10 @@ function install({ sampleRate, seconds, quantum }: Setup) {
     return context;
   } as unknown as typeof AudioContext;
 
+  // The loop begins where the page's clock is, which is somewhere else each time.
+  const start = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function () { start.call(this, 0, 0); };
+
   window.AudioWorkletNode = class extends Node {
     constructor(context: BaseAudioContext, name: string, options?: AudioWorkletNodeOptions) {
       super(context, name, options);
@@ -158,10 +162,13 @@ const situation = (page: Page) => page.evaluate(async () => {
   });
 });
 
-/** The loudest sample, in dB, of the next `seconds` of sound: not of the time they take, but of the sound itself. */
-export async function loudest(page: Page, seconds: number): Promise<number> {
+/**
+ * The loudest sample, in dB, of the next `seconds` of sound: not of the time they
+ * take, but of the sound itself. With `begin`, of the first since the page opened.
+ */
+export async function loudest(page: Page, seconds: number, begin?: number): Promise<number> {
   try {
-    const from = await page.evaluate(() => (window as Listening).recording?.frames ?? 0);
+    const from = begin ?? await page.evaluate(() => (window as Listening).recording?.frames ?? 0);
     const stretch = await page.waitForFunction(({ from, seconds }) => {
       const recording = (window as Listening).recording;
       if (!recording) return null;
@@ -187,4 +194,86 @@ export async function hear(page: Page, { above = -Infinity, below = Infinity }: 
     levels.push(Math.round(level));
   }
   throw new Error(`Not between ${above} and ${below} dB in 10 s of sound, last ${levels.slice(-10)}: ${await situation(page)}`);
+}
+
+/** The first `frames` samples of the sound, from the first that is not silent. */
+export async function opening(page: Page, frames: number): Promise<number[]> {
+  try {
+    const found = await page.waitForFunction(frames => {
+      const recording = (window as Listening).recording;
+      const first = recording?.samples.findIndex(sample => sample !== 0) ?? -1;
+      if (!recording || first < 0 || recording.frames < first + frames) return null;
+      return [...recording.samples.slice(first, first + frames)];
+    }, frames, { timeout: 20_000 });
+    return (await found.jsonValue())!;
+  } catch (error) {
+    throw new Error(`Heard no beginning of ${frames} samples: ${await situation(page)}`, { cause: error });
+  }
+}
+
+/** Leaves out so many frames of the sound, a moment from now. */
+export const leaveOut = (page: Page, frames: number) => page.evaluate(frames => {
+  const { context, gate } = (window as Listening).recording!;
+  // Half a frame early: a time rounded up would be a frame late.
+  const from = Math.ceil((context.currentTime + 0.1) * context.sampleRate) - 0.5;
+  gate!.gain.setValueAtTime(0, from / context.sampleRate);
+  gate!.gain.setValueAtTime(1, (from + frames) / context.sampleRate);
+}, frames);
+
+/**
+ * Writes two faults into what was heard last, which no browser makes to order: a
+ * quantum that comes twice, and two that were never rendered.
+ */
+export const damage = (page: Page) => page.evaluate(quantum => {
+  const { samples, starts, frames } = (window as Listening).recording!;
+  const last = frames / quantum;
+  samples.copyWithin((last - 60) * quantum, (last - 61) * quantum, (last - 60) * quantum);
+  for (let i = last - 30; i < last; i += 1) starts[i]! += 2 * quantum;
+}, QUANTUM);
+
+/** Holds the audio thread up once, for so many milliseconds. */
+export const holdUp = (page: Page, milliseconds: number) =>
+  page.evaluate(until => { (window as Listening).recording!.recorder!.port.postMessage(until); }, milliseconds);
+
+/**
+ * What the sound was like since the last call, or since it began. Of a sound that
+ * is never still, as a steady note: silence is a gap here. What the audio thread
+ * made is all it knows of, not what a device played.
+ */
+export async function measurePlayback(page: Page): Promise<PlaybackProbe> {
+  const probe = await page.evaluate(quantum => {
+    const recording = (window as Listening).recording;
+    if (!recording) return null;
+    const { samples, starts, times, context: { sampleRate } } = recording;
+    const [from, to] = [recording.mark, recording.frames];
+    recording.mark = to;
+    /** -120 dB, and the shortest stretch of it that no note passes through. */
+    const [silent, shortest] = [1e-6, 32];
+    /** What a device has in hand: two buffers of 10 ms. */
+    const spare = 20;
+    let [gaps, longestGapFrames, missedDeadlines, gap] = [0, 0, 0, 0];
+    const close = () => {
+      if (gap >= shortest) { gaps += 1; longestGapFrames = Math.max(longestGapFrames, gap); }
+      gap = 0;
+    };
+    let due = Infinity;
+    for (let at = from; at < to; at += quantum) {
+      const n = at / quantum;
+      const late = times[n]! - 1000 * starts[n]! / sampleRate;
+      // Once it has run out, a device goes on from there.
+      if (late > due + spare) { missedDeadlines += 1; due = late; }
+      due = Math.min(due, late);
+      if (at > 0) gap += Math.max(0, starts[n]! - starts[n - 1]! - quantum);
+      const now = samples.subarray(at, at + quantum);
+      const again = at > 0 && now.every((sample, i) => sample === samples[at - quantum + i]);
+      for (const sample of now) {
+        if (again || Math.abs(sample) < silent) gap += 1;
+        else close();
+      }
+    }
+    close();
+    return { sampleRate, frames: to - from, gaps, longestGapFrames, missedDeadlines };
+  }, QUANTUM);
+  if (!probe?.frames) throw new Error(`No sound to measure: ${await situation(page)}`);
+  return probe;
 }

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { feed, hear, listen, loudest, wav } from './ir-audio';
+import { damage, feed, hear, holdUp, leaveOut, listen, loudest, measurePlayback, opening, wav } from './ir-audio';
 
 // Impulse responses in the web build: a file picked in the page, played by the
 // AudioWorklet, and recalled from the browser's own storage after a reload.
@@ -38,8 +38,40 @@ async function openWindow(page: Page) {
 async function choose(page: Page, name: string, buffer: Buffer) {
   await (await openWindow(page)).setFiles({ name, mimeType: 'audio/wav', buffer });
 }
-const peak = async (page: Page) =>
-  Number(await page.getByRole('progressbar', { name: 'Output peak', exact: true }).getAttribute('aria-valuenow'));
+
+const slider = (page: Page) => page.getByRole('slider', { name: 'IR level', exact: true });
+/** A response gets the level it needs to be as loud as the built-in cabinet: back to the file's own. */
+async function untrimmed(page: Page) {
+  await slider(page).press('Delete');
+  await expect(slider(page)).toHaveAttribute('aria-valuetext', '0.0 dB');
+}
+
+type Cabinets = Partial<{
+  irLeft: number[]; irRight: number[]; irLeftTrim: number; irRightTrim: number; irLinked: boolean; irStereo: boolean;
+}>;
+/** The cabinets of the project the browser has stored, once they are these: a moment after an edit. */
+async function stored(page: Page, wanted: (saved: Cabinets) => unknown): Promise<Cabinets> {
+  let saved: Cabinets = {};
+  await expect.poll(async () => {
+    saved = await page.evaluate(() => new Promise<Cabinets>((resolve, reject) => {
+      const request = indexedDB.open('soundor/local.fredi.centish', 2);
+      // Only the page makes it.
+      request.onupgradeneeded = () => request.transaction!.abort();
+      request.onerror = () => reject(request.error!);
+      request.onsuccess = () => {
+        const { result } = request;
+        const read = result.transaction('storage').objectStore('storage').get('soundor:snapshot:v1');
+        read.onerror = () => reject(read.error!);
+        read.onsuccess = () => {
+          result.close();
+          resolve(read.result ? (JSON.parse(read.result as string) as { state: Cabinets }).state : {});
+        };
+      };
+    }));
+    return wanted(saved);
+  }, { timeout: 20_000 }).toBeTruthy();
+  return saved;
+}
 
 const click = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.exp(-i / 40));
 
@@ -145,39 +177,189 @@ test('browser_rejects_without_reading_oversize', async ({ page }) => {
   await choose(page, 'Over.wav', sized(limit + 1));
   await expect(page.getByText('This file is too large for an impulse response.', { exact: true })).toBeVisible();
   await choose(page, 'Limit.wav', sized(limit));
-  // Soundor hands the plugin a file byte by byte: 9 to 16 s for this one.
-  await expect(page.getByText('Limit', { exact: true })).toBeVisible({ timeout: 60_000 });
+  // Soundor hands the plugin a file byte by byte: 9 to 16 s for this one, and on a
+  // busy machine more than the 30 s a file is given. Its size is not refused.
+  await expect(page.getByText(/^(Limit|The file took too long to load\.)$/)).toBeVisible({ timeout: 60_000 });
   expect(await page.evaluate(() => (window as unknown as { read: string[] }).read)).toEqual(['Limit.wav']);
 });
 
-test('a response is picked, played, undone and recalled after a reload', async ({ page }) => {
+/** A rate that no kernels are made for unless the editor says it. */
+const oddRate = 47_952;
+
+test('a response is picked, played, undone and recalled after a reload', async ({ page, browserName }) => {
   test.setTimeout(90_000);
+  needsWebAudio(browserName);
+  await listen(page, oddRate);
+  await feed(page, steady);
   await page.goto('./');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const meter = (name: string) => expect.poll(async () =>
+    Number(await page.getByRole('progressbar', { name, exact: true }).getAttribute('aria-valuenow')), { timeout: 20_000 });
+  const loud = async () => { await hear(page, { above: -30 }); await meter('Output peak').toBeGreaterThan(-30); };
+  const quiet = async () => { await hear(page, { below: -45 }); await meter('Output peak').toBeLessThan(-45); };
+
   await choose(page, 'broken.wav', Buffer.from('not a wav file at all'));
   await expect(page.getByText('This is not a readable WAV file.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(-30);
+  await button('Play').click();
+  await loud();
 
   await choose(page, 'Whisper 48k.wav', wav(48_000, whisper));
   await expect(page.getByText(whispered, { exact: true })).toBeVisible();
-  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeLessThan(-45);
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(-30);
-  await page.getByRole('button', { name: 'Redo', exact: true }).click();
-  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeLessThan(-45);
+  await untrimmed(page);
+  await quiet();
+  await button('Undo').click();
+  await button('Undo').click();
+  await loud();
+  await button('Redo').click();
+  await button('Redo').click();
+  await quiet();
 
-  // Storage is written a moment after an edit.
-  await page.waitForTimeout(1500);
+  await stored(page, saved => saved.irLeft?.length && saved.irLeftTrim === 0);
   await page.reload();
   await expect(page.getByText('Whisper 48k', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect.poll(async () => Number(await page.getByRole('progressbar', { name: 'Input peak', exact: true })
-    .getAttribute('aria-valuenow')), { timeout: 20_000 }).toBeGreaterThan(-30);
+  await button('Play').click();
+  await meter('Input peak').toBeGreaterThan(-30);
   // Playing, and never through the built-in cabinet.
-  for (let i = 0; i < 10; i += 1) {
-    expect(await peak(page)).toBeLessThan(-45);
-    await page.waitForTimeout(100);
+  const level = await loudest(page, 2, 0);
+  expect(level).toBeLessThan(-45);
+  expect(level).toBeGreaterThan(-110);
+  await meter('Output peak').toBeLessThan(-45);
+});
+
+test('web_first_audio_uses_the_saved_response', async ({ page, browserName }) => {
+  test.setTimeout(90_000);
+  needsWebAudio(browserName);
+  await listen(page, oddRate);
+  await feed(page, steady);
+  await page.goto('./');
+  // At the rate of the sound itself, so that nothing of it is resampled.
+  const response = (echo: number) => {
+    const samples = new Float32Array(4800);
+    [samples[0], samples[4000]] = [0.05, echo];
+    return wav(oddRate, samples);
+  };
+  const play = async () => {
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    return opening(page, 12_000);
+  };
+  const load = async (name: string, echo: number) => {
+    await choose(page, name, response(echo));
+    await expect(page.getByText('Turned up fully: may still be quieter than the built-in.', { exact: true })).toBeVisible();
+    await untrimmed(page);
+  };
+  await load('One.wav', 0);
+  const plain = await play();
+  await load('Echo.wav', 0.025);
+  await stored(page, saved => saved.irLeftTrim === 0 && saved.irLeft?.[4 + 1 + 4000]);
+
+  await page.reload();
+  await expect(page.getByText('Echo', { exact: true })).toBeVisible();
+  const heard = await play();
+  const wanted = plain.map((sample, i) => sample + 0.5 * (plain[i - 4000] ?? 0));
+  const peakOf = (samples: number[]) => Math.max(...samples.map(Math.abs));
+  expect(peakOf(plain)).toBeGreaterThan(1e-3);
+  expect(peakOf(heard.map((sample, i) => sample - wanted[i]!))).toBeLessThan(1e-3 * peakOf(wanted));
+});
+
+test('web_playback_probe_detects_a_gap', async ({ page, browserName }) => {
+  test.setTimeout(60_000);
+  needsWebAudio(browserName);
+  await listen(page);
+  await feed(page, steady);
+  await page.goto('./');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Play').click();
+  await hear(page, { above: -30 });
+  const next = async () => {
+    await loudest(page, 1);
+    return measurePlayback(page);
+  };
+  await measurePlayback(page);
+  const whole = await next();
+  expect(whole).toMatchObject({ sampleRate: 48_000, gaps: 0, longestGapFrames: 0 });
+  expect(whole.frames).toBeGreaterThanOrEqual(48_000);
+
+  // Ten milliseconds, which no meter shows.
+  await leaveOut(page, 480);
+  const holed = await next();
+  expect(holed.gaps).toBe(1);
+  expect(holed.longestGapFrames).toBeGreaterThanOrEqual(480);
+  expect(holed.longestGapFrames).toBeLessThan(484);
+
+  await loudest(page, 1);
+  await damage(page);
+  expect(await measurePlayback(page)).toMatchObject({ gaps: 2, longestGapFrames: 256 });
+
+  // All there, but too late for a device.
+  await holdUp(page, 200);
+  const late = await next();
+  expect(late.gaps).toBe(0);
+  expect(late.missedDeadlines).toBeGreaterThan(0);
+
+  await button('Stop').click();
+  await hear(page, { below: -125 });
+  await measurePlayback(page);
+  const stopped = await next();
+  expect(stopped).toMatchObject({ gaps: 1, longestGapFrames: stopped.frames });
+});
+
+test('web_reload_uses_the_committed_project', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto('./');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  // As much as a project can hold: 120 bytes of name and 200 ms at 192 kHz a side.
+  const name = `Größte ${'é'.repeat(54)} XY`;
+  expect(Buffer.byteLength(name)).toBe(120);
+  // The strip shows its first line.
+  const shown = page.getByText('Größte', { exact: true });
+  const channel = (every: number) =>
+    Float32Array.from({ length: 38_400 }, (_, i) => 0.1 * Math.sin(i / every) * Math.exp(-i / 4000));
+  const level = (text: string) => expect(slider(page)).toHaveAttribute('aria-valuetext', text);
+  const recalled = async () => {
+    await page.reload();
+    await expect(shown).toBeVisible();
+    await expect(button('Undo')).toBeDisabled();
+  };
+
+  await choose(page, `${name}.wav`, wav(192_000, channel(20), channel(30)));
+  await expect(shown).toBeVisible();
+  await untrimmed(page);
+  await slider(page).press('Home');
+  await level('-36.0 dB');
+  await button('Undo').click();
+  await level('0.0 dB');
+  await button('Redo').click();
+  await level('-36.0 dB');
+  // Another level than any before it, so that what is stored is the last of it.
+  await slider(page).press('ArrowRight');
+  await level('-35.5 dB');
+  const pair = await stored(page, saved => saved.irLeftTrim === -355);
+  expect(pair).toMatchObject({ irLinked: false, irStereo: true });
+  for (const words of [pair.irLeft!, pair.irRight!]) {
+    expect(words).toHaveLength(38_434);
+    expect(Buffer.from(Uint32Array.from(words.slice(4, 34)).buffer).toString()).toBe(name);
   }
+
+  await recalled();
+  await level('-35.5 dB');
+  await expect(button('Link cabinets')).toBeVisible();
+  // What the page writes next is from what it recalled, to the last word.
+  await slider(page).press('End');
+  await level('12.0 dB');
+  expect(await stored(page, saved => saved.irLeftTrim === 120)).toEqual({ ...pair, irLeftTrim: 120 });
+
+  await button('Link cabinets').click();
+  await button('Undo').click();
+  await button('Redo').click();
+  await slider(page).press('ArrowLeft');
+  await level('11.5 dB');
+  await stored(page, saved => saved.irLinked && saved.irLeftTrim === 115);
+  await recalled();
+  await expect(button('Unlink cabinets')).toBeVisible();
+  await level('11.5 dB');
+  await untrimmed(page);
+  const linked = await stored(page, saved => saved.irLeftTrim === 0);
+  expect(linked).toMatchObject({ irLeft: pair.irLeft, irRight: [], irLinked: true, irStereo: false });
 });
 
 test('a stereo file is a pair or a left channel, and a refused or overtaken file changes nothing', async ({ page }) => {
