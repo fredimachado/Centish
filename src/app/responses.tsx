@@ -216,7 +216,7 @@ const s = StyleSheet.create({
   sides: { padding: 1 },
   side: { height: 16, minWidth: 23, paddingHorizontal: 0 },
   both: { fontSize: 11, fontWeight: 'bold', letterSpacing: 0.4, color: '#b1b8bc' },
-  nameBox: { flex: 1, overflow: 'hidden' },
+  nameBox: { flex: 1, alignItems: 'flex-start', overflow: 'hidden' },
   name: { fontSize: 13, lineHeight: 18, fontWeight: 'bold', color: '#fffdf5' },
   rulerBox: { position: 'absolute', width: 10000, alignItems: 'flex-start', opacity: 0 },
   status: { marginTop: 2, fontSize: 11, lineHeight: 13, color: '#b1b8bc' },
