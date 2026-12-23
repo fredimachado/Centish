@@ -185,16 +185,27 @@ const invalidateLoad = () => setLoading(idle);
 export const getAwaited = () => loading.kind === 'desktopBusy' || loading.kind === 'webLoading' ? loading.owner : null;
 
 const look = () => [
-  state.irLeft.get(), state.irRight.get(), state.irLeftTrim.get(), state.irRightTrim.get(),
-  state.irLinked.get(), state.irStereo.get(),
+  // What each side plays, before the rest.
+  state.irLeft.get(), state.irRight.get(), state.irLinked.get(),
+  state.irStereo.get(), state.irLeftTrim.get(), state.irRightTrim.get(),
   // Another object after each restore, of the same session as well.
   state.lastRestore(),
 ];
 /** The cabinets as this module last saw or left them. */
 let seen: readonly unknown[] = [];
+/** Set when a field has told of a change that is not in `seen` yet. */
+let unseen = false;
+/** Another one whenever a side plays another response than before. */
+let generation = 0;
 
 const same = (a: unknown, b: unknown) => a === b
   || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]));
+
+function see(now: readonly unknown[]) {
+  if (now.slice(0, 3).some((value, i) => !same(value, seen[i]))) generation += 1;
+  seen = now;
+  unseen = false;
+}
 
 /**
  * Takes in a change of the cabinets that is not one of the actions here: an
@@ -203,31 +214,33 @@ const same = (a: unknown, b: unknown) => a === b
  */
 function reconcile() {
   const now = look();
-  if (now.every((value, i) => same(value, seen[i]))) return;
-  seen = now;
+  const changed = now.some((value, i) => !same(value, seen[i]));
+  see(now);
+  if (!changed) return;
   cancelTrim();
   invalidateLoad();
   tell(silence);
 }
 
 // What the processing says it plays is about the responses it had then. Kept
-// with them, it is no word about another one: not about one of the same id
-// either, as a damaged copy of a response has.
+// with their generation, it is no word about another one: not about one of the
+// same id either, as a damaged copy of a response has. The processing says it
+// at every frame, and in the VST3 a read of a response compares all of it with
+// the last one read: a report that says the same again reads none.
 
-const responses = () => [state.irLeft.get(), state.irRight.get(), state.irLinked.get()] as const;
-let heard: { playback: Uint32Array; of: ReturnType<typeof responses> } | undefined;
+let heard: { playback: Uint32Array; generation: number } | undefined;
 
 /** What `irPlayback` last said, if it was of the responses there are now. The same object until it says something else. */
-export const getPlayback = () =>
-  heard && responses().every((value, i) => same(value, heard!.of[i])) ? heard.playback : undefined;
+export const getPlayback = () => heard?.generation === generation ? heard.playback : undefined;
 
 function hear(playback: Uint32Array | undefined) {
   if (!playback) return;
+  // Told of in this very frame: the report is about the responses there are now.
+  if (unseen) reconcile();
   const before = getPlayback();
-  const news = !before || before.length !== playback.length || before.some((value, i) => value !== playback[i]);
-  heard = { playback: news ? playback : before, of: responses() };
-  // Of every block it plays, the processing says the same again.
-  if (news) wakeReaders();
+  if (before && before.length === playback.length && before.every((value, i) => value === playback[i])) return;
+  heard = { playback, generation };
+  wakeReaders();
 }
 
 const owns = (owner: Owner) => {
@@ -240,7 +253,7 @@ function record(label: string, write: () => void) {
   // Before the fields' subscribers hear of it.
   invalidateLoad();
   history.transaction(label, write);
-  seen = look();
+  see(look());
 }
 
 /** `value` makes them of what is there once every open gesture is recorded, a trim's too. */
@@ -545,7 +558,7 @@ export function follow(): () => void {
   let rate = getHostState().sampleRate;
   let due = false;
   let following = true;
-  seen = look();
+  see(look());
   heard = undefined;
   hear(streams.irPlayback.get());
   // Once for all that a transaction changes, when it is over.
@@ -558,7 +571,10 @@ export function follow(): () => void {
     });
   };
   // When the change is over: an action here is then what was last seen.
-  const changed = () => queueMicrotask(() => { if (following) reconcile(); });
+  const changed = () => {
+    unseen = true;
+    queueMicrotask(() => { if (following) reconcile(); });
+  };
   const stops = [
     ...[state.irLeft, state.irRight, state.irLinked].map(field => field.subscribe(sync)),
     ...[state.irLeft, state.irRight].map(field => field.subscribe(changed)),

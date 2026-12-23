@@ -1139,6 +1139,26 @@ test('selection_never_claims_unconfirmed_playback', async () => {
   expect(status()).toBe(silent);
   await play(12);
   expect(status()).toBe('');
+  // The same response on both sides, linked or not, is the same four words said again.
+  for (const change of [() => ir.link(false), () => { history.undo(); }]) {
+    await act(change);
+    expect(status()).toMatch(/Waiting for audio\.$/);
+    await play(12);
+    expect(status()).toBe('');
+  }
+  // The plugin tells of a change and of what is played after it in one frame, and may be stopped then.
+  await act(() => {
+    history.redo();
+    publishStream('irPlayback', Uint32Array.of(12, 12, 0, 0));
+  });
+  expect(status()).toBe('');
+  // Nor does a response left over on the right, as an older session may have it, play before it is unlinked.
+  await restore({ ...apart(a, 10, b, 20), irLinked: true });
+  await play(11);
+  await restore(apart(a, 10, b, 20));
+  expect(status()).toBe(`L: ${silent}`);
+  await restore(linked(b, 10));
+  await play(12);
   // A level is no other response.
   await act(() => { const level = ir.getTrim('left')!; level.beginGesture(); level.set(-5); level.endGesture(); });
   expect(status()).toBe('');
@@ -1155,6 +1175,19 @@ test('selection_never_claims_unconfirmed_playback', async () => {
   expect(status()).toBe('R: Damaged. Not heard: CAB is off.');
   await restore(apart(a, 10, c, 20));
   expect(status()).toBe('Not heard: CAB is off.');
+});
+
+test('a report that says the same again reads no response', async () => {
+  await render(<App />);
+  await both();
+  await restore(apart(a, 10, b, 20));
+  await play(11, 12);
+  const reads = [state.irLeft, state.irRight].map(field => vi.spyOn(field, 'get'));
+  onTestFinished(() => { reads.forEach(read => read.mockRestore()); });
+  // The plugin compares every sample of it at each, and is told again at every frame.
+  for (let i = 0; i < 100; i++) await play(11, 12);
+  expect(reads.map(read => read.mock.calls.length)).toEqual([0, 0]);
+  expect(status()).toBe('');
 });
 
 test('name_and_status_are_independent', async () => {
