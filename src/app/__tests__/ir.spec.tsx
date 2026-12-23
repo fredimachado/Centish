@@ -234,6 +234,8 @@ test('a_load_follows_cabinet_changes_only', async () => {
     () => restore(session()),
   ]) await lands(change, false);
   await lands(() => history.redo(), false, () => history.undo());
+  // One from before the request is no change since, though the editor has yet to hear of it.
+  await lands(() => {}, true, () => history.undo());
   // It changes nothing, but says what is wanted.
   await lands(() => ir.clear('right'), false, () => ir.clear('right'));
 
