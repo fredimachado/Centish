@@ -1933,17 +1933,98 @@ fn a_preview_ends_with_its_response() {
     }
 }
 
-/// The session and what is previewed come to the audio thread in any order, and
-/// no word follows that a level was recorded: its preview is over once the
-/// session says the same, and nothing of that is heard.
+/// What the audio thread is told of a trim. The session and the previews come on
+/// ways of their own, so either may be there first.
+#[derive(Clone, Copy)]
+enum Told {
+    Session(i16),
+    Preview(i16),
+    Withdrawn,
+}
+
+/// A level that is recorded is not withdrawn: the preview and the session say the
+/// same until the preview's time is over. Whatever comes first of the two, and of
+/// an undo's session and withdrawal, no level is heard but the last ones chosen.
 #[test]
-fn a_recorded_level_ends_its_preview() {
+fn a_recorded_level_is_heard_in_any_order() {
+    use Told::{Preview, Session as Saved, Withdrawn};
+    const OLD: i16 = -20;
+    const NEW: i16 = -150;
+    // What arrives before a stretch of so many frames, and the trim heard in it.
+    // A preview lasts 14,400.
+    type Stretch = (&'static [Told], usize, i16);
+    let orders: [(&str, &[Stretch]); 7] = [
+        (
+            "release",
+            &[
+                (&[Preview(NEW)], 1_024, NEW),
+                // Said once more before it is written.
+                (&[Preview(NEW)], 1_024, NEW),
+                (&[Saved(NEW)], 20_000, NEW),
+            ],
+        ),
+        (
+            "undo, the session first",
+            &[
+                (&[Preview(NEW)], 1_024, NEW),
+                (&[Saved(NEW)], 1_024, NEW),
+                (&[Saved(OLD)], 1_024, NEW),
+                (&[Withdrawn], 2_048, OLD),
+            ],
+        ),
+        (
+            "undo, the withdrawal first",
+            &[
+                (&[Preview(NEW)], 1_024, NEW),
+                (&[Saved(NEW)], 1_024, NEW),
+                (&[Withdrawn], 1_024, NEW),
+                (&[Saved(OLD)], 2_048, OLD),
+            ],
+        ),
+        (
+            "undo of a level that never came",
+            &[
+                (&[Preview(NEW)], 1_024, NEW),
+                (&[Saved(OLD), Withdrawn], 2_048, OLD),
+            ],
+        ),
+        (
+            "back to the first level before the other one is there",
+            &[
+                (&[Preview(NEW)], 1_024, NEW),
+                (&[Preview(OLD)], 1_024, OLD),
+                (&[Saved(NEW)], 4_800, OLD),
+                (&[Preview(OLD)], 4_800, OLD),
+                (&[Saved(OLD)], 20_000, OLD),
+            ],
+        ),
+        (
+            "the last preview comes with the undo",
+            &[
+                (&[Preview(NEW)], 1_024, NEW),
+                (&[Saved(NEW)], 1_024, NEW),
+                // The undo waits for its withdrawal, and that is all.
+                (&[Preview(NEW), Saved(OLD)], 1_024, NEW),
+                (&[Withdrawn], 2_048, OLD),
+            ],
+        ),
+        (
+            "a third level before the other one is there",
+            &[
+                (&[Preview(NEW)], 1_024, NEW),
+                (&[Preview(-90)], 1_024, -90),
+                (&[Saved(NEW)], 1_024, -90),
+                (&[Saved(-90)], 20_000, -90),
+            ],
+        ),
+    ];
+
     let [a, b] = [1, 2].map(|seed| cabinet(48_000, 0.05, seed));
     let [x, y] = [&a, &b].map(Ir::id);
     let session = |linked, stereo| Session {
         left: Some(&a),
         right: Some(&b),
-        trims: [-20, 35],
+        trims: [OLD, 35],
         linked,
         stereo,
         double: true,
@@ -1952,18 +2033,16 @@ fn a_recorded_level_ends_its_preview() {
     };
     // The session, whose trim is previewed, and the trims it has with one recorded.
     type Recorded = fn(i16) -> [i16; 2];
-    let rows: [(Session, [u32; 3], Recorded); 6] = [
+    let sessions: [(Session, [u32; 3], Recorded); 5] = [
         (session(true, false), [3, x, x], |trim| [trim, 35]),
         (session(false, false), [1, x, y], |trim| [trim, 35]),
-        (session(false, false), [2, x, y], |trim| [-20, trim]),
-        // The other side has the previewed level already.
         (
             Session {
-                trims: [-20, -150],
+                trims: [35, OLD],
                 ..session(false, false)
             },
-            [1, x, y],
-            |trim| [trim, -150],
+            [2, x, y],
+            |trim| [35, trim],
         ),
         // The level beside a pair's is not in use.
         (session(false, true), [3, x, y], |trim| [trim, 35]),
@@ -1977,64 +2056,25 @@ fn a_recorded_level_ends_its_preview() {
             |trim| [trim, 35],
         ),
     ];
-    for (row, (before, whose, trims)) in rows.into_iter().enumerate() {
+    for (row, (before, whose, trims)) in sessions.into_iter().enumerate() {
         let with = |trim| Session {
             trims: trims(trim),
             ..before
         };
-        // Previewed at -150 and heard so; the same is in the session next.
-        let recorded = || {
+        for (order, stretches) in orders {
             let mut twins = Twins::new(&before);
-            twins.preview(whose, -150);
-            with(-150).set(&mut twins.wanted);
-            assert!(twins.agree(1_000), "row {row}");
-            with(-150).set(&mut twins.plugin);
-            twins
-        };
-        // Nothing is heard of it, nor of the end of the preview's time.
-        let mut twins = recorded();
-        assert!(twins.agree(20_000), "row {row}, recorded");
-
-        // An undo is heard at once, and so is the next level.
-        for next in [with(-20), with(60)] {
-            let mut twins = recorded();
-            assert!(twins.agree(64), "row {row}");
-            for plugin in [&mut twins.plugin, &mut twins.wanted] {
-                next.set(plugin);
-            }
-            assert!(twins.agree(2_000), "row {row}, undone");
-        }
-
-        // An undo withdraws it as well, in case its level never came: before the
-        // session has the old one again, or after.
-        for late in [false, true] {
-            let mut twins = recorded();
-            assert!(twins.agree(64), "row {row}");
-            for step in [late, !late] {
-                if step {
-                    before.set(&mut twins.plugin);
-                    before.set(&mut twins.wanted);
-                } else {
-                    twins.preview([0; 3], 0);
+            for (n, (told, frames, heard)) in stretches.iter().enumerate() {
+                for told in *told {
+                    match *told {
+                        Saved(trim) => with(trim).set(&mut twins.plugin),
+                        Preview(trim) => twins.preview(whose, trim),
+                        Withdrawn => twins.preview([0; 3], 0),
+                    }
                 }
-                assert!(twins.agree(64), "row {row}, withdrawn late: {late}");
+                with(*heard).set(&mut twins.wanted);
+                assert!(twins.agree(*frames), "session {row}, {order}, stretch {n}");
             }
-            assert!(twins.agree(2_000), "row {row}, withdrawn late: {late}");
         }
-
-        // The next gesture is previewed before the last one's level is there: it
-        // is heard on, and for its own time.
-        let mut twins = Twins::new(&before);
-        twins.preview(whose, -150);
-        with(-150).set(&mut twins.wanted);
-        assert!(twins.agree(1_024), "row {row}");
-        twins.preview(whose, -90);
-        with(-90).set(&mut twins.wanted);
-        assert!(twins.agree(64), "row {row}");
-        with(-150).set(&mut twins.plugin);
-        assert!(twins.agree(14_336 - 64), "row {row}, a newer preview");
-        with(-150).set(&mut twins.wanted);
-        assert!(!twins.agree(64), "row {row}, a newer preview's last block");
     }
 }
 

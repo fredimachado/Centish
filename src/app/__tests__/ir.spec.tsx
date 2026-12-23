@@ -853,7 +853,7 @@ test('preview_withdraws_on_every_exit', async () => {
         .toBe(history.canUndo());
     }
     if (!name.startsWith('a failed')) {
-      // One that was recorded is the processing's to end.
+      // One that was recorded says the same as the session from then on.
       expect(heard().filter(said => said !== 'write').at(-1), name)
         .toEqual(undo.includes(saved) ? [3, 11, 11, trim] : withdrawn);
     }

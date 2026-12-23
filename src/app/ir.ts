@@ -227,16 +227,17 @@ function preview({ side, current, cabinets }: TrimEdit) {
 }
 
 /**
- * The last trim that was previewed and then recorded. The processing ends such a
- * preview by itself, once it has the recorded trim: the two go there on ways of
- * their own, and withdrawn from here the preview could be gone before the trim is
- * there.
+ * The last trim that was previewed and then recorded. Such a preview is not
+ * withdrawn: the two go to the processing on ways of their own, and the preview
+ * could be gone before the trim is there. It says the same as the session until
+ * its time is over.
  */
 let released: { side: IrSide; id: number; trim: number } | undefined;
 
 /**
- * Withdraws that preview once its response has another trim, as after an undo: the
- * processing may never have had the recorded one, as while the host plays nothing.
+ * Withdraws that preview once its response has another trim, as after an undo: it
+ * would be heard in place of that. Of anything else, as another response or an
+ * unlink, the processing ends it by itself.
  */
 function checkReleased() {
   if (!released) return;
