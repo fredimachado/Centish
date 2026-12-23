@@ -22,12 +22,28 @@ Delay is lowest on the interface directly.
 Live plays your guitar and has no file playback. To try a recording, use the
 browser version (see the project page) or a DAW.
 
+YOUR OWN CABINET (IMPULSE RESPONSE)
+Load: click Load IR under the rack and pick a WAV, mono or stereo. Cab must be
+on to hear it. The file window needs zenity or an XDG desktop portal. A window
+that fails after it opened can look like Cancel. Your cabinet stays as it was.
+Clear: Built-in goes back to Centish's own cabinet.
+Link: L+R means both sides play the same one. Click LINK L/R to give each side
+its own, pick L or R there, then Load IR. You hear the right side with Double
+on. A stereo file loaded while linked fills both sides.
+Recall: the response is saved with your session (Live saves it when you close
+Live), so you may move or delete the WAV. Presets and A/B leave it alone.
+Reset brings back the built-in cabinet.
+WARNING: Centish 0.11.0 does not know about loaded responses. Change anything
+there and save, and they are gone for good, without a message. Before you run
+an older Live, copy ~/.config/Centish/Live.xml somewhere else.
+More: docs/impulse-responses.md on the project page.
+
 USE IN A DAW
 Copy the whole Centish.vst3 folder to ~/.vst3 and rescan.
 A mono-in, stereo-out track lets you engage Double while playing.
 
-Cab is on by default. For an external guitar cabinet IR, turn Cab off,
-leave Bypass off and put an IR loader after Centish in the DAW. Set it
+Cab is on by default. To use an external IR loader instead, turn Cab off,
+leave Bypass off and put the loader after Centish in the DAW. Set it
 to 100% wet. Use a stereo loader with Double.
 
 LICENSE
