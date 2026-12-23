@@ -53,6 +53,9 @@ struct Amp {
     tail: LeadTail,
     cabinet: Cabinet,
     convolver: Convolver,
+    /// Seconds the convolver's responses last: of the one playing, and of the
+    /// one it is fading out.
+    lengths: [f64; 2],
     dc_block: Filter,
     previous: f32,
     level: f32,
@@ -61,13 +64,16 @@ struct Amp {
 }
 
 impl Amp {
-    fn prepare(&mut self, rate: f32, other: bool, oversample: usize, controls: &Controls) {
+    fn prepare(&mut self, rate: f64, other: bool, oversample: usize, controls: &Controls) {
+        // Of the exact rate: its `f32` may be lower, and a partition short.
+        let longest = (rate * ir::LONGEST).ceil() as usize;
+        let rate = rate as f32;
         (self.rate, self.other) = (rate, other);
         let pitch = if other { 1.016 } else { 1. };
         self.resample(oversample, controls);
         self.cabinet.prepare(rate, other, pitch);
-        let longest = (f64::from(rate) * ir::LONGEST).ceil() as usize;
         self.convolver.prepare(rate, longest, BLOCK);
+        self.lengths = [0.; 2];
         self.tail.prepare(rate);
         // The raw amp path needs its own rejection of what is below the guitar.
         self.dc_block = Filter::new(rate, 25., std::f64::consts::FRAC_1_SQRT_2, High);
@@ -93,6 +99,24 @@ impl Amp {
         self.cabinet.reset();
         self.convolver.reset();
         self.tail.reset();
+    }
+
+    /// [`Convolver::select`], keeping count of what sounds: `saved` is the
+    /// response `id` names, which has to be a sound one, or 0.
+    fn select(&mut self, id: u32, kernel: Option<&[f32]>, saved: Selection, rate: f64, jump: bool) {
+        let before = self.convolver.playing();
+        self.convolver.select(id, kernel, saved.trim, jump);
+        if self.convolver.playing() != before {
+            let length = if id == 0 {
+                0.
+            } else {
+                ir::seconds(saved.words, rate)
+            };
+            self.lengths = [length, self.lengths[0]];
+        }
+        if !self.convolver.fading() {
+            self.lengths[1] = 0.;
+        }
     }
 
     /// Runs the valve stages at another multiple of the session's rate,
@@ -505,12 +529,15 @@ fn responses(state: &StateSnapshot) -> [Selection<'_>; 2] {
         [left, right]
     }
 }
-fn tail_seconds(state: &StateSnapshot) -> f64 {
-    let [left, right] = responses(state).map(|x| ir::seconds(x.words));
-    RECOVERY + left.max(right)
-}
 
 impl PluginProcessor {
+    /// What sounds after the input ends: the longest response playing or being
+    /// faded out, whatever the session asks for by now.
+    fn tail_seconds(&self) -> f64 {
+        let lengths = self.amps.iter().flat_map(|amp| amp.lengths);
+        RECOVERY + lengths.fold(0., f64::max)
+    }
+
     fn frame(&mut self, left: f32, right: f32, stereo_out: bool) -> [f32; 2] {
         if self.want != self.factor {
             self.audible -= self.fade;
@@ -609,18 +636,17 @@ impl Processor for PluginProcessor {
         self.want = self.factor;
         self.fade = 1. / (0.004 * rate);
         self.extra.prepare(rate, self.controls.spread);
-        self.amps[0].prepare(rate, false, self.factor, &self.controls);
-        self.amps[1].prepare(rate, true, self.factor, &self.controls);
+        self.amps[0].prepare(ctx.sample_rate, false, self.factor, &self.controls);
+        self.amps[1].prepare(ctx.sample_rate, true, self.factor, &self.controls);
         self.reset();
         // A restored session's first block already plays its responses.
         for (amp, saved) in self.amps.iter_mut().zip(responses(ctx.state)) {
             if let Some(ir) = Ir::from_words(saved.words) {
                 let kernel = Partitioner::new(BLOCK).kernel(&ir.at_rate(ctx.sample_rate));
-                amp.convolver
-                    .select(ir.id(), Some(&kernel), saved.trim, true);
+                amp.select(ir.id(), Some(&kernel), saved, ctx.sample_rate, true);
             }
         }
-        ctx.report_tail_seconds(tail_seconds(ctx.state));
+        ctx.report_tail_seconds(self.tail_seconds());
     }
     fn reset(&mut self) {
         self.settled = false;
@@ -652,13 +678,12 @@ impl Processor for PluginProcessor {
         let quiet = [!self.settled, !self.settled || self.resting];
         let mut playback = [0; 4];
         for (i, (saved, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
-            let Selection { words, trim } = saved;
-            let id = ir::id(words);
-            let damaged = !words.is_empty() && ir::rejected(kernels, id);
+            let id = ir::id(saved.words);
+            let damaged = !saved.words.is_empty() && ir::rejected(kernels, id);
             let id = if damaged { 0 } else { id };
             let kernel = ir::find_kernel(kernels, id, ctx.sample_rate);
-            let convolver = &mut self.amps[i].convolver;
-            convolver.select(id, kernel, trim, quiet[i]);
+            self.amps[i].select(id, kernel, saved, ctx.sample_rate, quiet[i]);
+            let convolver = &self.amps[i].convolver;
             let waiting = id != 0 && id != convolver.playing() && kernel.is_none();
             playback[i] = convolver.playing();
             playback[i + 2] = u32::from(convolver.fading()) * FADING
@@ -666,7 +691,7 @@ impl Processor for PluginProcessor {
                 + u32::from(damaged) * DAMAGED;
         }
         ctx.streams.ir_playback.publish(&playback);
-        ctx.report_tail_seconds(tail_seconds(ctx.state));
+        ctx.report_tail_seconds(self.tail_seconds());
         let mut channels = ctx.audio.channels();
         let Some(left) = channels.next() else {
             return;
@@ -727,6 +752,84 @@ impl Processor for PluginProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PluginController;
+    use soundor::NativeMethods;
+    use soundor::testing::{TestController, TestProcessor};
+
+    /// The longest response, recorded at 8 kHz, at a rate whose `f32` is lower
+    /// by just enough to need one partition less. On either side, after and
+    /// before one of a sample.
+    #[test]
+    fn maximum_tail_survives_the_fade() {
+        const RATE: f64 = 48_518.704;
+        let response = |rate, length: usize| Ir {
+            name: String::new(),
+            rate,
+            samples: vec![0.01; length],
+            truncated: false,
+        };
+        let (longest, short) = (response(8_000, 1_600), response(48_000, 1));
+        let seconds = |ir: &Ir| RECOVERY + ir.at_rate(RATE).len() as f64 / RATE;
+        let near = |tail: f64, wanted: f64| (tail - wanted).abs() < 1e-9;
+        for side in [0, 1] {
+            let mut plugin = TestProcessor::<PluginProcessor>::new()
+                .named_layout("guitar")
+                .parameter("double", 1.)
+                .block_size(64)
+                .build();
+            let controller = TestController::<PluginController>::for_processor(&plugin);
+            controller.host().set_state_json("irLinked", "false");
+            plugin.state_mut().ir_linked = false;
+            let hold = |plugin: &mut TestProcessor<PluginProcessor>, ir: Option<&Ir>| {
+                let words = ir.map(Ir::to_words).unwrap_or_default();
+                let field = ["irLeft", "irRight"][side];
+                controller
+                    .host()
+                    .set_state_json(field, &format!("{words:?}"));
+                let state = plugin.state_mut();
+                let field = [&mut state.ir_left, &mut state.ir_right]
+                    .into_iter()
+                    .nth(side);
+                assert!(field.unwrap().set(&words));
+            };
+            // Plays so many blocks of the 15 that a fade takes, and says how long the tail is then.
+            let play = |plugin: &mut TestProcessor<PluginProcessor>, blocks: usize| {
+                plugin.process(&[vec![0.1; 64 * blocks]]);
+                plugin.processor().tail_seconds()
+            };
+            let sync = || controller.task(|ctx| PluginController::sync_irs(ctx, RATE));
+
+            hold(&mut plugin, Some(&longest));
+            plugin.prepare(RATE, 64);
+            let playing = |plugin: &TestProcessor<PluginProcessor>| {
+                plugin.processor().amps[side].convolver.playing()
+            };
+            assert_eq!(playing(&plugin), longest.id(), "refused");
+            assert!(near(plugin.processor().tail_seconds(), seconds(&longest)));
+            assert!(near(play(&mut plugin, 1), seconds(&longest)));
+            // The next one's kernel is not there yet.
+            hold(&mut plugin, Some(&short));
+            assert!(near(play(&mut plugin, 1), seconds(&longest)));
+            sync();
+            assert!(near(play(&mut plugin, 10), seconds(&longest)), "fading out");
+            assert_eq!(playing(&plugin), short.id());
+            assert!(near(play(&mut plugin, 10), seconds(&short)));
+            hold(&mut plugin, Some(&longest));
+            sync();
+            assert!(near(play(&mut plugin, 1), seconds(&longest)), "fading in");
+            assert_eq!(playing(&plugin), longest.id(), "refused");
+            play(&mut plugin, 20);
+            hold(&mut plugin, None);
+            assert!(near(play(&mut plugin, 10), seconds(&longest)), "cleared");
+            assert!(near(play(&mut plugin, 10), RECOVERY));
+            // Activated again with none.
+            hold(&mut plugin, Some(&longest));
+            plugin.prepare(RATE, 64);
+            hold(&mut plugin, None);
+            plugin.prepare(RATE, 64);
+            assert!(near(plugin.processor().tail_seconds(), RECOVERY));
+        }
+    }
 
     fn signal(rate: f64, n: usize) -> f32 {
         let t = n as f64 / rate;
@@ -2816,7 +2919,7 @@ mod tests {
         let controls = Controls::from(&p);
 
         let mut amp = Amp::default();
-        amp.prepare(rate, false, oversample, &controls);
+        amp.prepare(f64::from(rate), false, oversample, &controls);
         amp.refresh(&controls, &controls.input_eq[0]);
 
         let mut ref_voice = RefVoice::new(rate, false, oversample, &controls);

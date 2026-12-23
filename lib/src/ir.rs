@@ -311,13 +311,21 @@ pub fn id(words: &[u32]) -> u32 {
     if words.len() > HEADER { words[2] } else { 0 }
 }
 
-/// How long the response in a state field is.
-pub fn seconds(words: &[u32]) -> f64 {
+/// How long the response in a state field plays at `rate`: as long as what
+/// [`Ir::at_rate`] makes of it.
+pub fn seconds(words: &[u32], rate: f64) -> f64 {
     if words.len() <= HEADER || words[1] == 0 {
         return 0.;
     }
+    let from = f64::from(words[1]);
     let name = (words[3] as usize).min(MAX_NAME).div_ceil(4);
-    words.len().saturating_sub(HEADER + name) as f64 / f64::from(words[1])
+    let samples = words.len().saturating_sub(HEADER + name);
+    let played = if from == rate {
+        samples
+    } else {
+        resampled(LEAD + samples, from, rate)
+    };
+    played as f64 / rate
 }
 
 impl Ir {
@@ -452,6 +460,11 @@ pub fn find_kernel(kernels: Option<&[f32]>, id: u32, rate: f64) -> Option<&[f32]
     kernels?.get(start..start + entry[2] as usize)
 }
 
+/// How many samples [`resample`] makes of `length`.
+fn resampled(length: usize, from: f64, to: f64) -> usize {
+    ((length as f64 * to / from).ceil() as usize).max(1)
+}
+
 /// Kaiser-windowed sinc interpolation, scaled so that the response keeps its
 /// gain as a filter. What would ring ahead of the first sample is lost.
 fn resample(x: &[f32], from: f64, to: f64) -> Vec<f32> {
@@ -469,7 +482,7 @@ fn resample(x: &[f32], from: f64, to: f64) -> Vec<f32> {
     let cutoff = 0.95 * (to / from).min(1.);
     let half = (ZEROS / cutoff).ceil();
     let gain = cutoff * from / to;
-    let length = ((x.len() as f64 * to / from).ceil() as usize).max(1);
+    let length = resampled(x.len(), from, to);
     // The filter repeats after this many outputs when both rates are whole.
     let (mut a, mut b) = (from as u64, to as u64);
     while b != 0 {
@@ -912,7 +925,10 @@ mod tests {
         let words = ir.to_words();
         assert_eq!(Ir::from_words(&words).as_ref(), Some(&ir));
         assert_eq!(id(&words), ir.id());
-        assert!((seconds(&words) - 0.2).abs() < 1e-9);
+        for rate in [48_000., 44_100., 47_952., 96_000., 44_055.944_055_944_06] {
+            let played = ir.at_rate(rate).len() as f64 / rate;
+            assert_eq!(seconds(&words, rate), played, "{rate}");
+        }
         for i in 0..words.len() {
             let mut bad = words.clone();
             bad[i] ^= 1 << (i % 32);
@@ -923,7 +939,7 @@ mod tests {
         for end in [0, 1, 3, 4, 5, 100, words.len() - 1] {
             assert_eq!(Ir::from_words(&words[..end]), None, "cut to {end}");
         }
-        assert_eq!((id(&[]), seconds(&[])), (0, 0.));
+        assert_eq!((id(&[]), seconds(&[], 48_000.)), (0, 0.));
     }
 
     #[test]

@@ -186,6 +186,38 @@ test('the right voice wakes at a trim restored while Double was off', async () =
   expect(woken[1]).not.toEqual(woken[0]);
 });
 
+test('the tail lasts as long as the longest response still sounding', async () => {
+  // Its nearest float is lower: too short by one of the convolution's blocks.
+  const sampleRate = 48518.704;
+  const host = await launchHost({ sampleRate });
+  const builtIn = await host.getState();
+  const longest = await session(host, { irLeft: pack('Longest', response(1600, 1), 8000) });
+  const brief = await session(host, { irLeft: unit, irLeftTrim: -60 });
+  // Resampled, a response starts four of its own samples later.
+  const samples = (seconds: number, ir = 0) => Math.floor(sampleRate * seconds) + ir;
+  const [none, one, all] = [samples(0.5), samples(0.5, Math.ceil(5 * sampleRate / rate)), samples(0.5, Math.ceil(1604 * sampleRate / 8000))];
+  const tail = async () => (await host.getLatency()).tailSamples;
+  // The host cuts seconds down to whole samples.
+  const lasts = async (wanted: number) => {
+    expect(await tail()).toBeGreaterThanOrEqual(wanted);
+    expect(await tail()).toBeLessThanOrEqual(wanted + 1);
+  };
+  await host.recreate();
+  await host.setState(longest);
+  await host.configure({ sampleRate, blockSize: 512 });
+  await lasts(all);
+  await first(host);
+  await lasts(all);
+  // Both are heard for 20 ms, 970 samples.
+  for (const [state, wanted] of [[brief, one], [longest, all], [builtIn, none]] as const) {
+    await host.setState(state);
+    await first(host, 256);
+    await lasts(all);
+    await first(host, 2048);
+    await lasts(wanted);
+  }
+});
+
 test('both responses, their trims, the link and Cab survive saving and a new instance', async () => {
   const host = await launchHost();
   await host.parameter('Double').set(1);
