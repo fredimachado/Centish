@@ -1,26 +1,21 @@
 import { expect, test, type Page } from '@playwright/test';
+import { feed, hear, listen, loudest, wav } from './ir-audio';
 
 // Impulse responses in the web build: a file picked in the page, played by the
 // AudioWorklet, and recalled from the browser's own storage after a reload.
-
-/** A 32-bit float WAV of one or two equally long channels. */
-function wav(rate: number, left: Float32Array, right?: Float32Array) {
-  const width = right ? 2 : 1;
-  const samples = Float32Array.from({ length: width * left.length },
-    (_, i) => (right && i % 2 ? right : left)[Math.floor(i / width)]!);
-  const header = Buffer.alloc(44);
-  header.write('RIFF', 0); header.writeUInt32LE(36 + 4 * samples.length, 4); header.write('WAVEfmt ', 8);
-  header.writeUInt32LE(16, 16); header.writeUInt16LE(3, 20); header.writeUInt16LE(width, 22);
-  header.writeUInt32LE(rate, 24); header.writeUInt32LE(4 * width * rate, 28); header.writeUInt16LE(4 * width, 32);
-  header.writeUInt16LE(32, 34); header.write('data', 36); header.writeUInt32LE(4 * samples.length, 40);
-  return Buffer.concat([header, Buffer.from(samples.buffer)]);
-}
 
 /** So quiet that the output meter tells it from any other cabinet, for all the trim can do. */
 const whisper = Float32Array.from({ length: 96_000 }, (_, i) => 2.5e-5 * Math.exp(-i / 4000));
 
 /** What the strip says of it: too quiet for the trim to make up for it. */
 const whispered = 'Cut to its first 200 ms. Turned up fully: may still be quieter than the built-in.';
+
+/** A note that never changes, in place of the demo's guitar: the same is loud or quiet at any time. */
+const steady = Float32Array.from({ length: 48_000 }, (_, i) => 0.1 * Math.sin(2 * Math.PI * 200 * i / 48_000));
+
+/** Playwright's WebKit for Windows has no Web Audio at all; the one for Linux has. */
+const needsWebAudio = (browserName: string) =>
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'No Web Audio in this WebKit');
 
 async function choose(page: Page, name: string, buffer: Buffer) {
   const chooser = page.waitForEvent('filechooser');
@@ -110,8 +105,11 @@ test('a stereo file is a pair or a left channel, and a refused or overtaken file
   await expect(button('Undo')).toBeDisabled();
 });
 
-test('a level is heard while it moves, and not after', async ({ page }) => {
+test('a level is heard while it moves, and not after', async ({ page, browserName }) => {
   test.setTimeout(90_000);
+  needsWebAudio(browserName);
+  await listen(page);
+  await feed(page, steady);
   await page.goto('./');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const level = page.getByRole('slider', { name: 'IR level', exact: true });
@@ -119,8 +117,10 @@ test('a level is heard while it moves, and not after', async ({ page }) => {
   await choose(page, 'Thud.wav', wav(48_000, Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.sin(i / 20) * Math.exp(-i / 400))));
   await expect(level).toBeVisible();
   await button('Play').click();
-  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(-30);
-  const loud = await peak(page);
+  await hear(page, { above: -30 });
+  // Past the amp's own settling.
+  await loudest(page, 1);
+  const loud = await loudest(page, 0.5);
   const text = await level.getAttribute('aria-valuetext');
 
   const drag = async () => {
@@ -130,24 +130,20 @@ test('a level is heard while it moves, and not after', async ({ page }) => {
     await page.mouse.down();
     await page.mouse.move(box.x - 50, y, { steps: 10 });
     await expect(level).toHaveAttribute('aria-valuetext', '-36.0 dB');
-    await expect.poll(() => peak(page), { timeout: 20_000 }).toBeLessThan(loud - 10);
-    // Held for longer than a preview lasts by itself.
-    for (let i = 0; i < 10; i += 1) {
-      expect(await peak(page)).toBeLessThan(loud - 10);
-      await page.waitForTimeout(100);
-    }
+    await hear(page, { below: loud - 10 });
+    // Held for longer than a preview lasts by itself: 0.3 s of sound.
+    expect(await loudest(page, 1)).toBeLessThan(loud - 10);
   };
   await drag();
   await page.keyboard.press('Escape');
   await expect(level).toHaveAttribute('aria-valuetext', text!);
-  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(loud - 5);
+  await hear(page, { above: loud - 1 });
   await page.mouse.up();
 
   await drag();
   await page.mouse.up();
-  await page.waitForTimeout(1000);
-  expect(await peak(page)).toBeLessThan(loud - 10);
+  expect(await loudest(page, 1)).toBeLessThan(loud - 10);
   await button('Undo').click();
   await expect(level).toHaveAttribute('aria-valuetext', text!);
-  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(loud - 5);
+  await hear(page, { above: loud - 1 });
 });
