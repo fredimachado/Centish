@@ -444,6 +444,52 @@ test('maximum project round trips', async () => {
   expect(parse(await plugin.host.getState())).toEqual(document);
 }, 30_000);
 
+test('each action of the editor leaves whole cabinets, is heard, and is one step', async () => {
+  const plugin = await launchPlugin();
+  await plugin.host.parameter('Double').set(1);
+  const button = (name: string) => plugin.getByRole('button', { name, exact: true });
+  const cabinets = async () => parse(await plugin.host.getState()).state;
+  const play = async () => {
+    await plugin.host.reset();
+    return first(plugin.host);
+  };
+  const apart = { ...none, irLinked: false };
+  const pair = { ...apart, irLeft: long, irRight: other, irStereo: true, irLeftTrim: -60 };
+  // What an older build left on the right of linked cabinets is not brought back.
+  const hidden = { ...none, irLeft: long, irRight: other, irLeftTrim: -60, irRightTrim: 120 };
+  const rows: [string, Cabinets, Cabinets][] = [
+    ['Use built-in cabinet', pair, { ...apart, irRight: other, irRightTrim: -60 }],
+    ['Link cabinets', pair, { ...none, irLeft: long, irLeftTrim: -60 }],
+    ['Reset', pair, none],
+    ['Unlink cabinets', hidden, { ...apart, irLeft: long, irRight: long, irLeftTrim: -60, irRightTrim: -60 }],
+    ['Use built-in cabinet', hidden, none],
+  ];
+  for (const [action, before, after] of rows) {
+    await plugin.host.setState(await session(plugin.host, after));
+    // Reset puts Double back as well.
+    await plugin.host.parameter('Double').set(action === 'Reset' ? 0 : 1);
+    const wanted = await play();
+    await plugin.host.parameter('Double').set(1);
+    await plugin.host.setState(await session(plugin.host, before));
+    await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
+    const old = await play();
+
+    await button(action).click();
+    await expect.poll(cabinets).toMatchObject(after);
+    const heard = await play();
+    for (const side of [0, 1]) expect(off(heard[side]!, wanted[side]!), action).toBeLessThan(1e-3);
+    const change = Math.max(...[0, 1].map(side => off(heard[side]!, old[side]!)));
+    // Unlinked sides sound as the linked ones did.
+    if (action === 'Unlink cabinets') expect(change).toBeLessThan(1e-3);
+    else expect(change, action).toBeGreaterThan(0.01);
+    await button('Undo').click();
+    await expect.poll(cabinets).toMatchObject(before);
+    expect(await play(), action).toEqual(old);
+    await button('Redo').click();
+    await expect.poll(cabinets).toMatchObject(after);
+  }
+}, 90_000);
+
 test('the editor shows the responses, links, clears and undoes, and A/B and presets leave them alone', async () => {
   const plugin = await launchPlugin();
   await plugin.host.setState(await session(plugin.host, { irLeft: long }));

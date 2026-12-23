@@ -3,18 +3,24 @@ import { expect, test, type Page } from '@playwright/test';
 // Impulse responses in the web build: a file picked in the page, played by the
 // AudioWorklet, and recalled from the browser's own storage after a reload.
 
-/** A 32-bit float mono WAV. */
-function wav(samples: Float32Array, rate: number) {
+/** A 32-bit float WAV of one or two equally long channels. */
+function wav(rate: number, left: Float32Array, right?: Float32Array) {
+  const width = right ? 2 : 1;
+  const samples = Float32Array.from({ length: width * left.length },
+    (_, i) => (right && i % 2 ? right : left)[Math.floor(i / width)]!);
   const header = Buffer.alloc(44);
   header.write('RIFF', 0); header.writeUInt32LE(36 + 4 * samples.length, 4); header.write('WAVEfmt ', 8);
-  header.writeUInt32LE(16, 16); header.writeUInt16LE(3, 20); header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(rate, 24); header.writeUInt32LE(4 * rate, 28); header.writeUInt16LE(4, 32);
+  header.writeUInt32LE(16, 16); header.writeUInt16LE(3, 20); header.writeUInt16LE(width, 22);
+  header.writeUInt32LE(rate, 24); header.writeUInt32LE(4 * width * rate, 28); header.writeUInt16LE(4 * width, 32);
   header.writeUInt16LE(32, 34); header.write('data', 36); header.writeUInt32LE(4 * samples.length, 40);
   return Buffer.concat([header, Buffer.from(samples.buffer)]);
 }
 
-/** So quiet that the output meter tells it from any other cabinet. */
-const whisper = Float32Array.from({ length: 96_000 }, (_, i) => 1e-4 * Math.exp(-i / 4000));
+/** So quiet that the output meter tells it from any other cabinet, for all the trim can do. */
+const whisper = Float32Array.from({ length: 96_000 }, (_, i) => 2.5e-5 * Math.exp(-i / 4000));
+
+/** What the strip says of it: too quiet for the trim to make up for it. */
+const whispered = 'Cut to its first 200 ms. Turned up fully: may still be quieter than the built-in.';
 
 async function choose(page: Page, name: string, buffer: Buffer) {
   const chooser = page.waitForEvent('filechooser');
@@ -32,8 +38,8 @@ test('a response is picked, played, undone and recalled after a reload', async (
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(-30);
 
-  await choose(page, 'Whisper 48k.wav', wav(whisper, 48_000));
-  await expect(page.getByText('Cut to its first 200 ms.', { exact: true })).toBeVisible();
+  await choose(page, 'Whisper 48k.wav', wav(48_000, whisper));
+  await expect(page.getByText(whispered, { exact: true })).toBeVisible();
   await expect.poll(() => peak(page), { timeout: 20_000 }).toBeLessThan(-45);
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(-30);
@@ -52,4 +58,54 @@ test('a response is picked, played, undone and recalled after a reload', async (
     expect(await peak(page)).toBeLessThan(-45);
     await page.waitForTimeout(100);
   }
+});
+
+test('a stereo file is a pair or a left channel, and a refused or overtaken file changes nothing', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('./');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const line = (text: string) => expect(page.getByText(text, { exact: true })).toBeVisible();
+  const click = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.exp(-i / 40));
+  const thud = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.sin(i / 20) * Math.exp(-i / 400));
+
+  await choose(page, 'Pair.wav', wav(48_000, click, thud));
+  await line('Pair');
+  await button('Cabinet side: left').click();
+  await line('Pair');
+  // The one step of the load.
+  await button('Undo').click();
+  await expect(button('Unlink cabinets')).toBeVisible();
+  await line('Built-in cabinet');
+  await expect(button('Undo')).toBeDisabled();
+  await button('Redo').click();
+  await expect(button('Link cabinets')).toBeVisible();
+
+  // The right side stays shown, and takes the left channel alone.
+  await choose(page, 'Second.wav', wav(48_000, thud, click));
+  await line('Left channel only: sides not linked.');
+  await button('Undo').click();
+  await line('Pair');
+  await choose(page, 'Three.wav', Buffer.from(wav(48_000, click)).fill(3, 22, 23));
+  await line('Only mono and stereo impulse responses are supported.');
+  await button('Undo').click();
+  await line('Built-in cabinet');
+
+  // The first file is still being read when the second one lands.
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    const held = window as unknown as { letGo(): void };
+    const free = new Promise<void>(resolve => { held.letGo = resolve; });
+    File.prototype.arrayBuffer = async function (this: File) {
+      if (this.name === 'Slow.wav') await free;
+      return read.call(this);
+    };
+  });
+  await choose(page, 'Slow.wav', wav(48_000, click));
+  await choose(page, 'Quick.wav', wav(48_000, thud));
+  await line('Quick');
+  await page.evaluate(() => (window as unknown as { letGo(): void }).letGo());
+  await line('The earlier file was not loaded: you asked for another one.');
+  await button('Undo').click();
+  await line('Built-in cabinet');
+  await expect(button('Undo')).toBeDisabled();
 });
