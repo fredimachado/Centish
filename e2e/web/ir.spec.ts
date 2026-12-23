@@ -20,7 +20,7 @@ function wav(rate: number, left: Float32Array, right?: Float32Array) {
 const whisper = Float32Array.from({ length: 96_000 }, (_, i) => 2.5e-5 * Math.exp(-i / 4000));
 
 /** What the strip says of it: too quiet for the trim to make up for it. */
-const whispered = 'Cut to its first 200 ms. Turned up fully: may still be quieter than the built-in.';
+const whispered = 'Cut to its first 200 ms. Level at its limit, may sound quiet.';
 
 async function choose(page: Page, name: string, buffer: Buffer) {
   const chooser = page.waitForEvent('filechooser');
@@ -64,21 +64,22 @@ test('a stereo file is a pair or a left channel, and a refused or overtaken file
   test.setTimeout(90_000);
   await page.goto('./');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  const line = (text: string) => expect(page.getByText(text, { exact: true })).toBeVisible();
+  const line = (text: string) => expect(page.getByText(text)).toBeVisible();
+  const link = page.getByRole('button', { name: 'Link cabinets', exact: true });
   const click = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.exp(-i / 40));
   const thud = Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.sin(i / 20) * Math.exp(-i / 400));
 
   await choose(page, 'Pair.wav', wav(48_000, click, thud));
   await line('Pair');
-  await button('Cabinet side: left').click();
+  await page.getByRole('radiogroup', { name: 'Cabinet side' }).getByRole('radio', { name: 'R', exact: true }).click();
   await line('Pair');
   // The one step of the load.
   await button('Undo').click();
-  await expect(button('Unlink cabinets')).toBeVisible();
+  await expect(link).toHaveAttribute('aria-pressed', 'true');
   await line('Built-in cabinet');
   await expect(button('Undo')).toBeDisabled();
   await button('Redo').click();
-  await expect(button('Link cabinets')).toBeVisible();
+  await expect(link).toHaveAttribute('aria-pressed', 'false');
 
   // The right side stays shown, and takes the left channel alone.
   await choose(page, 'Second.wav', wav(48_000, thud, click));
@@ -150,4 +151,49 @@ test('a level is heard while it moves, and not after', async ({ page }) => {
   await button('Undo').click();
   await expect(level).toHaveAttribute('aria-valuetext', text!);
   await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(loud - 5);
+});
+
+// What a file dialog answers with, no browser does: the strip takes these for its own words of a file it cannot read.
+test('strip_fits_supported_sizes', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.route('**/*.js', async route => {
+    const response = await route.fetch();
+    const own = /(["'`])The file could not be loaded\.\1/g;
+    await route.fulfill({ response, body: (await response.text()).replace(own, 'globalThis.answer') });
+  });
+  await page.goto('./');
+  const name = 'Größter Lautsprecher 4x12 30 cm off axis '.repeat(3).slice(0, 110);
+  await choose(page, `${name}.wav`, wav(48_000, Float32Array.of(0.5, 0.2)));
+  await page.getByRole('button', { name: 'Link cabinets', exact: true }).click();
+  await page.evaluate(() => { File.prototype.arrayBuffer = () => Promise.reject(new Error('refused')); });
+  for (const notice of [
+    'No file dialog could be opened. Install zenity or an XDG desktop portal.',
+    'The file dialog may not be available. Try again.',
+    'The file dialog did not tell which file was chosen. Try again.',
+    'The earlier file was not loaded: you asked for another one.',
+    'Only mono and stereo impulse responses are supported.',
+    'Cut to its first 200 ms. Left channel only: sides not linked. Level at its limit, may sound quiet.',
+  ]) {
+    // The longest there is to say after it, which the page's audio is too quick for.
+    const answer = `${notice} Waiting for audio.`;
+    await page.evaluate(text => { (globalThis as unknown as { answer: string }).answer = text; }, answer);
+    await choose(page, 'refused.wav', Buffer.from('nothing'));
+    const status = page.getByText(`L: ${answer} R not heard: Double is off.`, { exact: true });
+    await expect(status).toBeVisible();
+    for (const [width, height] of [[900, 576], [1280, 768], [2100, 1344], [3600, 2304]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByLabel(`Left cabinet: ${name}`, { exact: true })).toHaveText(/^Größter.*….*$/);
+      // The lines themselves, and what is around them.
+      await expect.poll(() => status.evaluate(node => {
+        const [lines, strip] = [document.createRange(), node.closest('.sd-node')!];
+        lines.selectNodeContents(node);
+        const text = lines.getBoundingClientRect();
+        const middle = strip.parentElement!.parentElement!;
+        const [whole, load] = [middle.getBoundingClientRect(), middle.lastElementChild!.getBoundingClientRect()];
+        const named = strip.previousElementSibling!.getBoundingClientRect();
+        return { above: text.top >= named.bottom - 1, below: text.bottom <= whole.bottom, beside: text.right <= load.left,
+          first: named.top >= whole.top };
+      }), `${width}: ${answer}`).toEqual({ above: true, below: true, beside: true, first: true });
+    }
+  }
 });
