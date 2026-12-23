@@ -198,7 +198,8 @@ mod availability {
     }
 
     /// Whether `dbus-send` complains that there is no bus, no portal, or one
-    /// that opens no files, and not that asking failed.
+    /// that opens no files, and not that asking failed. What follows these
+    /// words may be translated.
     fn no_portal(complaint: &str) -> bool {
         complaint.lines().any(|line| {
             let error = line.strip_prefix("Error org.freedesktop.DBus.Error.");
@@ -206,9 +207,15 @@ mod availability {
                 Some("ServiceUnknown" | "InvalidArgs") => true,
                 Some("UnknownObject" | "UnknownInterface") => true,
                 Some("UnknownMethod" | "UnknownProperty") => true,
-                // The bus could not start it.
-                Some(name) => name.starts_with("Spawn."),
-                None => line.starts_with("Failed to open connection to "),
+                // It cannot run, or ends at once.
+                Some("Spawn.ExecFailed" | "Spawn.ChildExited") => true,
+                Some(_) => false,
+                None => line
+                    .strip_prefix("Failed to open connection to \"session\" message bus: ")
+                    .is_some_and(|why| {
+                        why.starts_with("Failed to connect to socket ")
+                            || why.starts_with("Unable to autolaunch a dbus-daemon without ")
+                    }),
             }
         })
     }
@@ -664,6 +671,16 @@ pub mod tests {
         The name org.freedesktop.portal.Desktop was not provided by any .service files";
     const NO_BUS: &str = "Failed to open connection to \"session\" message bus: \
         Failed to connect to socket /nonexistent/bus: No such file or directory";
+    const NO_ADDRESS: &str = "Failed to open connection to \"session\" message bus: \
+        Unable to autolaunch a dbus-daemon without a $DISPLAY for X11";
+    /// And of a bus that does not answer, or whose address it cannot read.
+    const SILENT_BUS: &str = "Failed to open connection to \"session\" message bus: \
+        Did not receive a reply. Possible causes include: the remote application did not \
+        send a reply, the message bus security policy blocked the reply, the reply timeout \
+        expired, or the network connection was broken.";
+    const ODD_ADDRESS: &str = "Failed to open connection to \"session\" message bus: \
+        Could not parse server address: Unknown address type (examples of valid types are \
+        \"tcp\" and on UNIX \"unix\")";
 
     #[test]
     fn linux_distinguishes_absence_from_cancel() {
@@ -694,6 +711,7 @@ pub mod tests {
             ("zenity, failed query", error("NoReply"), works(), &cancel),
             ("neither", fails(NO_PORTAL), Answer::Missing, &absent),
             ("no bus", fails(NO_BUS), Answer::Missing, &absent),
+            ("no address", fails(NO_ADDRESS), Answer::Missing, &absent),
             (
                 "no portal of files",
                 fails(NO_FILE_CHOOSER),
@@ -713,6 +731,12 @@ pub mod tests {
                 &absent,
             ),
             (
+                "portal without its program",
+                error("Spawn.ExecFailed"),
+                Answer::Missing,
+                &absent,
+            ),
+            (
                 "broken zenity",
                 fails(NO_PORTAL),
                 fails("no library"),
@@ -723,6 +747,25 @@ pub mod tests {
             ("slow portal", Answer::Lost, Answer::Missing, &not_known),
             ("no reply", error("NoReply"), Answer::Missing, &not_known),
             ("denied", error("AccessDenied"), fails(""), &not_known),
+            ("silent bus", fails(SILENT_BUS), Answer::Missing, &not_known),
+            (
+                "odd address",
+                fails(ODD_ADDRESS),
+                Answer::Missing,
+                &not_known,
+            ),
+            (
+                "no process to spare",
+                error("Spawn.ForkFailed"),
+                Answer::Missing,
+                &not_known,
+            ),
+            (
+                "killed portal",
+                error("Spawn.ChildSignaled"),
+                Answer::Missing,
+                &not_known,
+            ),
             (
                 "odd query",
                 fails("something else"),
