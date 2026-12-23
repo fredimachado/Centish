@@ -36,6 +36,11 @@ hound = "3.5.1"
 name = "ir_bench"
 test = true
 
+# Its check of the trim through the whole amp.
+[[example]]
+name = "ir_level"
+test = true
+
 # soundor dev's builds, and tests: optimized enough to process audio in real
 # time, still with debug assertions and symbols.
 [profile.dev]
