@@ -212,6 +212,11 @@ impl Note {
         println!("off {off:?}");
         off.into_iter().all(|off| off < 1e-4)
     }
+
+    /// What the plugin says it plays.
+    fn playback(&self) -> Vec<u32> {
+        self.plugin.stream_buffer("irPlayback").unwrap()
+    }
 }
 
 fn wav(ir: &Ir) -> Vec<u8> {
@@ -621,6 +626,84 @@ fn damaged_same_id_cannot_reuse_audio() {
 }
 
 #[test]
+fn playback_reports_the_destination() {
+    const FADING: u32 = 1;
+    const WAITING: u32 = 2;
+    const DAMAGED: u32 = 4;
+    alone("playback_reports_the_destination", &[()], |()| {
+        let [a, b, c] = [1, 2, 3].map(|seed| cabinet(48_000, 0.1, seed));
+        let empty = Session {
+            double: true,
+            block: 64,
+            ..EMPTY
+        };
+        let left = |ir| Session {
+            left: Some(ir),
+            ..empty
+        };
+        let mut note = Note::new(&empty);
+        let controller = TestController::<PluginController>::for_processor(&note.plugin);
+        assert_eq!(note.plugin.stream_buffer::<u32>("irPlayback"), None);
+        let y = note.play(0.1);
+        assert_eq!(note.playback(), [0, 0, 0, 0]);
+        assert!(note.plays(&y, &empty));
+
+        // The state names a response whose kernel is not there yet.
+        hold(&controller, &a.to_words(), &[], true);
+        publish(&controller, &mut note.plugin);
+        let y = note.play(SETTLED);
+        assert_eq!(note.playback(), [0, 0, WAITING, WAITING]);
+        assert!(note.plays(&y, &empty));
+        controller.restored(&RestoreReport::default());
+        note.play(0.01);
+        assert_eq!(note.playback(), [a.id(), a.id(), FADING, FADING]);
+        let y = note.play(SETTLED);
+        assert_eq!(note.playback(), [a.id(), a.id(), 0, 0]);
+        assert!(note.plays(&y, &left(&a)));
+
+        // Another asked for during a fade comes after it.
+        restore(&controller, &mut note.plugin, &b.to_words(), &[], true);
+        note.play(0.01);
+        restore(&controller, &mut note.plugin, &c.to_words(), &[], true);
+        note.play(0.005);
+        assert_eq!(note.playback(), [b.id(), b.id(), FADING, FADING]);
+        note.play(0.01);
+        assert_eq!(note.playback(), [c.id(), c.id(), FADING, FADING]);
+        let y = note.play(SETTLED);
+        assert_eq!(note.playback(), [c.id(), c.id(), 0, 0]);
+        assert!(note.plays(&y, &left(&c)));
+
+        // Rejected on one side, sound on the other.
+        restore(
+            &controller,
+            &mut note.plugin,
+            &damaged(&a),
+            &b.to_words(),
+            false,
+        );
+        note.play(0.01);
+        assert_eq!(note.playback(), [0, b.id(), FADING | DAMAGED, FADING]);
+        let y = note.play(SETTLED);
+        assert_eq!(note.playback(), [0, b.id(), DAMAGED, 0]);
+        let wanted = Session {
+            right: Some(&b),
+            linked: false,
+            ..empty
+        };
+        assert!(note.plays(&y, &wanted));
+
+        // Too short to hold even an id.
+        restore(&controller, &mut note.plugin, &[1], &[], false);
+        let y = note.play(SETTLED);
+        assert_eq!(note.playback(), [0, 0, DAMAGED, 0]);
+        assert!(note.plays(&y, &empty));
+        restore(&controller, &mut note.plugin, &[], &[], true);
+        note.play(0.01);
+        assert_eq!(note.playback(), [0, 0, 0, 0]);
+    });
+}
+
+#[test]
 fn late_worker_cannot_publish() {
     alone("late_worker_cannot_publish", &[()], |()| {
         let [a, b] = [1, 2].map(|seed| cabinet(48_000, 0.1, seed));
@@ -743,12 +826,14 @@ fn switching_while_playing_is_smooth_and_allocates_nothing() {
                 Box::new(|| link(&controller, true)),
                 Box::new(|| set_field(&controller, IrSide::Left, &damaged(&sides[0]))),
             ];
+            let mut playback = vec![];
             for (step, act) in acts.iter().enumerate() {
                 act();
                 publish(&controller, &mut plugin);
                 let before = plugin.allocations();
                 let y = plugin.process(&[parts.next().unwrap()]);
                 allocations += plugin.allocations() - before;
+                playback.push(plugin.stream_buffer::<u32>("irPlayback").unwrap());
                 for (side, y) in y.iter().enumerate() {
                     if step > 1 {
                         let joined: Vec<f32> = [&last[side..=side], y].concat();
@@ -762,6 +847,9 @@ fn switching_while_playing_is_smooth_and_allocates_nothing() {
                 }
             }
             assert_eq!(allocations, 0, "block {block}");
+            // Waiting, playing and damaged, at the end of each of the last steps.
+            let (id, last) = (sides[0].id(), &playback[9..]);
+            assert_eq!(last, [[0, 0, 2, 2], [id, id, 0, 0], [0, 0, 4, 4]]);
         },
     );
 }

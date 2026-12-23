@@ -139,6 +139,11 @@ impl Convolver {
         self.id(self.to)
     }
 
+    /// Whether [`playing`](Self::playing) is still being faded to.
+    pub fn fading(&self) -> bool {
+        self.from != self.to
+    }
+
     /// Changes to response `id` (0: the built-in cabinet), at once with `jump`,
     /// else by a crossfade. Without its kernel, or during another crossfade,
     /// the one playing stays: ask again next block. Copies the kernel, so that
@@ -148,7 +153,7 @@ impl Convolver {
             self.from = self.to;
             self.fade = 1.;
         }
-        if id == self.playing() || self.from != self.to {
+        if id == self.playing() || self.fading() {
             return;
         }
         let next = if id == 0 {

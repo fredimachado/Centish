@@ -24,6 +24,10 @@ const VOICED_MASTERS: [f32; 2] = [0.4, 0.35];
 const DIRECT: f32 = 0.764;
 /// What the valve stages take to recover after the hardest drive, in seconds.
 const RECOVERY: f64 = 0.5;
+/// What `irPlayback` says of a voice's response, as soundor.config.ts has it.
+const FADING: u32 = 1;
+const WAITING: u32 = 2;
+const DAMAGED: u32 = 4;
 /// Samples between the moments a moving control reaches the circuit.
 const REFRESH: u32 = 16;
 
@@ -625,13 +629,21 @@ impl Processor for PluginProcessor {
             ctx.resources.ir_right_kernel.get()
         };
         let quiet = [!self.settled, !self.settled || self.resting];
+        let mut playback = [0; 4];
         for (i, (words, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
             let id = ir::id(words);
             let damaged = !words.is_empty() && ir::rejected(kernels, id);
             let id = if damaged { 0 } else { id };
             let kernel = ir::find_kernel(kernels, id, ctx.sample_rate);
-            self.amps[i].convolver.select(id, kernel, quiet[i]);
+            let convolver = &mut self.amps[i].convolver;
+            convolver.select(id, kernel, quiet[i]);
+            let waiting = id != 0 && id != convolver.playing() && kernel.is_none();
+            playback[i] = convolver.playing();
+            playback[i + 2] = u32::from(convolver.fading()) * FADING
+                + u32::from(waiting) * WAITING
+                + u32::from(damaged) * DAMAGED;
         }
+        ctx.streams.ir_playback.publish(&playback);
         ctx.report_tail_seconds(tail_seconds(ctx.state));
         let mut channels = ctx.audio.channels();
         let Some(left) = channels.next() else {

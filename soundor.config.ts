@@ -177,6 +177,10 @@ export default defineSoundorConfig({
       inputPeak: { type: 'float32' },
       outputPeak: { type: 'float32' },
       gateGain: { type: 'float32' },
+      // What the cabinets play: the left's and the right's response (0 is the
+      // built-in one), then a set of flags each: 1 it is being faded to, 2 the
+      // state's waits for its kernel, 4 the state's is damaged.
+      irPlayback: { type: 'buffer<uint32>', maxLength: 4 },
     },
   },
   // Settings of the amp's front panel: what a preset and an A/B setup hold.
