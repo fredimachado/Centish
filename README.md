@@ -128,7 +128,7 @@ Click **Load IR** in the strip under the rack and choose a WAV impulse response,
 
 Centish saves the response inside the session, so you can move or delete the WAV afterwards. Presets and A/B leave it alone. **Reset** brings back the built-in cabinet.
 
-**Before you go back to Centish 0.11.0,** read [this warning](docs/impulse-responses.md#before-you-go-back-to-an-older-version). That version does not know about loaded responses. Change anything there and save, and they are gone for good, without a message.
+**Before you go back to Centish 0.11.0,** read [this warning](docs/impulse-responses.md#before-you-go-back-to-an-older-version). That version does not know about loaded responses. Change anything there and save, and they are gone for good, without a message. Playing a project that automates a Centish control counts as a change.
 
 [Cabinet impulse responses](docs/impulse-responses.md) covers the files that work, levels, the messages and where it has been tried.
 

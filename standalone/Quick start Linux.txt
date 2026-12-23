@@ -26,6 +26,10 @@ YOUR OWN CABINET (IMPULSE RESPONSE)
 Load: click Load IR under the rack and pick a WAV, mono or stereo. Cab must be
 on to hear it. The file window needs zenity or an XDG desktop portal. A window
 that fails after it opened can look like Cancel. Your cabinet stays as it was.
+Close Centish with the file window open and that window can stay: what you
+pick there is thrown away. Press its Cancel, then use Load IR again. Picked a
+file and nothing happened? With zenity, rename the file or folder if accented
+letters in its name look wrong.
 Clear: Built-in goes back to Centish's own cabinet.
 Link: L+R means both sides play the same one. Click LINK L/R to give each side
 its own, pick L or R there, then Load IR. You hear the right side with Double
@@ -34,7 +38,8 @@ Recall: the response is saved with your session (Live saves it when you close
 Live), so you may move or delete the WAV. Presets and A/B leave it alone.
 Reset brings back the built-in cabinet.
 WARNING: Centish 0.11.0 does not know about loaded responses. Change anything
-there and save, and they are gone for good, without a message. Before you run
+there and save, and they are gone for good, without a message. In a DAW,
+playing automation counts as a change. Before you run
 an older Live, copy ~/.config/Centish/Live.xml somewhere else.
 More: docs/impulse-responses.md on the project page.
 

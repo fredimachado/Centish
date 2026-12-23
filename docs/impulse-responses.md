@@ -8,7 +8,7 @@ Centish has a cabinet and microphone sound built in. You can put your own in its
 
 **Centish 0.11.0 can erase your loaded responses for good, without telling you.** It does not know about them. It opens a session that has them without a word and plays the built-in cabinet.
 
-If you save from there without touching anything, nothing is lost. If you change anything first, such as a knob, a preset or a click on A or B, and then save, every loaded response is gone from that session. There is no message and no way to get them back.
+A change is enough. Turn a knob, load a preset or click A or B, then save, and every loaded response is gone from that session. Playing a project that automates any Centish control counts as a change, even if you touch nothing. There is no message and no way to get them back. A copy of the project is what protects you.
 
 - Keep your WAV files.
 - Keep a copy of a project before you open it in 0.11.0.
@@ -161,6 +161,9 @@ Your cabinet stays as it was.
 ## Linux
 
 The VST3 and Centish Live need zenity or an XDG desktop portal to show the file window. A file window that fails after it has opened can look like Cancel. Your cabinet stays as it was and there is no message.
+
+- If you close the editor, or Centish Live, while the file window is open, the window can stay behind. A file you pick in it is thrown away. Close it with its own Cancel, open Centish again and use **Load IR**.
+- If you pick a file and nothing loads, with no message, look at its name and the names of the folders above it. With zenity, this happens when one is in an old text encoding, so that accented letters often look wrong in your file manager. Rename it with plain letters and load the file again.
 
 ## In the browser
 

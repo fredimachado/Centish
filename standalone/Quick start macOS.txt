@@ -37,7 +37,8 @@ Recall: the response is saved with your session (Live saves it when you close
 Live), so you may move or delete the WAV. Presets and A/B leave it alone.
 Reset brings back the built-in cabinet.
 WARNING: Centish 0.11.0 does not know about loaded responses. Change anything
-there and save, and they are gone for good, without a message. Before you run
+there and save, and they are gone for good, without a message. In a DAW,
+playing automation counts as a change. Before you run
 an older Live, copy this file somewhere else:
   ~/Library/Application Support/Centish/Live.xml
 More: docs/impulse-responses.md on the project page.
