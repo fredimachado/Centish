@@ -1756,13 +1756,14 @@ fn preview_only_targets_its_response() {
     let built_in = || session(None, None, true, false);
     let half = || session(None, Some(&b), false, false);
     let half_pair = || session(Some(&a), None, false, true);
+    let other_half = || session(None, Some(&b), false, true);
     // The session, whose trim is previewed, then the trims that are heard
     // with -150 previewed. A pair's is the left one.
     const BOTH: [i16; 2] = [-150, -150];
     const LEFT: [i16; 2] = [-150, 35];
     const RIGHT: [i16; 2] = [-20, -150];
     const SAVED: [i16; 2] = [-20, 35];
-    let rows: [(Session, [u32; 3], [i16; 2]); 30] = [
+    let rows: [(Session, [u32; 3], [i16; 2]); 32] = [
         (linked(), [3, x, x], BOTH),
         // One of two sides that sound as one, or another response.
         (linked(), [1, x, x], SAVED),
@@ -1792,6 +1793,8 @@ fn preview_only_targets_its_response() {
         // The one left of a pair, however the editor sees it.
         (half_pair(), [3, x, y], BOTH),
         (half_pair(), [1, x, 0], BOTH),
+        (half_pair(), [3, x, 0], BOTH),
+        (other_half(), [3, 0, y], BOTH),
         (half_pair(), [2, 0, y], SAVED),
         // What no editor says.
         (linked(), [0, x, x], SAVED),

@@ -224,14 +224,19 @@ function preview({ side, current, cabinets }: TrimEdit) {
   }
 }
 
+/** Set while a control ends its gesture by itself. */
+let lettingGo = false;
+
 /** Ends the gesture without a word to the processing. Returns whether that has a preview to end. */
-function leaveTrim(): boolean {
+function leaveTrim({ side }: TrimEdit): boolean {
   const previewed = renewal !== undefined;
   clearInterval(renewal);
   renewal = undefined;
   trimming = resting;
-  // The control may still be held: its next gesture is one with another parameter.
-  trims = { left: trimOf('left'), right: trimOf('right') };
+  // Ended by anyone else, the control may still be held, and has to begin again
+  // with another parameter. One that let go keeps its own: it may begin the next
+  // gesture in the same event, before it could be given another.
+  if (!lettingGo) trims = { ...trims, [side]: trimOf(side) };
   return previewed;
 }
 
@@ -271,7 +276,7 @@ function finishTrim(): void {
   reconcile();
   if (trimming.kind === 'idle') return;
   const { side, initial, current, cabinets } = trimming;
-  const previewed = leaveTrim();
+  const previewed = leaveTrim(trimming);
   try {
     if (current !== initial) {
       // Of what is left of a stereo pair, the left field is the right side's, too.
@@ -289,14 +294,14 @@ function finishTrim(): void {
 /** Back to the trim the state holds. */
 export function cancelTrim(): void {
   if (trimming.kind === 'idle') return;
-  if (leaveTrim()) withdraw();
+  if (leaveTrim(trimming)) withdraw();
   wakeReaders();
 }
 
 /**
- * A side's trim in dB, as a control takes it. It is good for one gesture: when
- * that is over, whoever ended it, there is another one (`trims`), and a control
- * still held to this one, as by a drag that Undo ended, moves nothing.
+ * A side's trim in dB, as a control takes it. Once anything but the control has
+ * ended a gesture of it, there is another one (`trims`), and a control still held
+ * to this one, as by a drag that Undo ended, moves nothing.
  */
 function trimOf(side: IrSide): RangeParameter {
   const min = MIN_TRIM / 10;
@@ -306,7 +311,7 @@ function trimOf(side: IrSide): RangeParameter {
     const cabinet = sides(readCabinets())[side];
     return cabinet.kind === 'response' ? cabinet.trim / 10 : 0;
   };
-  const parameter: RangeParameter = track({
+  const tracked: RangeParameter = track({
     // 0 is the response as it was recorded.
     info: { label: 'Level', min, max, step: 0.1, default: 0 },
     get,
@@ -325,6 +330,17 @@ function trimOf(side: IrSide): RangeParameter {
     format: (value = get()) => `${value.toFixed(1)} dB`,
     parse: parsers.number,
   });
+  const parameter: RangeParameter = {
+    ...tracked,
+    endGesture() {
+      lettingGo = true;
+      try {
+        tracked.endGesture();
+      } finally {
+        lettingGo = false;
+      }
+    },
+  };
   return parameter;
 }
 let trims: Readonly<Record<IrSide, RangeParameter>> = { left: trimOf('left'), right: trimOf('right') };

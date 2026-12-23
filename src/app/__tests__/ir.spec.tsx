@@ -630,12 +630,25 @@ function clock() {
   onTestFinished(() => { vi.useRealTimers(); });
 }
 const level = () => screen.getByRole('adjustable', { name: 'IR level' });
-/** A drag of the control, 100 px long here, where nothing is laid out. The test ends it as it likes. */
-async function drag(...to: number[]) {
+/** The control, 100 px long here, where nothing is laid out. */
+function laidOut() {
   const node = level();
   vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(
     { x: 0, y: 0, width: 100, height: 20 } as ReturnType<typeof node.getBoundingClientRect>);
-  const at = (x: number) => ({ pointerId: 1, button: 0, pageX: x, pageY: 10, clientX: x, clientY: 10 });
+  return node;
+}
+const at = (x: number) => ({ pointerId: 1, button: 0, pageX: x, pageY: 10, clientX: x, clientY: 10 });
+/** So many clicks in a row. The last release and its `dblclick` come in one go, with no render between them. */
+async function click(x: number, times = 1, altKey = false) {
+  const node = laidOut();
+  for (let detail = 1; detail <= times; detail++) {
+    await act(() => { fireEvent.pointerDown(node, { ...at(x), altKey, detail }); });
+    await act(() => { fireEvent.pointerUp(node, { ...at(x), altKey }); });
+  }
+}
+/** A drag of the control, which the test ends as it likes. */
+async function drag(...to: number[]) {
+  const node = laidOut();
   const move = (x: number) => act(() => { fireEvent.pointerMove(node, at(x)); });
   await act(() => { node.focus(); fireEvent.pointerDown(node, at(to[0]!)); });
   for (const x of to.slice(1)) await move(x);
@@ -785,6 +798,11 @@ test('preview_withdraws_on_every_exit', async () => {
       await held.move(7);
       mockNative('previewIrTrim', hear);
     }, () => linked(a, 10), []],
+    ['a failed renewal', async () => {
+      mockNative('previewIrTrim', () => { throw new Error('gone'); });
+      await advanceTime(100);
+      mockNative('previewIrTrim', hear);
+    }, () => linked(a, 10), []],
     ['unmount', () => editor.unmount(), () => linked(a, 10), []],
   ];
   const timers = vi.getTimerCount();
@@ -796,7 +814,14 @@ test('preview_withdraws_on_every_exit', async () => {
     expect(heard().at(-1), name).toEqual([3, 11, 11, trim]);
     await exit(held, trim);
     expect(session(), name).toEqual(after(trim));
-    if (name !== 'a failed call') {
+    // The control shows what is saved now, and Undo whether there is a step.
+    if (name !== 'unmount') {
+      expect(screen.queryByRole('adjustable', { name: 'IR level' })?.accessibility.value?.now, name)
+        .toBe(after(trim).irLeft.length ? after(trim).irLeftTrim / 10 : undefined);
+      expect(!screen.getByRole('button', { name: 'Undo' }).accessibility.state?.disabled, name)
+        .toBe(history.canUndo());
+    }
+    if (!name.startsWith('a failed')) {
       expect(heard().filter(said => said !== 'write').at(-1), name).toEqual(withdrawn);
     }
     // Nothing goes on, whatever the mouse still does.
@@ -821,6 +846,105 @@ test('preview_withdraws_on_every_exit', async () => {
   expect(line()).toBe(changed);
   expect(heard().at(-1)).toEqual(withdrawn);
   await held.release();
+});
+
+test('each gesture of the level is taken, however soon after the last', async () => {
+  clock();
+  await render(<App />);
+  const user = userEvent.setup();
+  const { heard } = listen();
+  const wheel = () => user.wheel(level(), { deltaY: -1 });
+  const arrow = async () => { level().focus(); await user.keyboard('{ArrowUp}'); };
+  const remove = async () => { level().focus(); await user.keyboard('{Delete}'); };
+  const pull = async () => (await drag(50, 30, -50)).release();
+  // The thumb is in the middle. What a gesture leaves by itself:
+  const alone: [string, () => Promise<void>, (trim: number) => void][] = [
+    ['a double click on the thumb', () => click(50, 2), trim => expect(trim).toBe(0)],
+    ['a double click beside it', () => click(80, 2), trim => expect(trim).toBeGreaterThan(0)],
+    ['a click beside it', () => click(80), trim => expect(trim).toBeGreaterThan(0)],
+    ['an Alt+click', () => click(50, 1, true), trim => expect(trim).toBe(0)],
+    ['Delete', remove, trim => expect(trim).toBe(0)],
+    ['a drag', pull, trim => expect(trim).toBe(-360)],
+  ];
+  for (const [name, gesture, left] of alone) {
+    await restore(linked(a, -120));
+    await gesture();
+    left(state.irLeftTrim.get());
+    expect(steps(), name).toEqual(['Change IR level']);
+    // And the same within the 250 ms of the wheel's and the arrows' own.
+    for (const turn of [wheel, arrow]) {
+      await restore(linked(a, -120));
+      await turn();
+      heard();
+      await gesture();
+      left(state.irLeftTrim.get());
+      expect(heard().at(-1), name).toEqual(withdrawn);
+      await advanceTime(300);
+      left(state.irLeftTrim.get());
+      expect(steps(), name).toEqual(['Change IR level', 'Change IR level']);
+    }
+  }
+  for (const [first, second] of [[wheel, arrow], [arrow, wheel]] as const) {
+    await restore(linked(a, -120));
+    await first();
+    await advanceTime(300);
+    const one = state.irLeftTrim.get() + 120;
+    await restore(linked(a, -120));
+    await first();
+    await second();
+    await advanceTime(300);
+    expect(state.irLeftTrim.get()).toBe(-120 + 2 * one);
+  }
+
+  // A wheel that turns on after Undo took its first ticks begins a step of its own.
+  await restore(linked(a, -120));
+  await wheel();
+  await wheel();
+  await user.click(screen.getByRole('button', { name: 'Undo' }));
+  await wheel();
+  await advanceTime(300);
+  expect(state.irLeftTrim.get()).toBeGreaterThan(-120);
+  expect(steps()).toEqual(['Change IR level']);
+});
+
+test('a touch of the level changes nothing', async () => {
+  await render(<App />);
+  const { heard } = listen();
+  await restore(linked(a, -120));
+  const request = await ask();
+  heard();
+  await click(50);
+  expect(heard()).toEqual([]);
+  expect(steps()).toEqual([]);
+  await request.answer(mono(c, 30));
+  expect(session()).toEqual(linked(c, 30));
+  expect(steps()).toEqual(['Load IR']);
+});
+
+test('a level of the other side comes after the first', async () => {
+  clock();
+  await render(<App />);
+  const user = userEvent.setup();
+  const wheel = () => user.wheel(level(), { deltaY: -1 });
+  await restore(apart(a, 10, b, 20));
+  await wheel();
+  await user.click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+  await wheel();
+  await advanceTime(300);
+  expect(state.irLeftTrim.get()).toBeGreaterThan(10);
+  expect(state.irRightTrim.get()).toBeGreaterThan(20);
+  expect(steps()).toEqual(['Change IR level', 'Change IR level']);
+
+  // Nor is it lost with two controls, neither of which ends the other's gesture.
+  await restore(apart(a, 10, b, 20));
+  const [left, right] = [ir.getTrim('left')!, ir.getTrim('right')!];
+  await act(() => {
+    left.beginGesture(); left.set(3);
+    right.beginGesture(); right.set(4); right.endGesture();
+    left.set(5); left.endGesture();
+  });
+  expect(session()).toEqual(apart(a, 30, b, 40));
+  expect(steps()).toEqual(['Change IR level', 'Change IR level']);
 });
 
 test('wheel_and_arrows_share_gesture_order', async () => {

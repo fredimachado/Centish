@@ -565,6 +565,19 @@ test('a level is heard while it moves, saved once at the end, and goes with the 
   await heard(loud);
   await expect(undo).not.toBeEnabled();
 
+  // A double click on the thumb goes back to 0 dB, as one step.
+  await plugin.host.setState(after);
+  await heard(quiet);
+  const box = await level.getBounds();
+  await level.dblclick({ position: { x: 4, y: box.height / 2 } });
+  await expect.poll(trim).toBe(0);
+  await heard(loud);
+  await undo.click();
+  await expect.poll(trim).toBe(-360);
+  await expect(undo).not.toBeEnabled();
+  await plugin.host.setState(before);
+  await heard(loud);
+
   // The editor goes in a drag, and nobody ends the preview: it ends by itself.
   await drag();
   await plugin.host.closeEditor();
