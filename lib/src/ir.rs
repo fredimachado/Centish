@@ -67,7 +67,7 @@ impl RateSet {
         for slot in &self.slots {
             match slot.compare_exchange(0, bits, Relaxed, Relaxed) {
                 Ok(_) => return,
-                Err(held) if held == bits => return,
+                Err(held) if f64::from_bits(held) as f32 == rate as f32 => return,
                 Err(_) => {}
             }
         }
@@ -793,6 +793,15 @@ mod tests {
         }
         let last: Vec<f64> = (12..20).map(|i| 60_000. + f64::from(i)).collect();
         assert_eq!(sorted(set.rates(0.)), last);
+
+        // One that is the same as an `f32` takes no place in a full set.
+        let set = RateSet::new();
+        let full = [&eight[..7], &[44_055.944_055_944_06]].concat();
+        for rate in &full {
+            set.record(*rate);
+        }
+        set.record(44_055.944);
+        assert_eq!(set.rates(0.), full);
     }
 
     #[test]
