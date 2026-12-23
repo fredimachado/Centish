@@ -1,12 +1,14 @@
 //! Checks the automatic trim through the whole amp, and writes a listening
 //! comparison to judge it by ear.
 //!
-//!     cargo run --release --manifest-path lib/Cargo.toml --example ir_level -- \
+//!     cargo run -q --release --manifest-path lib/Cargo.toml --example ir_level -- \
 //!         <folder of responses> <reference.wav> <folder to write to> [<measured>]
 //!
-//! Needs `npm run gen` first. It measures at most `<measured>` of the folder's
+//! Without `-q`, Cargo prints the folders' and the reference's names. Needs
+//! `npm run gen` first. It measures at most `<measured>` of the folder's
 //! responses (500), spread over it, and writes numbered excerpts and a
-//! README.txt to the last folder. It says counts and levels only, and names no
+//! README.txt to the last folder, which has to be new or empty and apart from
+//! what is read. It says counts and levels only, and names no
 //! file: the responses may be anyone's. What it writes is processed guitar:
 //! the trim is applied to the responses in memory.
 use plugin::{BUILT_IN, Capture, Ir, Match, PluginProcessor, gated_power, match_trim, read_file};
@@ -15,16 +17,13 @@ use soundor::json::{Json, member, parse};
 use soundor::testing::{Status, TestProcessor};
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 const RATE: u32 = 48_000;
 const BLOCK: usize = 512;
 /// A listening excerpt, in seconds: the DI, then its start again.
 const EXCERPT: usize = 12;
-
-/// The three renders of a comparison, in their order.
-const KINDS: [&str; 3] = ["built-in", "0dB", "matched"];
 
 /// Parameters that are not at their defaults.
 type Settings = Vec<(String, f64)>;
@@ -181,7 +180,11 @@ struct Summary {
 }
 
 impl Summary {
-    fn of(errors: &[f64]) -> Self {
+    /// `None` when there are none.
+    fn of(errors: &[f64]) -> Option<Self> {
+        if errors.is_empty() {
+            return None;
+        }
         let sorted = |mut x: Vec<f64>| {
             x.sort_by(f64::total_cmp);
             x
@@ -193,23 +196,58 @@ impl Summary {
         };
         let signed = sorted(errors.to_vec());
         let absolute = sorted(errors.iter().map(|x| x.abs()).collect());
-        Self {
+        Some(Self {
             count: errors.len(),
             median: at(&signed, 0.5),
             absolute: at(&absolute, 0.5),
             most: at(&absolute, 0.95),
             lowest: signed[0],
             highest: signed[signed.len() - 1],
-        }
+        })
     }
 
-    fn say(&self, of: &str) {
-        println!(
+    /// What to say of these errors.
+    fn line(of: &str, errors: &[f64]) -> String {
+        let Some(x) = Self::of(errors) else {
+            return format!("{of}: none to measure");
+        };
+        format!(
             "{of}: {} measured, signed median {:+.2} dB, median absolute {:.2} dB, \
              95th percentile {:.2} dB, from {:+.2} to {:+.2} dB",
-            self.count, self.median, self.absolute, self.most, self.lowest, self.highest
-        );
+            x.count, x.median, x.absolute, x.most, x.lowest, x.highest
+        )
     }
+}
+
+/// Whether the tool may write to `out`: a folder that is new or empty, so that
+/// it overwrites nothing, outside the ones it reads. Paths are compared as they
+/// resolve, not as they are spelled.
+fn output_folder(out: &Path, responses: &Path, reference: &Path) -> Result<(), String> {
+    let read = |path: &Path| {
+        path.canonicalize()
+            .map_err(|_| "the responses or the reference cannot be found".to_owned())
+    };
+    let responses = read(responses)?;
+    let mut beside = read(reference)?;
+    beside.pop();
+    // A folder still to be made resolves as far as it exists. What is below
+    // that may not step back up, or it could lead anywhere.
+    let unusable = || "the folder to write to cannot be used".to_owned();
+    let out = std::path::absolute(out).map_err(|_| unusable())?;
+    let there = out.ancestors().find(|x| x.exists()).ok_or_else(unusable)?;
+    let to_make = out.strip_prefix(there).map_err(|_| unusable())?;
+    if to_make.components().any(|x| x == Component::ParentDir) {
+        return Err(unusable());
+    }
+    let resolved = there.canonicalize().map_err(|_| unusable())?.join(to_make);
+    if resolved.starts_with(responses) || resolved.starts_with(beside) {
+        return Err("nothing is written among the responses or beside the reference".into());
+    }
+    let empty = || std::fs::read_dir(&out).is_ok_and(|mut x| x.next().is_none());
+    if there == out && !empty() {
+        return Err("the folder to write to must be new or empty".into());
+    }
+    Ok(())
 }
 
 /// `f` of every item, in their order, on half the machine's threads.
@@ -387,7 +425,11 @@ fn write(
         .flatten()
         .fold(0_f32, |peak, x| peak.max(x.abs()));
     let gain = (10_f32.powf(-1. / 20.) / peak).min(1.);
-    for (i, (output, kind)) in renders.iter().zip(KINDS).enumerate() {
+    for (i, (output, kind)) in renders
+        .iter()
+        .zip(["built-in", "0dB", "matched"])
+        .enumerate()
+    {
         let channels = if stereo { 2 } else { 1 };
         let spec = hound::WavSpec {
             channels,
@@ -492,23 +534,6 @@ fn compare(folder: &Path, di: &[f32], reference: &Path, found: &[Found]) {
         ),
     ];
 
-    // A run before this one may have had other comparisons: its excerpts go,
-    // and nothing else.
-    for entry in std::fs::read_dir(folder).expect("a folder to write to") {
-        let entry = entry.expect("a folder to write to");
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let ours = name.split_once('-').is_some_and(|(number, rest)| {
-            number.parse::<u8>().is_ok()
-                && cases.iter().any(|(what, ..)| {
-                    KINDS
-                        .iter()
-                        .any(|kind| rest == format!("{what}-{kind}.wav"))
-                })
-        });
-        if ours {
-            std::fs::remove_file(entry.path()).expect("an old excerpt to remove");
-        }
-    }
     let mut key = format!(
         "Listening comparison: the automatic trim of impulse responses\n\n\
          The same {EXCERPT} seconds of guitar through the whole amp, compressor included.\n\
@@ -569,11 +594,10 @@ fn main() {
     let measured: usize = rest.first().map_or(500, |x| {
         x.to_str().and_then(|x| x.parse().ok()).expect("a count")
     });
-    let read = [Some(responses.as_path()), reference.parent()];
-    assert!(
-        read.iter().flatten().all(|folder| !out.starts_with(folder)),
-        "nothing is written among the responses"
-    );
+    if let Err(why) = output_folder(out, responses, reference) {
+        eprintln!("{why}");
+        std::process::exit(2);
+    }
     std::fs::create_dir_all(out).expect("a folder to write to");
     let start = std::time::Instant::now();
     let di = guitar();
@@ -586,7 +610,7 @@ fn main() {
         assert!(!trim.clamped);
         error(&di, &capture, trim.tenths, &built_in)
     });
-    Summary::of(&errors).say("generated responses");
+    println!("{}", Summary::line("generated responses", &errors));
 
     let files = wavs(responses);
     let read = parallel(&files, |path| find(path));
@@ -637,8 +661,18 @@ fn main() {
             .map(|x| x.2)
             .collect()
     };
-    Summary::of(&of(|_, _| true)).say("the folder's responses, all that were sampled");
-    Summary::of(&of(|clamped, like| !clamped && like)).say("  unclamped, starting like a response");
+    for (what, errors) in [
+        (
+            "the folder's responses, all that were sampled",
+            of(|_, _| true),
+        ),
+        (
+            "  unclamped, starting like a response",
+            of(|clamped, like| !clamped && like),
+        ),
+    ] {
+        println!("{}", Summary::line(what, &errors));
+    }
 
     compare(out, &di, reference, &found);
     println!("took {:.0} s", start.elapsed().as_secs_f64());
@@ -647,6 +681,99 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder of the test's own, removed with all it holds.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(what: &str) -> Self {
+            let name = format!("centish ir level {what} {}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            Self(folder)
+        }
+
+        fn below(&self, name: &str) -> PathBuf {
+            let folder = self.0.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            folder
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn writes_only_to_a_new_or_empty_folder() {
+        let folder = Folder::new("output");
+        let [responses, used, empty] = ["responses", "used", "empty"].map(|x| folder.below(x));
+        let reference = responses.join("reference.wav");
+        std::fs::write(&reference, b"").unwrap();
+        let theirs = used.join("README.txt");
+        std::fs::write(&theirs, "someone's").unwrap();
+        let check = |out: &Path| output_folder(out, &responses, &reference);
+
+        let why = check(&used).expect_err("a folder that holds a file");
+        assert!(why.contains("new or empty"), "{why}");
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "someone's");
+        check(&theirs).expect_err("a file");
+        assert_eq!(check(&empty), Ok(()));
+        assert_eq!(check(&folder.0.join("new").join("below")), Ok(()));
+        assert!(!folder.0.join("new").exists(), "the check made it");
+    }
+
+    #[test]
+    fn writes_nothing_among_the_responses_however_they_are_spelled() {
+        let folder = Folder::new("among");
+        let [responses, beside, apart] = ["responses", "beside", "apart"].map(|x| folder.below(x));
+        std::fs::create_dir(responses.join("bare")).unwrap();
+        let reference = apart.join("reference.wav");
+        std::fs::write(&reference, b"").unwrap();
+        let around = |from: PathBuf| from.join("..").join("responses");
+        let mut outs = vec![
+            responses.join("new"),
+            around(beside.clone()).join("bare"),
+            around(beside).join("new"),
+            // The reference's folder is read too.
+            apart.join("new"),
+        ];
+        if cfg!(windows) {
+            let shouted = responses.to_str().unwrap().to_uppercase();
+            outs.push(PathBuf::from(shouted).join("new"));
+        }
+        for (i, out) in outs.iter().enumerate() {
+            let why = output_folder(out, &responses, &reference).expect_err(&i.to_string());
+            assert!(why.contains("among"), "{i}: {why}");
+        }
+        // Through a folder that is not there, which only Windows takes as it is
+        // spelled.
+        let through = around(folder.0.join("missing")).join("new");
+        output_folder(&through, &responses, &reference).expect_err("through nothing");
+    }
+
+    #[test]
+    fn a_bare_reference_name_guards_only_its_own_folder() {
+        let folder = Folder::new("bare");
+        let responses = folder.below("responses");
+        // Tests run in the crate's folder, so this names a file there.
+        let reference = Path::new("Cargo.toml");
+        let check = |out: &Path| output_folder(out, &responses, reference);
+        assert_eq!(check(&folder.0.join("new")), Ok(()));
+        check(Path::new("a new folder")).expect_err("beside the reference");
+    }
+
+    #[test]
+    fn nothing_to_measure_is_said_and_does_not_panic() {
+        assert_eq!(Summary::line("sampled", &[]), "sampled: none to measure");
+        let one = Summary::line("sampled", &[-0.5]);
+        assert!(
+            one.starts_with("sampled: 1 measured, signed median -0.50 dB"),
+            "{one}"
+        );
+    }
 
     /// Against the built-in cabinet itself: no corpus, no offset.
     #[test]
@@ -664,8 +791,11 @@ mod tests {
                 error(di, &capture, trim.tenths, &built_in)
             })
             .collect();
-        let summary = Summary::of(&errors);
-        summary.say("generated responses, one phrase");
+        println!(
+            "{}",
+            Summary::line("generated responses, one phrase", &errors)
+        );
+        let summary = Summary::of(&errors).expect("generated responses");
         assert!(
             summary.median.abs() <= 0.5,
             "signed median {}",
