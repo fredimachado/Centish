@@ -248,10 +248,22 @@ fn main() {
 mod tests {
     use super::*;
 
+    /// A folder of the test's own, removed with all it holds.
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn bench_output_is_anonymous() {
-        let name = format!("centish sentinel {}.wav", std::process::id());
-        let path = std::env::temp_dir().join(name);
+        let name = format!("centish sentinel bench {}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        let folder = Folder(folder);
+        let path = folder.0.join("Sentinel.wav");
         let mut reports = vec![fidelity(&path)];
         for (text, x) in [("48000 Hz, 0 ms", 0.5_f32), ("silent", 0.)] {
             let spec = hound::WavSpec {
@@ -266,8 +278,10 @@ mod tests {
             reports.push(fidelity(&path));
             assert!(reports[reports.len() - 1].contains(text), "{reports:?}");
         }
-        std::fs::remove_file(&path).unwrap();
         assert!(reports[0].contains("could not be read"), "{reports:?}");
-        assert!(!reports.concat().contains("sentinel"), "{reports:?}");
+        assert!(
+            !reports.concat().to_lowercase().contains("sentinel"),
+            "{reports:?}"
+        );
     }
 }
