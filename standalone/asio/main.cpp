@@ -11,6 +11,7 @@ using namespace juce;
 
 class Player;
 static String checkRecall (Player&);
+static String checkCabinets();
 
 // Files that travel with the app sit beside it: next to the exe, or on macOS
 // next to the .app bundle rather than inside it.
@@ -277,8 +278,13 @@ public:
                           + String (first) + ", peak " + String (peak, 5) + "\n";
             }
         }
-        const auto recall = checkRecall (*this);
-        return recall.startsWith ("FAIL") ? recall : result + recall;
+        for (const auto& checked : { checkRecall (*this), checkCabinets() })
+        {
+            if (checked.startsWith ("FAIL"))
+                return checked;
+            result += checked;
+        }
+        return result;
     }
 
     std::atomic<int> input { 1 }; // zero-based
@@ -438,6 +444,161 @@ static String checkRecall (Player& first)
                    + String (parameter ? parameter->getValue() : -1.0f);
     }
     return "All amp parameters, input, mute, buffer, driver and fallback checks passed.\n";
+}
+
+// The amp's own document, which JUCE wraps in its own. `change` edits it in place.
+static var ampDocument (AudioPluginInstance& amp, const std::function<void (var&)>& change = {})
+{
+    MemoryBlock data, json;
+    amp.getStateInformation (data);
+    auto xml = AudioProcessor::getXmlFromBinary (data.getData(), (int) data.getSize());
+    auto* component = xml ? xml->getChildByName ("IComponent") : nullptr;
+    if (! component || ! json.fromBase64Encoding (component->getAllSubText()))
+        return {};
+    auto document = JSON::parse (json.toString());
+    if (change && document["state"].isObject() && document["parameters"].isObject())
+    {
+        change (document);
+        const auto text = JSON::toString (document, true);
+        component->deleteAllTextElements();
+        component->addTextElement (MemoryBlock (text.toRawUTF8(), text.getNumBytesAsUTF8()).toBase64Encoding());
+        AudioProcessor::copyXmlToBinary (*xml, data);
+        amp.setStateInformation (data.getData(), (int) data.getSize());
+    }
+    return document;
+}
+
+// Impulse responses recalled from the settings alone: these are made here, and no
+// WAV of them exists. Part of --check, on the same terms as checkRecall.
+static String checkCabinets()
+{
+    // A decaying noise as lib/src/ir.rs packs it: format, rate, id, name, samples.
+    auto response = [] (uint32 seed, float gain)
+    {
+        constexpr uint32 rate = 48000;
+        constexpr int length = 4800;
+        Array<var> samples;
+        uint32 id = 0x811c9dc5;
+        auto hash = [&id] (uint32 word)
+        {
+            for (int shift = 0; shift < 32; shift += 8)
+                id = (id ^ ((word >> shift) & 255)) * 0x01000193;
+        };
+        hash (rate);
+        for (int i = 0; i < length; ++i)
+        {
+            seed = seed * 1664525 + 1013904223;
+            const auto noise = (float) (seed / 2147483648.0 - 1.0);
+            const auto sample = gain * 0.1f * noise * std::exp (-7.0f * (float) i / (float) length);
+            uint32 bits;
+            std::memcpy (&bits, &sample, sizeof bits);
+            hash (bits);
+            samples.add ((int64) bits);
+        }
+        Array<var> words;
+        for (const uint32 word : { (uint32) 1, rate, jmax (id, (uint32) 1), (uint32) 4,
+                                   (uint32) ByteOrder::littleEndianInt ("Test") })
+            words.add ((int64) word);
+        words.addArray (samples);
+        return var (words);
+    };
+    struct Session { var left, right; int leftTrim, rightTrim; bool stereo, dual, cab; };
+    auto set = [] (Player& p, const Session& s)
+    {
+        ampDocument (*p.amp, [&s] (var& document)
+        {
+            auto* state = document["state"].getDynamicObject();
+            state->setProperty ("irLeft", s.left);
+            state->setProperty ("irRight", s.right);
+            state->setProperty ("irLeftTrim", s.leftTrim);
+            state->setProperty ("irRightTrim", s.rightTrim);
+            state->setProperty ("irLinked", false);
+            state->setProperty ("irStereo", s.stereo);
+            auto* parameters = document["parameters"].getDynamicObject();
+            parameters->setProperty ("double", s.dual);
+            parameters->setProperty ("cab", s.cab);
+        });
+    };
+    constexpr int blockSize = 128, frames = 128 * blockSize;
+    auto render = [] (Player& p)
+    {
+        AudioBuffer<float> out (2, frames), block (2, blockSize);
+        MidiBuffer midi;
+        p.amp->prepareToPlay (48000, blockSize);
+        for (int at = 0; at < frames; at += blockSize)
+        {
+            block.clear();
+            for (int i = 0; i < blockSize; ++i)
+                block.setSample (0, i, 0.2f * std::sin (0.02f * (float) (at + i)));
+            p.amp->processBlock (block, midi);
+            for (int side = 0; side < 2; ++side)
+                out.copyFrom (side, at, block, side, 0, blockSize);
+        }
+        p.amp->releaseResources();
+        return out;
+    };
+    // How far one output is from another, as a part of the latter.
+    auto apart = [] (const AudioBuffer<float>& a, int side, const AudioBuffer<float>& b, int other)
+    {
+        AudioBuffer<float> difference (1, frames);
+        difference.copyFrom (0, 0, a, side, 0, frames);
+        difference.addFrom (0, 0, b, other, 0, frames, -1.0f);
+        const auto level = b.getRMSLevel (other, 0, frames);
+        return level > 0.001f ? difference.getRMSLevel (0, 0, frames) / level : 1000.0f;
+    };
+    auto same = [&apart] (const AudioBuffer<float>& a, const AudioBuffer<float>& b, float limit)
+    {
+        return apart (a, 0, b, 0) <= limit && apart (a, 1, b, 1) <= limit;
+    };
+
+    Player player;
+    if (const auto error = player.load(); error.isNotEmpty())
+        return "FAIL: " + error;
+    auto play = [&] (const Session& s) { set (player, s); return render (player); };
+    const auto left = response (1, 1.0f), right = response (2, 1.0f);
+    const var none { Array<var>() };
+    // Both at the left's trim, 6 dB down. The right's is not in use.
+    const Session pair { left, right, -60, 90, true, true, true };
+    auto session = pair;
+    const auto heard = play (pair);
+    if (apart (heard, 0, heard, 1) < 0.1f)
+        return "FAIL: the two sides of a stereo response sound alike";
+    const auto quieter = std::pow (10.0f, -6.0f / 20.0f);
+    if (! same (play ({ response (1, quieter), response (2, quieter), 0, 0, false, true, true }), heard, 0.001f))
+        return "FAIL: a stereo response does not play at its trim";
+    if (! same (play ({ left, right, -60, -60, false, true, true }), heard, 0.0f)
+        || same (play ({ left, right, -60, 90, false, true, true }), heard, 0.01f))
+        return "FAIL: separate sides do not play at trims of their own";
+
+    session.cab = false;
+    if (! same (play (session), play ({ none, none, 0, 0, false, true, false }), 0.0f))
+        return "FAIL: a response is heard with Cab off";
+
+    // One voice, on both outputs, and nothing of the right response.
+    session = pair;
+    session.dual = false;
+    const auto single = play (session);
+    if (apart (single, 0, single, 1) > 0.0f
+        || ! same (play ({ left, none, -60, 0, false, false, true }), single, 0.0f))
+        return "FAIL: the right response is heard with Double off";
+
+    // It is kept all the same, and heard when Double is on again.
+    set (player, session);
+    const TemporaryFile temp (String (".xml"));
+    if (! player.save (temp.getFile()))
+        return "FAIL: could not save the temporary cabinets";
+    Player recalled;
+    if (const auto error = recalled.load(); error.isNotEmpty())
+        return "FAIL: " + error;
+    recalled.restore (temp.getFile());
+    if (JSON::toString (ampDocument (*recalled.amp)) != JSON::toString (ampDocument (*player.amp)))
+        return "FAIL: the cabinets changed on restore";
+    if (! same (render (recalled), single, 0.0f))
+        return "FAIL: the restored cabinets sound different";
+    set (recalled, pair);
+    if (! same (render (recalled), heard, 0.0f))
+        return "FAIL: the right response did not return with Double";
+    return "Stereo responses, their trims, Cab and Double play and restore without a file.\n";
 }
 
 class Panel final : public Component, private Timer
