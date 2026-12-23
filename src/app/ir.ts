@@ -1,5 +1,5 @@
 import { history } from 'soundor:history';
-import { environment } from 'soundor:host';
+import { environment, getHostState, subscribeHostState } from 'soundor:host';
 import { chooseIr, loadIr, syncIrs, type IrResult, type IrSide } from 'soundor:native';
 import { state } from 'soundor:state';
 
@@ -57,8 +57,36 @@ export function link(linked: boolean) {
   });
 }
 
-/** Keeps the processing's kernels up with every change of the state, an undo's too. */
+/**
+ * Keeps the processing's kernels up with the state as it is now, with every
+ * change of it, an undo's too, and with the host's sample rate: in a browser
+ * nothing else tells the controller.
+ */
 export function follow() {
-  const stops = [state.irLeft, state.irRight, state.irLinked].map(field => field.subscribe(() => syncIrs()));
-  return () => stops.forEach(stop => stop());
+  let rate = getHostState().sampleRate;
+  let due = false;
+  let following = true;
+  // Once for all that a transaction changes, when it is over.
+  const sync = () => {
+    if (due) return;
+    due = true;
+    queueMicrotask(() => {
+      due = false;
+      if (following) syncIrs(rate);
+    });
+  };
+  const stops = [
+    ...[state.irLeft, state.irRight, state.irLinked].map(field => field.subscribe(sync)),
+    // Told of every move of the transport too.
+    subscribeHostState(host => {
+      if (host.sampleRate === rate) return;
+      rate = host.sampleRate;
+      sync();
+    }),
+  ];
+  sync();
+  return () => {
+    following = false;
+    stops.forEach(stop => stop());
+  };
 }

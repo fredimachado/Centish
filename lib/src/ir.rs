@@ -1,8 +1,10 @@
 //! Third-party impulse responses: read from a WAV, packed into the session's
 //! state, resampled, and cut into the kernels convolver.rs plays.
 //!
-//! Nothing here runs on the audio thread but [`id`], [`seconds`] and [`find_kernel`].
+//! Nothing here runs on the audio thread but [`id`], [`seconds`], [`rejected`]
+//! and [`find_kernel`].
 use crate::convolver::{BLOCK, Partitioner};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 /// The longest response played, in seconds. Cabinet captures have decayed long
 /// before; what longer files hold after it is noise or capture residue.
@@ -16,8 +18,11 @@ const LEAD: usize = 4;
 pub const LONGEST: f64 = SECONDS + LEAD as f64 / 8_000.;
 /// The largest file read, in bytes.
 pub const MAX_FILE: usize = 16 * 1024 * 1024;
-/// The rates the controller prepares kernels for. It is not told the host's.
-pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+/// The rates kernels are made for while none is known to be in use.
+const RATES: [f64; 6] = [44_100., 48_000., 88_200., 96_000., 176_400., 192_000.];
+/// The rates the processing was prepared at, by every instance in this process:
+/// the controller makes kernels for them, and is not told its own host's.
+pub static PREPARED: RateSet = RateSet::new();
 
 const MAX_RATE: u32 = 192_000;
 const MAX_SAMPLES: usize = 38_400;
@@ -36,6 +41,68 @@ pub struct Ir {
     pub samples: Vec<f32>,
     /// The file held more than [`SECONDS`]. Not saved.
     pub truncated: bool,
+}
+
+/// The last eight different rates it was given, from any thread, without a wait.
+pub struct RateSet {
+    /// An `f64`'s bits each, 0 while free.
+    slots: [AtomicU64; 8],
+    /// The one to replace, once none is free.
+    next: AtomicUsize,
+}
+
+impl RateSet {
+    const fn new() -> Self {
+        Self {
+            slots: [const { AtomicU64::new(0) }; 8],
+            next: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn record(&self, rate: f64) {
+        if !usable(rate) {
+            return;
+        }
+        let bits = rate.to_bits();
+        for slot in &self.slots {
+            match slot.compare_exchange(0, bits, Relaxed, Relaxed) {
+                Ok(_) => return,
+                Err(held) if held == bits => return,
+                Err(_) => {}
+            }
+        }
+        let oldest = self.next.fetch_add(1, Relaxed) % self.slots.len();
+        self.slots[oldest].store(bits, Relaxed);
+    }
+
+    /// What to make kernels for: the rates recorded, or else [`RATES`], and the
+    /// editor's, unless that is 0 for none.
+    pub fn rates(&self, editor_rate: f64) -> Vec<f64> {
+        let mut rates = vec![];
+        let add = |rates: &mut Vec<f64>, rate| {
+            if usable(rate) && !has_rate(rates, rate) {
+                rates.push(rate);
+            }
+        };
+        for slot in &self.slots {
+            add(&mut rates, f64::from_bits(slot.load(Relaxed)));
+        }
+        if rates.is_empty() {
+            rates.extend(RATES);
+        }
+        add(&mut rates, editor_rate);
+        rates
+    }
+}
+
+fn usable(rate: f64) -> bool {
+    rate.is_finite() && rate > 0.
+}
+
+/// Whether kernels made for `rates` include `rate`'s. They are told apart as the
+/// `f32` that [`Ir::kernels`] writes.
+pub fn has_rate(rates: &[f64], rate: f64) -> bool {
+    rates.iter().any(|x| *x as f32 == rate as f32)
 }
 
 /// How a WAV stores a sample, little-endian.
@@ -280,19 +347,17 @@ impl Ir {
         resample(&[&[0.; LEAD], &self.samples[..]].concat(), from, rate)
     }
 
-    /// Every rate's kernel, for the processing to find its own in:
-    /// the id's halves (a float holds 24 bits exactly), the count, then each
-    /// rate, where its kernel starts and its length.
-    pub fn kernels(&self) -> Vec<f32> {
+    /// Every rate's kernel, for the processing to find its own in: a [`header`],
+    /// then each rate, where its kernel starts and its length.
+    pub fn kernels(&self, rates: &[f64]) -> Vec<f32> {
         let mut partitioner = Partitioner::new(BLOCK);
-        let made = RATES.map(|rate| partitioner.kernel(&self.at_rate(f64::from(rate))));
-        let mut out = vec![
-            (self.id() >> 16) as f32,
-            (self.id() & 0xFFFF) as f32,
-            RATES.len() as f32,
-        ];
-        let mut start = out.len() + 3 * RATES.len();
-        for (rate, kernel) in RATES.iter().zip(&made) {
+        let made: Vec<_> = rates
+            .iter()
+            .map(|rate| partitioner.kernel(&self.at_rate(*rate)))
+            .collect();
+        let mut out = header(self.id(), rates.len()).to_vec();
+        let mut start = out.len() + 3 * rates.len();
+        for (rate, kernel) in rates.iter().zip(&made) {
             out.extend([*rate as f32, start as f32, kernel.len() as f32]);
             start += kernel.len();
         }
@@ -303,21 +368,40 @@ impl Ir {
     }
 }
 
-/// On the audio thread: the kernel of response `id` at `rate` in what
-/// [`Ir::kernels`] made.
-pub fn find_kernel(kernels: Option<&[f32]>, id: u32, rate: f64) -> Option<&[f32]> {
+/// The id's halves (a float holds 24 bits exactly) and how many kernels follow.
+fn header(id: u32, count: usize) -> [f32; 3] {
+    [(id >> 16) as f32, (id & 0xFFFF) as f32, count as f32]
+}
+
+/// In place of [`Ir::kernels`], for a state field that [`Ir::from_words`]
+/// refuses and that claims to hold response `id`: no kernel at all.
+pub fn rejection(id: u32) -> Vec<f32> {
+    header(id, 0).to_vec()
+}
+
+/// What follows the [`header`] of response `id`, and how many kernels it holds.
+fn made_for(kernels: Option<&[f32]>, id: u32) -> Option<(usize, &[f32])> {
     let [high, low, count, rest @ ..] = kernels? else {
         return None;
     };
-    if (*high as u32) << 16 | *low as u32 != id {
-        return None;
-    }
+    ((*high as u32) << 16 | *low as u32 == id).then_some((*count as usize, rest))
+}
+
+/// On the audio thread: whether this is the [`rejection`] of `id`.
+pub fn rejected(kernels: Option<&[f32]>, id: u32) -> bool {
+    made_for(kernels, id).is_some_and(|(count, _)| count == 0)
+}
+
+/// On the audio thread: the kernel of response `id` at `rate` in what
+/// [`Ir::kernels`] made.
+pub fn find_kernel(kernels: Option<&[f32]>, id: u32, rate: f64) -> Option<&[f32]> {
+    let (count, rest) = made_for(kernels, id)?;
     let entry = rest
         .as_chunks::<3>()
         .0
         .iter()
-        .take(*count as usize)
-        .find(|entry| f64::from(entry[0]) == rate)?;
+        .take(count)
+        .find(|entry| entry[0] == rate as f32)?;
     let start = entry[1] as usize;
     kernels?.get(start..start + entry[2] as usize)
 }
@@ -660,6 +744,58 @@ mod tests {
     }
 
     #[test]
+    fn rates_are_bounded_and_distinct() {
+        let set = RateSet::new();
+        assert_eq!(set.rates(0.), RATES);
+        // As a browser's processing leaves it: the editor's rate comes on top.
+        assert_eq!(set.rates(48_000.), RATES);
+        assert_eq!(set.rates(47_952.), [&RATES[..], &[47_952.]].concat());
+        for bad in [0., -48_000., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            set.record(bad);
+            assert_eq!(set.rates(bad), RATES, "{bad}");
+        }
+
+        // One is known: only it, however often and close, and the editor's.
+        for _ in 0..3 {
+            set.record(44_055.944_055_944_06);
+        }
+        set.record(44_055.944);
+        assert_eq!(set.rates(0.), [44_055.944_055_944_06]);
+        assert_eq!(set.rates(44_055.944), [44_055.944_055_944_06]);
+        assert_eq!(set.rates(96_000.), [44_055.944_055_944_06, 96_000.]);
+
+        // From several threads at once, no rate is lost or held twice.
+        let set = RateSet::new();
+        let eight: Vec<f64> = (0..8).map(|i| 50_000. + f64::from(i)).collect();
+        std::thread::scope(|scope| {
+            for shift in 0..4 {
+                let (set, eight) = (&set, &eight);
+                scope.spawn(move || {
+                    for i in 0..800 {
+                        set.record(eight[(i + 2 * shift) % 8]);
+                    }
+                });
+            }
+        });
+        let sorted = |mut rates: Vec<f64>| {
+            rates.sort_by(f64::total_cmp);
+            rates
+        };
+        assert_eq!(sorted(set.rates(0.)), eight);
+
+        // A ninth takes the place of one, round after round.
+        for i in 0..20 {
+            let newest = 60_000. + f64::from(i);
+            set.record(newest);
+            let rates = set.rates(0.);
+            assert_eq!(rates.len(), 8);
+            assert!(rates.contains(&newest));
+        }
+        let last: Vec<f64> = (12..20).map(|i| 60_000. + f64::from(i)).collect();
+        assert_eq!(sorted(set.rates(0.)), last);
+    }
+
+    #[test]
     fn the_same_rate_and_the_prepared_kernels_are_exact() {
         let ir = Ir {
             name: String::new(),
@@ -668,9 +804,9 @@ mod tests {
             truncated: false,
         };
         assert_eq!(ir.at_rate(48_000.), ir.samples);
-        let kernels = ir.kernels();
-        for rate in RATES {
-            let rate = f64::from(rate);
+        let rates = [&RATES[..], &[47_952., 44_055.944_055_944_06]].concat();
+        let kernels = ir.kernels(&rates);
+        for rate in rates {
             let own = Partitioner::new(BLOCK).kernel(&ir.at_rate(rate));
             assert_eq!(
                 find_kernel(Some(&kernels), ir.id(), rate),
@@ -678,9 +814,14 @@ mod tests {
             );
         }
         assert_eq!(find_kernel(Some(&kernels), ir.id() ^ 1, 48_000.), None);
-        assert_eq!(find_kernel(Some(&kernels), ir.id(), 47_952.), None);
+        assert_eq!(find_kernel(Some(&kernels), ir.id(), 47_953.), None);
         assert_eq!(find_kernel(None, ir.id(), 48_000.), None);
         assert_eq!(find_kernel(Some(&[1.]), 1, 48_000.), None);
+        let none = rejection(ir.id());
+        assert_eq!(find_kernel(Some(&none), ir.id(), 48_000.), None);
+        assert!(rejected(Some(&none), ir.id()));
+        assert!(!rejected(Some(&none), ir.id() ^ 1));
+        assert!(!rejected(Some(&kernels), ir.id()) && !rejected(None, ir.id()));
     }
 
     /// Reads a folder of real responses, given in CENTISH_IRS:

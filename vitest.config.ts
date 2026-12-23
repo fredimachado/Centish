@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     environment: 'soundor',
     server: { deps: { inline: ['@soundor/components', '@soundor/icons'] } },
+    setupFiles: ['src/app/__tests__/setup.ts'],
     include: ['src/**/__tests__/*.spec.{ts,tsx}'],
   },
 });

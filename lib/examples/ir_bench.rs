@@ -160,15 +160,16 @@ fn preparation() {
         let read = time(&mut || {
             black_box(Ir::from_words(&words));
         });
+        let rates = [44_100., 48_000., 88_200., 96_000., 176_400., 192_000.];
         let kernels = time(&mut || {
-            black_box(ir.kernels());
+            black_box(ir.kernels(&rates));
         });
         let one = time(&mut || {
             black_box(Partitioner::new(BLOCK).kernel(&ir.at_rate(48_000.)));
         });
         println!(
             "  200 ms at {rate} Hz: read from state {read:.2}, kernels for six rates {kernels:.2} ({} KiB), for one {one:.2}",
-            ir.kernels().len() * 4 / 1024
+            ir.kernels(&rates).len() * 4 / 1024
         );
     }
 }

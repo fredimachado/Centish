@@ -74,6 +74,32 @@ test('a restored response plays from the very first block, restored before or af
   expect(await cabOff.getLatency()).toEqual({ latencySamples: 0, tailSamples: 24000 });
 });
 
+// A host each: what the plugin was prepared at counts for its whole process.
+test.each([48000, 47952, 44100 / 1.001])('responses restored while playing at %d Hz are heard with no editor', async sampleRate => {
+  const host = await launchHost({ sampleRate });
+  await host.parameter('Double').set(1);
+  const builtIn = await host.getState();
+  const saved = await session(host, { irLeft: long, irRight: other, irLinked: false });
+  /** The last tenth of a second of five parts, `then` restored after the first. */
+  const play = async (state: PluginState, then?: PluginState) => {
+    await host.recreate();
+    await host.setState(state);
+    await host.reset();
+    await first(host);
+    if (then) await host.setState(then);
+    for (let part = 1; part < 4; part += 1) await first(host);
+    return (await first(host)).map(channel => channel.slice(-4800));
+  };
+  const live = await play(builtIn, saved);
+  const wanted = await play(saved);
+  const before = await play(builtIn);
+  const off = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(b);
+  for (const side of [0, 1]) {
+    expect(off(live[side]!, wanted[side]!)).toBeLessThan(1e-3);
+    expect(off(before[side]!, wanted[side]!)).toBeGreaterThan(0.1);
+  }
+});
+
 test('both responses, the link and Cab survive saving and a new instance', async () => {
   const host = await launchHost();
   await host.parameter('Double').set(1);

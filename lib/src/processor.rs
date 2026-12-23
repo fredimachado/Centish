@@ -564,6 +564,7 @@ impl PluginProcessor {
 
 impl Processor for PluginProcessor {
     fn prepare(&mut self, ctx: &PrepareContext) {
+        ir::PREPARED.record(ctx.sample_rate);
         let rate = ctx.sample_rate as f32;
         self.stereo_in = ctx.layout.main_input_channels() == 2;
         self.controls = Controls::from(ctx.params);
@@ -613,9 +614,10 @@ impl Processor for PluginProcessor {
     fn process(&mut self, ctx: &mut ProcessContext) {
         let target = Controls::from(ctx.params);
         self.want = factor(ctx.params.oversampling);
-        // Another response, once the controller has prepared it. A voice that
-        // is not sounding takes it at once.
-        let [left, right] = responses(ctx.state).map(ir::id);
+        // Another response, once the controller has prepared it, or the
+        // built-in cabinet, once it has refused it. A voice that is not sounding
+        // takes it at once.
+        let [left, right] = responses(ctx.state);
         let first = ctx.resources.ir_left_kernel.get();
         let second = if ctx.state.ir_linked {
             first
@@ -623,7 +625,10 @@ impl Processor for PluginProcessor {
             ctx.resources.ir_right_kernel.get()
         };
         let quiet = [!self.settled, !self.settled || self.resting];
-        for (i, (id, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
+        for (i, (words, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
+            let id = ir::id(words);
+            let damaged = !words.is_empty() && ir::rejected(kernels, id);
+            let id = if damaged { 0 } else { id };
             let kernel = ir::find_kernel(kernels, id, ctx.sample_rate);
             self.amps[i].convolver.select(id, kernel, quiet[i]);
         }

@@ -157,17 +157,18 @@ export default defineSoundorConfig({
       // `error` is empty when it worked, or was cancelled.
       IrResult: { struct: { loaded: 'boolean', state: 'buffer<uint32>', truncated: 'boolean', error: 'string' } },
     },
-    // They prepare the processing and return the state for the editor to set:
-    // what a controller sets itself is not recorded in the VST3's History.
+    // They return the state for the editor to set: what a controller sets itself
+    // is not recorded in the VST3's History.
     methods: {
       // Asks for a WAV with the system's file dialog (VST3 and Centish Live).
       chooseIr: { args: { side: 'IrSide' }, returns: 'IrResult', async: true },
       // Takes a WAV's bytes: what a browser's file input gives.
       loadIr: { args: { side: 'IrSide', name: 'string', wav: 'buffer<uint8>' }, returns: 'IrResult', async: true },
-      // Prepares what the state holds, after any other change of it.
-      syncIrs: {},
+      // Prepares what the state holds, after any change of it, for the rates in
+      // use and the editor's: a browser's processing cannot tell its own. 0: unknown.
+      syncIrs: { args: { rate: 'float64' } },
     },
-    // Kernels for the rates hosts use, for a state that changes while playing.
+    // Kernels for the rates in use, for a state that changes while playing.
     resources: {
       irLeftKernel: { type: 'buffer<float32>' },
       irRightKernel: { type: 'buffer<float32>' },

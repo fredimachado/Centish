@@ -3,6 +3,7 @@
 use plugin::{Ir, PluginController, PluginProcessor};
 use soundor::NativeMethods;
 use soundor::RestoreReport;
+use soundor::json::from_json;
 use soundor::testing::{CountingAllocator, Status, TestController, TestProcessor};
 use soundor::types::IrSide;
 
@@ -10,6 +11,42 @@ use soundor::types::IrSide;
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 type Plugin = TestProcessor<PluginProcessor>;
+
+/// The rates hosts use, then a pulled-down one and one that is no `f32`.
+const RATES: [f64; 8] = [
+    44_100.,
+    48_000.,
+    88_200.,
+    96_000.,
+    176_400.,
+    192_000.,
+    47_952.,
+    44_055.944_055_944_06,
+];
+
+/// Runs `test`'s scenario in a process of its own for each case: the rates the
+/// controller prepares for are what the whole process was prepared at, which
+/// the other tests here add to.
+fn alone<T>(test: &str, cases: &[T], scenario: impl Fn(&T)) {
+    const CASE: &str = "CENTISH_TEST_CASE";
+    if let Ok(case) = std::env::var(CASE) {
+        return scenario(&cases[case.parse::<usize>().unwrap()]);
+    }
+    for case in 0..cases.len() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([test, "--exact", "--nocapture"])
+            .env(CASE, case.to_string())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            // A name that matches no test would succeed too.
+            run.status.success() && said.contains("1 passed"),
+            "case {case}: {said}{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
 
 fn noise(length: usize, mut seed: u32) -> impl Iterator<Item = f32> {
     (0..length).map(move |_| {
@@ -97,20 +134,84 @@ fn set(plugin: &mut Plugin, left: Option<&Ir>, right: Option<&Ir>, linked: bool)
 
 /// Gives the controller's state to the processing, as the runtime does.
 fn publish(controller: &TestController<PluginController>, plugin: &mut Plugin) {
-    let words = |name| -> Vec<u32> {
-        let json = controller.host().state_json(name);
-        let inner = json.trim().trim_start_matches('[').trim_end_matches(']');
-        inner
-            .split(',')
-            .map(str::trim)
-            .filter(|x| !x.is_empty())
-            .map(|x| x.parse().unwrap())
-            .collect()
-    };
-    let (left, right) = (words("irLeft"), words("irRight"));
+    let words = |name| from_json::<Vec<u32>>(&controller.host().state_json(name)).unwrap();
     let state = plugin.state_mut();
-    assert!(state.ir_left.set(&left) && state.ir_right.set(&right));
-    state.ir_linked = controller.host().state_json("irLinked").trim() == "true";
+    assert!(state.ir_left.set(&words("irLeft")) && state.ir_right.set(&words("irRight")));
+    state.ir_linked = from_json(&controller.host().state_json("irLinked")).unwrap();
+}
+
+/// The session the host gives the controller, before it is told so.
+fn hold(controller: &TestController<PluginController>, left: &[u32], right: &[u32], linked: bool) {
+    let host = controller.host();
+    host.set_state_json("irLeft", &format!("{left:?}"));
+    host.set_state_json("irRight", &format!("{right:?}"));
+    host.set_state_json("irLinked", if linked { "true" } else { "false" });
+}
+
+/// A whole restore, the controller's part before the processing's.
+fn restore(
+    controller: &TestController<PluginController>,
+    plugin: &mut Plugin,
+    left: &[u32],
+    right: &[u32],
+    linked: bool,
+) {
+    hold(controller, left, right, linked);
+    controller.restored(&RestoreReport::default());
+    publish(controller, plugin);
+}
+
+/// This response's words with one sample changed, and its id kept.
+fn damaged(ir: &Ir) -> Vec<u32> {
+    let mut words = ir.to_words();
+    words[500] ^= 1;
+    words
+}
+
+/// Seconds until a change of cabinet is over: the fade, then how long the
+/// output's compressor remembers the old one.
+const SETTLED: f64 = 0.4;
+
+/// A plugin mid-note, and the same note through any session from its start.
+struct Note {
+    plugin: Plugin,
+    rate: f64,
+    input: Vec<f32>,
+    played: usize,
+}
+
+impl Note {
+    fn new(session: &Session) -> Self {
+        Self {
+            plugin: session.open(),
+            rate: session.rate,
+            input: guitar(session.rate, (5. * session.rate) as usize),
+            played: 0,
+        }
+    }
+
+    /// Plays on for so many seconds.
+    fn play(&mut self, seconds: f64) -> Vec<Vec<f32>> {
+        let start = self.played;
+        self.played += (seconds * self.rate) as usize;
+        self.plugin.process(&[&self.input[start..self.played]])
+    }
+
+    /// How far, on each side, the last 10 ms of `played` are from `session`.
+    fn off(&self, played: &[Vec<f32>], session: &Session) -> [f32; 2] {
+        let wanted = session.open().process(&[&self.input[..self.played]]);
+        let last = self.rate as usize / 100;
+        [0, 1].map(|side| {
+            let (y, wanted) = (&played[side], &wanted[side]);
+            worst(&y[y.len() - last..], &wanted[wanted.len() - last..])
+        })
+    }
+
+    fn plays(&self, played: &[Vec<f32>], session: &Session) -> bool {
+        let off = self.off(played, session);
+        println!("off {off:?}");
+        off.into_iter().all(|off| off < 1e-4)
+    }
 }
 
 fn wav(ir: &Ir) -> Vec<u8> {
@@ -151,13 +252,13 @@ fn set_field(controller: &TestController<PluginController>, side: IrSide, words:
     };
     let host = controller.host();
     host.set_state_json(field, &format!("{words:?}"));
-    controller.task(PluginController::sync_irs);
+    controller.task(|ctx| PluginController::sync_irs(ctx, 0.));
 }
 
 fn link(controller: &TestController<PluginController>, linked: bool) {
     let host = controller.host();
     host.set_state_json("irLinked", if linked { "true" } else { "false" });
-    controller.task(PluginController::sync_irs);
+    controller.task(|ctx| PluginController::sync_irs(ctx, 0.));
 }
 
 fn worst(a: &[f32], b: &[f32]) -> f32 {
@@ -366,35 +467,181 @@ fn a_loaded_response_is_embedded_and_recalled_from_the_first_sample() {
 }
 
 #[test]
-fn a_session_restored_while_active_plays_from_the_next_block() {
-    let (a, b) = (cabinet(48_000, 0.2, 1), cabinet(44_100, 0.15, 2));
-    for rate in [44_100., 48_000., 96_000., 192_000.] {
-        // Activated empty, and silent so far.
-        let session = Session {
-            double: true,
-            rate,
+fn active_restore_uses_the_prepared_rate() {
+    let cases: Vec<_> = RATES
+        .into_iter()
+        .flat_map(|rate| [(rate, false), (rate, true)])
+        .collect();
+    alone(
+        "active_restore_uses_the_prepared_rate",
+        &cases,
+        |&(rate, processing_first)| {
+            let (a, b) = (cabinet(48_000, 0.2, 1), cabinet(44_100, 0.15, 2));
+            let session = Session {
+                double: true,
+                rate,
+                ..EMPTY
+            };
+            let wanted = Session {
+                left: Some(&a),
+                right: Some(&b),
+                linked: false,
+                ..session
+            };
+            // Activated empty, and silent so far: from the first sample.
+            let mut plugin = session.open();
+            let controller = TestController::<PluginController>::for_processor(&plugin);
+            restore(
+                &controller,
+                &mut plugin,
+                &a.to_words(),
+                &b.to_words(),
+                false,
+            );
+            assert!(
+                plugin.process(&[guitar(rate, 12_000)]) == wanted.render(),
+                "{rate}"
+            );
+
+            // Playing, with audio between the two halves of the restore.
+            let mut note = Note::new(&session);
+            let controller = TestController::<PluginController>::for_processor(&note.plugin);
+            note.play(0.1);
+            hold(&controller, &a.to_words(), &b.to_words(), false);
+            if processing_first {
+                publish(&controller, &mut note.plugin);
+            } else {
+                controller.restored(&RestoreReport::default());
+            }
+            let y = note.play(0.02);
+            assert!(note.plays(&y, &session), "{rate}");
+            if processing_first {
+                controller.restored(&RestoreReport::default());
+            } else {
+                publish(&controller, &mut note.plugin);
+            }
+            let y = note.play(SETTLED);
+            assert!(note.plays(&y, &wanted), "{rate}");
+        },
+    );
+}
+
+#[test]
+fn same_id_needs_new_rate_coverage() {
+    alone("same_id_needs_new_rate_coverage", &[()], |()| {
+        let a = cabinet(48_000, 0.1, 1);
+        let mut plugin = EMPTY.open();
+        let controller = TestController::<PluginController>::for_processor(&plugin);
+        restore(&controller, &mut plugin, &a.to_words(), &[], true);
+        plugin.process(&[guitar(48_000., 4_800)]);
+        // The controller hears of the clearing, or only of what it became.
+        for (rate, told) in [(96_000., false), (47_952., true)] {
+            hold(&controller, &[], &[], true);
+            if told {
+                controller.restored(&RestoreReport::default());
+            }
+            publish(&controller, &mut plugin);
+            plugin.prepare(rate, 512);
+            restore(&controller, &mut plugin, &a.to_words(), &[], true);
+            let wanted = Session {
+                left: Some(&a),
+                rate,
+                ..EMPTY
+            };
+            assert!(
+                plugin.process(&[guitar(rate, 12_000)]) == wanted.render(),
+                "{rate}"
+            );
+        }
+    });
+}
+
+#[test]
+fn instances_share_rates_only() {
+    alone("instances_share_rates_only", &[()], |()| {
+        let (a, b) = (cabinet(48_000, 0.1, 1), cabinet(44_100, 0.1, 2));
+        let at = |rate| Session { rate, ..EMPTY };
+        let mut notes = [47_952., 96_000.].map(|rate| Note::new(&at(rate)));
+        let controllers =
+            [0, 1].map(|i| TestController::<PluginController>::for_processor(&notes[i].plugin));
+        // Each its own, then each what the other had.
+        for irs in [[&a, &b], [&b, &a]] {
+            for i in [0, 1] {
+                restore(
+                    &controllers[i],
+                    &mut notes[i].plugin,
+                    &irs[i].to_words(),
+                    &[],
+                    true,
+                );
+            }
+            for i in [0, 1] {
+                let y = notes[i].play(SETTLED);
+                let session = |ir| Session {
+                    left: Some(ir),
+                    ..at(notes[i].rate)
+                };
+                assert!(notes[i].plays(&y, &session(irs[i])), "instance {i}");
+                assert!(!notes[i].plays(&y, &session(irs[1 - i])), "instance {i}");
+            }
+        }
+    });
+}
+
+#[test]
+fn damaged_same_id_cannot_reuse_audio() {
+    alone("damaged_same_id_cannot_reuse_audio", &[()], |()| {
+        let a = cabinet(48_000, 0.1, 1);
+        let playing = Session {
+            left: Some(&a),
             ..EMPTY
         };
-        let mut plugin = session.open();
+        assert_eq!(damaged(&a)[2], a.id());
+        assert_eq!(Ir::from_words(&damaged(&a)), None);
+        let mut note = Note::new(&EMPTY);
+        let controller = TestController::<PluginController>::for_processor(&note.plugin);
+        let give = |note: &mut Note, words: &[u32]| {
+            restore(&controller, &mut note.plugin, words, &[], true);
+            note.play(SETTLED)
+        };
+        for _ in 0..2 {
+            let y = give(&mut note, &a.to_words());
+            assert!(note.plays(&y, &playing));
+            let y = give(&mut note, &damaged(&a));
+            assert!(note.plays(&y, &EMPTY));
+        }
+        // Its audio was published before, and is not what plays now.
+        give(&mut note, &a.to_words());
+        give(&mut note, &[]);
+        let y = give(&mut note, &damaged(&a));
+        assert!(note.plays(&y, &EMPTY));
+        let y = give(&mut note, &a.to_words());
+        assert!(note.plays(&y, &playing));
+    });
+}
+
+#[test]
+fn late_worker_cannot_publish() {
+    alone("late_worker_cannot_publish", &[()], |()| {
+        let [a, b] = [1, 2].map(|seed| cabinet(48_000, 0.1, seed));
+        let mut plugin = EMPTY.open();
         let controller = TestController::<PluginController>::for_processor(&plugin);
-        let json = |ir: &Ir| format!("{:?}", ir.to_words());
-        controller.host().set_state_json("irLeft", &json(&a));
-        controller.host().set_state_json("irRight", &json(&b));
-        controller.host().set_state_json("irLinked", "false");
+        hold(&controller, &a.to_words(), &[], true);
         controller.restored(&RestoreReport::default());
+        // Decoded after the session changed, and never taken into it.
+        let context = controller.async_context();
+        let late = PluginController::load_ir(context, IrSide::Left, "Late".into(), wav(&b));
+        assert_eq!(controller.block_on(late).unwrap().state, {
+            let name = "Late".into();
+            Ir { name, ..b }.to_words()
+        });
         publish(&controller, &mut plugin);
         let wanted = Session {
             left: Some(&a),
-            right: Some(&b),
-            linked: false,
-            ..session
+            ..EMPTY
         };
-        assert_eq!(
-            plugin.process(&[guitar(rate, 12_000)]),
-            wanted.render(),
-            "{rate}"
-        );
-    }
+        assert!(plugin.process(&[guitar(48_000., 12_000)]) == wanted.render());
+    });
 }
 
 #[test]
@@ -418,26 +665,32 @@ fn a_refused_file_changes_nothing() {
 
 #[test]
 fn undo_and_clear_need_only_the_state_and_a_sync() {
-    let (a, b) = (cabinet(48_000, 0.1, 1), cabinet(48_000, 0.1, 2));
-    let mut plugin = EMPTY.open();
-    let controller = TestController::<PluginController>::for_processor(&plugin);
-    load(&controller, IrSide::Left, &a);
-    let first = controller.host().state_json("irLeft");
-    load(&controller, IrSide::Left, &b);
-    // The runtime's undo puts the old value back without the controller.
-    controller.host().set_state_json("irLeft", &first);
-    controller.task(PluginController::sync_irs);
-    publish(&controller, &mut plugin);
-    let wanted = Session {
-        left: Some(&a),
-        ..EMPTY
-    };
-    assert_eq!(plugin.process(&[guitar(48_000., 12_000)]), wanted.render());
+    alone(
+        "undo_and_clear_need_only_the_state_and_a_sync",
+        &[()],
+        |()| {
+            let (a, b) = (cabinet(48_000, 0.1, 1), cabinet(48_000, 0.1, 2));
+            let mut plugin = EMPTY.open();
+            let controller = TestController::<PluginController>::for_processor(&plugin);
+            load(&controller, IrSide::Left, &a);
+            let first = controller.host().state_json("irLeft");
+            load(&controller, IrSide::Left, &b);
+            // The runtime's undo puts the old value back without the controller.
+            controller.host().set_state_json("irLeft", &first);
+            controller.task(|ctx| PluginController::sync_irs(ctx, 0.));
+            publish(&controller, &mut plugin);
+            let wanted = Session {
+                left: Some(&a),
+                ..EMPTY
+            };
+            assert_eq!(plugin.process(&[guitar(48_000., 12_000)]), wanted.render());
 
-    set_field(&controller, IrSide::Left, &[]);
-    publish(&controller, &mut plugin);
-    plugin.reset();
-    assert_eq!(plugin.process(&[guitar(48_000., 12_000)]), EMPTY.render());
+            set_field(&controller, IrSide::Left, &[]);
+            publish(&controller, &mut plugin);
+            plugin.reset();
+            assert_eq!(plugin.process(&[guitar(48_000., 12_000)]), EMPTY.render());
+        },
+    );
 }
 
 #[test]
@@ -458,51 +711,59 @@ fn switching_while_playing_is_smooth_and_allocates_nothing() {
         })
         .into_iter()
         .fold(0., f32::max);
-    for block in [1, 64, 511] {
-        let mut plugin = Session {
-            double: true,
-            block,
-            ..EMPTY
-        }
-        .open();
-        let controller = TestController::<PluginController>::for_processor(&plugin);
-        let input = guitar(48_000., 9 * 4_800);
-        let mut parts = input.chunks(4_800);
-        plugin.process(&[Vec::<f32>::new()]);
-        let mut last = [0.; 2];
-        let mut allocations = 0;
-        type Act<'a> = Box<dyn Fn() + 'a>;
-        let acts: [Act; 9] = [
-            Box::new(|| ()),
-            Box::new(|| ()),
-            Box::new(|| load(&controller, IrSide::Left, &sides[0])),
-            Box::new(|| load(&controller, IrSide::Left, &sides[1])),
-            Box::new(|| link(&controller, false)),
-            Box::new(|| load(&controller, IrSide::Right, &sides[0])),
-            Box::new(|| set_field(&controller, IrSide::Right, &[])),
-            Box::new(|| link(&controller, true)),
-            Box::new(|| set_field(&controller, IrSide::Left, &[])),
-        ];
-        for (step, act) in acts.iter().enumerate() {
-            act();
-            publish(&controller, &mut plugin);
-            let before = plugin.allocations();
-            let y = plugin.process(&[parts.next().unwrap()]);
-            allocations += plugin.allocations() - before;
-            for (side, y) in y.iter().enumerate() {
-                if step > 1 {
-                    let joined: Vec<f32> = [&last[side..=side], y].concat();
-                    let found = steepest(&joined);
-                    assert!(
-                        found < 1.5 * steady,
-                        "block {block}, step {step}, side {side}: {found} over {steady}"
-                    );
-                }
-                last[side] = y[y.len() - 1];
+    alone(
+        "switching_while_playing_is_smooth_and_allocates_nothing",
+        &[1, 64, 511],
+        |&block| {
+            let mut plugin = Session {
+                double: true,
+                block,
+                ..EMPTY
             }
-        }
-        assert_eq!(allocations, 0, "block {block}");
-    }
+            .open();
+            let controller = TestController::<PluginController>::for_processor(&plugin);
+            let input = guitar(48_000., 12 * 4_800);
+            let mut parts = input.chunks(4_800);
+            plugin.process(&[Vec::<f32>::new()]);
+            let mut last = [0.; 2];
+            let mut allocations = 0;
+            type Act<'a> = Box<dyn Fn() + 'a>;
+            let acts: [Act; 12] = [
+                Box::new(|| ()),
+                Box::new(|| ()),
+                Box::new(|| load(&controller, IrSide::Left, &sides[0])),
+                Box::new(|| load(&controller, IrSide::Left, &sides[1])),
+                Box::new(|| link(&controller, false)),
+                Box::new(|| load(&controller, IrSide::Right, &sides[0])),
+                Box::new(|| set_field(&controller, IrSide::Right, &[])),
+                Box::new(|| link(&controller, true)),
+                Box::new(|| set_field(&controller, IrSide::Left, &[])),
+                // Named by the state, with no kernel yet, then with one; then damaged.
+                Box::new(|| hold(&controller, &sides[0].to_words(), &[], true)),
+                Box::new(|| link(&controller, true)),
+                Box::new(|| set_field(&controller, IrSide::Left, &damaged(&sides[0]))),
+            ];
+            for (step, act) in acts.iter().enumerate() {
+                act();
+                publish(&controller, &mut plugin);
+                let before = plugin.allocations();
+                let y = plugin.process(&[parts.next().unwrap()]);
+                allocations += plugin.allocations() - before;
+                for (side, y) in y.iter().enumerate() {
+                    if step > 1 {
+                        let joined: Vec<f32> = [&last[side..=side], y].concat();
+                        let found = steepest(&joined);
+                        assert!(
+                            found < 1.5 * steady,
+                            "block {block}, step {step}, side {side}: {found} over {steady}"
+                        );
+                    }
+                    last[side] = y[y.len() - 1];
+                }
+            }
+            assert_eq!(allocations, 0, "block {block}");
+        },
+    );
 }
 
 #[test]
