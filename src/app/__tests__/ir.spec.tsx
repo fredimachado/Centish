@@ -147,8 +147,8 @@ const text = (node: Node | null): string => node ? node.text + node.kids.map(tex
 const name = () => text(screen.getByLabelText(/^(Both|Left|Right) cabinets?: /));
 /** The small line under it: empty for nothing worth saying. */
 const status = () => text(screen.queryByLabelText(/^Cabinet status: /));
-/** What the strip tells of a file, or the name when there is nothing: apart from what is heard, with no audio here. */
-const line = () => status().replace(/^[LR]: /, '').replace(/ ?Waiting for audio\.| ?R not heard: Double is off\./g, '') || name();
+/** What the strip tells of a file, or the name when there is nothing: apart from what is heard, with no audio here, and how. */
+const line = () => status().replace(/^[LR]: /, '').replace(/ ?Waiting for audio\.| ?Stereo, one level\.| ?R not heard: Double is off\./g, '') || name();
 /** Presses L or R on the strip. */
 const show = (side: IrSide) => userEvent.setup().click(
   within(screen.getByRole('radiogroup', { name: 'Cabinet side' })).getByRole('radio', { name: side === 'left' ? 'L' : 'R' }));
@@ -1086,7 +1086,7 @@ test('selection_never_claims_unconfirmed_playback', async () => {
   await render(<App />);
   await both();
   const [silent, last, first] = ['Waiting for audio.', 'The last one still plays.', 'The built-in still plays.'];
-  const damaged = 'Damaged, the built-in plays.';
+  const [damaged, shared] = ['Damaged, the built-in plays.', 'Stereo, one level.'];
   expect([name(), status()]).toEqual(['Built-in cabinet', '']);
   // What is chosen, what the processing says, and what that makes of the left and of the right side.
   const rows: [Session, Parameters<typeof play> | null, string, string][] = [
@@ -1109,8 +1109,8 @@ test('selection_never_claims_unconfirmed_playback', async () => {
     [apart(a, 10, b, 20), [0, 12, broken, 0], `L: ${damaged}`, `L: ${damaged}`],
     [apart(a, 10, [], 0), [11, 0], '', ''],
     // One of a pair waits, and neither is heard.
-    [pair(a, b, 10), [0, 0, 0, unready], `L: ${first}`, `R: ${first}`],
-    [pair(a, b, 10), [11, 12], 'Stereo, one level.', 'Stereo, one level.'],
+    [pair(a, b, 10), [0, 0, 0, unready], `L: ${first} ${shared}`, `R: ${first} ${shared}`],
+    [pair(a, b, 10), [11, 12], shared, shared],
   ];
   for (const [cabinets, playback, left, right] of rows) {
     // Another session's word is none about this one.
@@ -1252,6 +1252,18 @@ test('name_and_status_are_independent', async () => {
   expect(status()).toBe('');
   await request.answer(mono(b, 20));
   expect(status()).toBe(`L: ${changed}`);
+  // A pair has one level, whatever else there is to say, on both sides.
+  await restore(none);
+  request = await ask();
+  await request.answer(mono(whole, 120, { truncated: true, clamped: true, stereo: true, right: Uint32Array.from(whole) }));
+  await play(21);
+  for (const shown of ['left', 'right'] as const) {
+    await show(shown);
+    const said = `Cut to its first 200 ms. ${limit} Stereo, one level.`;
+    expect(status()).toBe(`L: ${said}`);
+    expect(screen.getByLabelText(/^Cabinet status: /).accessibility.label).toBe(`Cabinet status: Left: ${said}`);
+  }
+  await restore(apart(whole, 10, whole, 10));
   // The side it was for is the left's no more.
   request = await ask('right');
   await act(() => ir.link(true));

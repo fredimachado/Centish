@@ -163,22 +163,28 @@ test('strip_fits_supported_sizes', async ({ page }) => {
   });
   await page.goto('./');
   const name = 'Größter Lautsprecher 4x12 30 cm off axis '.repeat(3).slice(0, 110);
-  await choose(page, `${name}.wav`, wav(48_000, Float32Array.of(0.5, 0.2)));
-  await page.getByRole('button', { name: 'Link cabinets', exact: true }).click();
+  const click = Float32Array.of(0.5, 0.2);
+  await choose(page, `${name}.wav`, wav(48_000, click, click));
   await page.evaluate(() => { File.prototype.arrayBuffer = () => Promise.reject(new Error('refused')); });
-  for (const notice of [
-    'No file dialog could be opened. Install zenity or an XDG desktop portal.',
-    'The file dialog may not be available. Try again.',
-    'The file dialog did not tell which file was chosen. Try again.',
-    'The earlier file was not loaded: you asked for another one.',
-    'Only mono and stereo impulse responses are supported.',
-    'Cut to its first 200 ms. Left channel only: sides not linked. Level at its limit, may sound quiet.',
+  const apart = 'Cut to its first 200 ms. Left channel only: sides not linked. Level at its limit, may sound quiet. The last one still plays.';
+  // Each with the longest there is to say after it, which the page has no moment for.
+  for (const answer of [
+    'No file dialog could be opened. Install zenity or an XDG desktop portal. Damaged, the built-in plays.',
+    'The file dialog may not be available. Try again. Damaged, the built-in plays.',
+    'The file dialog did not tell which file was chosen. Try again. Damaged, the built-in plays.',
+    'The earlier file was not loaded: you asked for another one. Damaged, the built-in plays.',
+    'Only mono and stereo impulse responses are supported. Damaged, the built-in plays.',
+    'Cut to its first 200 ms. Level at its limit, may sound quiet. The last one still plays.',
+    apart,
   ]) {
-    // The longest there is to say after it, which the page's audio is too quick for.
-    const answer = `${notice} Waiting for audio.`;
+    if (answer === apart) {
+      const link = page.getByRole('button', { name: 'Link cabinets', exact: true });
+      await link.click();
+      await link.click();
+    }
     await page.evaluate(text => { (globalThis as unknown as { answer: string }).answer = text; }, answer);
     await choose(page, 'refused.wav', Buffer.from('nothing'));
-    const status = page.getByText(`L: ${answer} R not heard: Double is off.`, { exact: true });
+    const status = page.getByText(`L: ${answer} ${answer === apart ? '' : 'Stereo, one level. '}R not heard: Double is off.`, { exact: true });
     await expect(status).toBeVisible();
     for (const [width, height] of [[900, 576], [1280, 768], [2100, 1344], [3600, 2304]] as const) {
       await page.setViewportSize({ width, height });
@@ -187,11 +193,12 @@ test('strip_fits_supported_sizes', async ({ page }) => {
       await expect.poll(() => status.evaluate(node => {
         const [lines, strip] = [document.createRange(), node.closest('.sd-node')!];
         lines.selectNodeContents(node);
-        const text = lines.getBoundingClientRect();
+        // Down, by the height of its lines: a letter's own box is higher than any letter.
+        const [text, right] = [node.getBoundingClientRect(), lines.getBoundingClientRect().right];
         const middle = strip.parentElement!.parentElement!;
         const [whole, load] = [middle.getBoundingClientRect(), middle.lastElementChild!.getBoundingClientRect()];
         const named = strip.previousElementSibling!.getBoundingClientRect();
-        return { above: text.top >= named.bottom - 1, below: text.bottom <= whole.bottom, beside: text.right <= load.left,
+        return { above: text.top >= named.bottom - 1, below: text.bottom <= whole.bottom + 1, beside: right <= load.left,
           first: named.top >= whole.top };
       }), `${width}: ${answer}`).toEqual({ above: true, below: true, beside: true, first: true });
     }

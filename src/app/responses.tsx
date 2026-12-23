@@ -66,7 +66,7 @@ function useStatus(shown: IrSide, cabinets: ir.Cabinets, loaded: Readonly<Record
   const side = sides.find(side => about(side) !== '');
   const line = (names: Readonly<Record<IrSide, string>>) => [
     side && (linked ? about(side) : `${names[side]}: ${about(side)}`),
-    !side && cabinets.kind === 'stereo' && 'Stereo, one level.',
+    cabinets.kind === 'stereo' && 'Stereo, one level.',
     !cab ? 'Not heard: CAB is off.' : !linked && !double && `${names.right} not heard: Double is off.`,
   ].filter(Boolean).join(' ');
   return { line: line(sideNames), spoken: line(spokenNames), about: side !== undefined };
@@ -213,7 +213,7 @@ const s = StyleSheet.create({
   rulerBox: { position: 'absolute', width: 10000, alignItems: 'flex-start', opacity: 0 },
   status: { marginTop: 2, fontSize: 11, lineHeight: 13, color: '#b1b8bc' },
   // Four lines of it fit, where the ordinary size has room for three.
-  small: { fontSize: 10, lineHeight: 11 },
+  small: { marginTop: 0, fontSize: 10, lineHeight: 11 },
   about: { color: '#e1e0d9' },
   controls: { gap: 5, alignItems: 'flex-end' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 5 },
