@@ -14,6 +14,9 @@ use soundor::types::{IrResult, IrSide};
 pub struct LocalStore {
     /// What the processing was given, left and right.
     published: [Published; 2],
+    /// Closes the file dialog with the plugin.
+    #[cfg(target_os = "macos")]
+    pub(crate) panel: crate::dialog::Kept,
 }
 
 /// The response whose kernels a side's resource holds, and the rates they are for.
@@ -146,11 +149,11 @@ impl Controller for PluginController {
 impl NativeMethods for PluginController {
     #[cfg(not(target_arch = "wasm32"))]
     async fn choose_ir(
-        _ctx: AsyncTaskContext<Self>,
+        ctx: AsyncTaskContext<Self>,
         _side: IrSide,
         linked: bool,
     ) -> Result<IrResult, Error> {
-        match crate::dialog::choose_wav().await {
+        match crate::dialog::choose_wav(&ctx).await {
             Ok(Some((name, wav))) => Ok(read(&name, &wav, linked)),
             Ok(None) => Ok(IrResult::default()),
             Err(error) => Ok(failed(error)),

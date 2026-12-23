@@ -1,15 +1,19 @@
 //! The system's file dialog, for the impulse response to load. Soundor 0.23
 //! has none of its own. Nothing here runs on the audio thread.
+use crate::PluginController;
 use crate::ir::{MAX_FILE, TOO_LARGE};
+use soundor::prelude::AsyncTaskContext;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
+type Context = AsyncTaskContext<PluginController>;
+
 /// The chosen WAV's name and bytes; `None` when the dialog was cancelled.
-pub async fn choose_wav() -> Result<Option<(String, Vec<u8>)>, String> {
-    choose(pin_picker_module, pick, cancelled).await
+pub async fn choose_wav(ctx: &Context) -> Result<Option<(String, Vec<u8>)>, String> {
+    choose(pin_picker_module, async || pick(ctx).await, cancelled).await
 }
 
 /// Opens the dialog only once the module is pinned: the dialog, and then the
@@ -17,11 +21,11 @@ pub async fn choose_wav() -> Result<Option<(String, Vec<u8>)>, String> {
 /// Nothing chosen may also mean that there was no dialog: `cancelled` tells.
 async fn choose(
     pin: impl FnOnce() -> Result<(), String>,
-    pick: impl AsyncFnOnce() -> Option<PathBuf>,
+    pick: impl AsyncFnOnce() -> Result<Option<PathBuf>, String>,
     cancelled: impl AsyncFnOnce() -> Result<(), String>,
 ) -> Result<Option<(String, Vec<u8>)>, String> {
     pin()?;
-    match pick().await {
+    match pick().await? {
         Some(path) => read(path).await.map(Some),
         None => cancelled().await.map(|()| None),
     }
@@ -45,7 +49,11 @@ fn pin_picker_module() -> Result<(), String> {
         .clone()
 }
 
-async fn pick() -> Option<PathBuf> {
+#[cfg(target_os = "macos")]
+use macos::pick;
+
+#[cfg(not(target_os = "macos"))]
+async fn pick(_: &Context) -> Result<Option<PathBuf>, String> {
     let dialog = rfd::AsyncFileDialog::new()
         .set_title("Load an impulse response")
         .add_filter("WAV", &["wav", "WAV"]);
@@ -54,7 +62,8 @@ async fn pick() -> Option<PathBuf> {
         Some(host) => dialog.set_parent(&host),
         None => dialog,
     };
-    Some(dialog.pick_file().await?.path().to_owned())
+    let file = dialog.pick_file().await;
+    Ok(file.map(|file| file.path().to_owned()))
 }
 
 /// Fails when no dialog can have been open: on Linux, rfd answers that as it
@@ -130,6 +139,9 @@ fn read_bounded(reader: impl Read, cancelled: &AtomicBool) -> Result<Vec<u8>, St
     }
     Err(CANCELLED.into())
 }
+
+#[cfg(any(target_os = "macos", test))]
+mod panel;
 
 /// What the programs that open Linux's dialogs answer, and what it means.
 #[cfg(any(target_os = "linux", test))]
@@ -337,23 +349,9 @@ mod linux {
 }
 
 #[cfg(target_os = "macos")]
-mod macos {
-    pub fn pin() -> std::io::Result<()> {
-        use libc::{RTLD_NODELETE, RTLD_NOLOAD, RTLD_NOW};
-        static ANCHOR: u8 = 0;
-        // SAFETY: any address in a module names it, and `dladdr` fills in its
-        // path. The reference taken is never given back.
-        let pinned = unsafe {
-            let mut module: libc::Dl_info = std::mem::zeroed();
-            libc::dladdr((&raw const ANCHOR).cast(), &mut module) != 0
-                && !libc::dlopen(module.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE).is_null()
-        };
-        // `dlerror` would name the path.
-        pinned
-            .then_some(())
-            .ok_or_else(|| std::io::Error::other("macOS does not keep the plugin loaded"))
-    }
-}
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::Kept;
 
 #[cfg(windows)]
 mod windows {
@@ -465,10 +463,27 @@ pub mod tests {
         let path = folder.0.join("Cab.wav");
         std::fs::write(&path, b"some bytes").unwrap();
         let bytes = ("Cab".to_owned(), b"some bytes".to_vec());
+        let failed = |why: &str| Err::<Option<PathBuf>, _>(why.to_owned());
         for (pinned, picked, done, steps) in [
-            (Ok(()), Some(path), Ok(Some(bytes)), &["pin", "open"][..]),
-            (Ok(()), None, Ok(None), &["pin", "open"]),
-            (Err("no".to_owned()), None, Err("no".to_owned()), &["pin"]),
+            (
+                Ok(()),
+                Ok(Some(path)),
+                Ok(Some(bytes)),
+                &["pin", "open"][..],
+            ),
+            (Ok(()), Ok(None), Ok(None), &["pin", "open"]),
+            (
+                Ok(()),
+                failed("not open"),
+                Err("not open".to_owned()),
+                &["pin", "open"],
+            ),
+            (
+                failed("no").map(|_| ()),
+                Ok(None),
+                Err("no".to_owned()),
+                &["pin"],
+            ),
         ] {
             let taken = Mutex::new(vec![]);
             let chosen = choose(
@@ -687,7 +702,7 @@ pub mod tests {
         use availability::{Answer, Availability, NO_DIALOG, NOT_KNOWN};
         let controller = TestController::<crate::PluginController>::new();
         let after = |cancelled: Result<(), String>| {
-            let chosen = choose(|| Ok(()), async || None, async || cancelled);
+            let chosen = choose(|| Ok(()), async || Ok(None), async || cancelled);
             controller.block_on(chosen)
         };
         let works = || Answer::Ended(Ok(()));
