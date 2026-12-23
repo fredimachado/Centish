@@ -23,6 +23,10 @@ rustfft = "6.4.1"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 raw-window-handle = "0.6"
 
+# Keeps the plugin mapped behind its file dialog.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 # Writes the tests' WAV files, independently of ir.rs's reader.
 [dev-dependencies]
 hound = "3.5.1"
