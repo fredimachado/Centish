@@ -28,6 +28,8 @@ const RECOVERY: f64 = 0.5;
 const FADING: u32 = 1;
 const WAITING: u32 = 2;
 const DAMAGED: u32 = 4;
+/// The trims a response can have, in tenths of a dB.
+const TRIM: std::ops::RangeInclusive<i16> = -360..=120;
 /// Samples between the moments a moving control reaches the circuit.
 const REFRESH: u32 = 16;
 
@@ -476,17 +478,35 @@ fn protect(x: f32) -> f32 {
     }
 }
 
+/// What the session holds for one voice's cabinet.
+#[derive(Clone, Copy)]
+struct Selection<'a> {
+    /// The response, empty for the built-in cabinet.
+    words: &'a [u32],
+    /// In tenths of a dB.
+    trim: i16,
+}
+
 /// The response each voice plays, as the session holds it.
-fn responses(state: &StateSnapshot) -> [&[u32]; 2] {
-    let left = state.ir_left.as_slice();
+fn responses(state: &StateSnapshot) -> [Selection<'_>; 2] {
+    // A damaged session must not play at a level nobody could have set.
+    let trim = |saved| if TRIM.contains(&saved) { saved } else { 0 };
+    let left = Selection {
+        words: state.ir_left.as_slice(),
+        trim: trim(state.ir_left_trim),
+    };
     if state.ir_linked {
-        [left, left]
+        [left; 2]
     } else {
-        [left, state.ir_right.as_slice()]
+        let right = Selection {
+            words: state.ir_right.as_slice(),
+            trim: trim(state.ir_right_trim),
+        };
+        [left, right]
     }
 }
 fn tail_seconds(state: &StateSnapshot) -> f64 {
-    let [left, right] = responses(state).map(ir::seconds);
+    let [left, right] = responses(state).map(|x| ir::seconds(x.words));
     RECOVERY + left.max(right)
 }
 
@@ -593,10 +613,11 @@ impl Processor for PluginProcessor {
         self.amps[1].prepare(rate, true, self.factor, &self.controls);
         self.reset();
         // A restored session's first block already plays its responses.
-        for (amp, words) in self.amps.iter_mut().zip(responses(ctx.state)) {
-            if let Some(ir) = Ir::from_words(words) {
+        for (amp, saved) in self.amps.iter_mut().zip(responses(ctx.state)) {
+            if let Some(ir) = Ir::from_words(saved.words) {
                 let kernel = Partitioner::new(BLOCK).kernel(&ir.at_rate(ctx.sample_rate));
-                amp.convolver.select(ir.id(), Some(&kernel), true);
+                amp.convolver
+                    .select(ir.id(), Some(&kernel), saved.trim, true);
             }
         }
         ctx.report_tail_seconds(tail_seconds(ctx.state));
@@ -630,13 +651,14 @@ impl Processor for PluginProcessor {
         };
         let quiet = [!self.settled, !self.settled || self.resting];
         let mut playback = [0; 4];
-        for (i, (words, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
+        for (i, (saved, kernels)) in [(left, first), (right, second)].into_iter().enumerate() {
+            let Selection { words, trim } = saved;
             let id = ir::id(words);
             let damaged = !words.is_empty() && ir::rejected(kernels, id);
             let id = if damaged { 0 } else { id };
             let kernel = ir::find_kernel(kernels, id, ctx.sample_rate);
             let convolver = &mut self.amps[i].convolver;
-            convolver.select(id, kernel, quiet[i]);
+            convolver.select(id, kernel, trim, quiet[i]);
             let waiting = id != 0 && id != convolver.playing() && kernel.is_none();
             playback[i] = convolver.playing();
             playback[i + 2] = u32::from(convolver.fading()) * FADING

@@ -34,8 +34,14 @@ const other = pack('Other 44.1', response(6000, 2), 44100);
 
 const parse = (saved: PluginState) => readSnapshot(Buffer.from(saved.component).toString('utf8'));
 
+interface Cabinets {
+  irLeft?: number[]; irRight?: number[]; irLinked?: boolean;
+  /** Tenths of a dB. */
+  irLeftTrim?: number; irRightTrim?: number;
+}
+
 /** The host's own saved state, with these responses in it. */
-async function session(host: Vst3Host, state: { irLeft?: number[]; irRight?: number[]; irLinked?: boolean }) {
+async function session(host: Vst3Host, state: Cabinets) {
   const saved = await host.getState();
   const document = JSON.parse(Buffer.from(saved.component).toString('utf8'));
   Object.assign(document.state, state);
@@ -121,14 +127,74 @@ test('a damaged response restored over a playing one leaves the built-in cabinet
   }
 });
 
-test('both responses, the link and Cab survive saving and a new instance', async () => {
+test('a trim is heard from the first block, in any change of the session, and not from a damaged one', async () => {
   const host = await launchHost();
   await host.parameter('Double').set(1);
-  await host.setState(await session(host, { irLeft: long, irRight: other, irLinked: false }));
+  const builtIn = await host.getState();
+  const both = { irLeft: long, irRight: other, irLinked: false };
+  const recorded = await session(host, both);
+  const trimmed = await session(host, { ...both, irLeftTrim: -60, irRightTrim: 120 });
+  // The same responses, recorded that much quieter and louder.
+  const louder = (length: number, seed: number, dB: number) => response(length, seed).map(x => x * 10 ** (dB / 20));
+  const same = await session(host, {
+    ...both, irLeft: pack('Long', louder(9600, 1, -6)), irRight: pack('Other', louder(6000, 2, 12), 44100),
+  });
+  const fromTheStart = async (state: PluginState) => {
+    await host.recreate();
+    await host.setState(state);
+    await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'offline' });
+    return first(host);
+  };
+  const [y, wanted, plain] = [await fromTheStart(trimmed), await fromTheStart(same), await fromTheStart(recorded)];
+  for (const side of [0, 1]) {
+    expect(off(y[side]!, wanted[side]!)).toBeLessThan(1e-4);
+    expect(off(plain[side]!, wanted[side]!)).toBeGreaterThan(0.1);
+  }
+  // Out of range: a level nobody could have set.
+  for (const trim of [-361, 121, 3000])
+    expect(await fromTheStart(await session(host, { ...both, irLeftTrim: trim, irRightTrim: trim }))).toEqual(plain);
+
+  // Restored while playing: a trim alone, another response with its own, and none.
+  await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'realtime' });
+  const linked = await session(host, { ...both, irLeft: other, irLinked: true, irLeftTrim: -90, irRightTrim: 120 });
+  for (const [before, after] of [[recorded, trimmed], [trimmed, linked], [linked, builtIn]] as const) {
+    const [live, wanted, old] = [await play(host, before, after), await play(host, after), await play(host, before)];
+    for (const side of [0, 1]) {
+      expect(off(live[side]!, wanted[side]!)).toBeLessThan(1e-3);
+      // The amp's compressor evens out most of a trim.
+      expect(off(old[side]!, wanted[side]!)).toBeGreaterThan(0.02);
+    }
+  }
+}, 30_000);
+
+test('the right voice wakes at a trim restored while Double was off', async () => {
+  const host = await launchHost();
+  const both = { irLeft: long, irRight: other, irLinked: false };
+  const [late, always] = [await session(host, { ...both, irRightTrim: 60 }), await session(host, { ...both, irRightTrim: -120 })];
+  const wake = async (state: PluginState) => {
+    await host.recreate();
+    await host.setState(state);
+    await host.reset();
+    await first(host);
+    await host.setState(always);
+    await first(host);
+    await host.parameter('Double').set(1);
+    return first(host);
+  };
+  const woken = await wake(late);
+  expect(woken).toEqual(await wake(always));
+  expect(woken[1]).not.toEqual(woken[0]);
+});
+
+test('both responses, their trims, the link and Cab survive saving and a new instance', async () => {
+  const host = await launchHost();
+  await host.parameter('Double').set(1);
+  const cabinets = { irLeft: long, irRight: other, irLeftTrim: -35, irRightTrim: 12, irLinked: false };
+  await host.setState(await session(host, cabinets));
   await host.reset();
   const before = await first(host);
   const saved = await host.getState();
-  expect(parse(saved).state).toMatchObject({ irLeft: long, irRight: other, irLinked: false });
+  expect(parse(saved).state).toMatchObject(cabinets);
 
   const fresh = await launchHost();
   await fresh.setState(saved);
@@ -160,8 +226,35 @@ test('both responses, the link and Cab survive saving and a new instance', async
 test('sessions from before responses open with the built-in cabinet and save again', async () => {
   const host = await launchHost();
   await host.setState(sessionSchema3B());
-  const document = parse(await host.getState());
-  expect(document.state).toMatchObject({ irLeft: [], irRight: [], irLinked: true });
+  const none = { irLeft: [], irRight: [], irLeftTrim: 0, irRightTrim: 0, irLinked: true };
+  expect(parse(await host.getState()).state).toMatchObject(none);
+  // As 0.11.0 saved them, of the schema before responses.
+  const saved = (schema: number, dropped: string[], state: PluginState) => {
+    const document = JSON.parse(Buffer.from(state.component).toString('utf8'));
+    document.schema = schema;
+    for (const field of dropped) delete document.state[field];
+    const component = new TextEncoder().encode(JSON.stringify(document));
+    return { ...state, component };
+  };
+  await host.recreate();
+  await host.parameter('Volume').set(0.25);
+  const old = saved(4, Object.keys(none), await host.getState());
+  expect(Object.keys(parse(old).state).toSorted()).toEqual(['compareOther', 'compareSide']);
+  await host.recreate();
+  const plain = await play(host, await host.getState());
+  const heard = await play(host, old);
+  expect(off(heard[0]!, plain[0]!)).toBeGreaterThan(0.01);
+  const again = await host.getState();
+  expect(parse(again).state).toMatchObject(none);
+  expect(parse(again).parameters).toEqual(parse(old).parameters);
+
+  // And as the first builds with responses did, without trims.
+  const loaded = { irLeft: long, irRight: other, irLinked: false };
+  const recorded = await session(host, loaded);
+  const before = saved(5, ['irLeftTrim', 'irRightTrim'], recorded);
+  expect(parse(before).state).not.toHaveProperty('irLeftTrim');
+  expect(await play(host, before)).toEqual(await play(host, recorded));
+  expect(parse(await host.getState()).state).toMatchObject({ ...none, ...loaded });
 });
 
 test('two responses of the longest kind fit the session', async () => {

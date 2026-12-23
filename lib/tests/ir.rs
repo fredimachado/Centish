@@ -4,7 +4,9 @@ use plugin::{Ir, PluginController, PluginProcessor};
 use soundor::NativeMethods;
 use soundor::RestoreReport;
 use soundor::json::from_json;
-use soundor::testing::{CountingAllocator, Status, TestController, TestProcessor};
+use soundor::testing::{
+    CountingAllocator, Status, TestController, TestProcessor, count_allocations,
+};
 use soundor::types::IrSide;
 
 #[global_allocator]
@@ -88,6 +90,8 @@ fn guitar(rate: f64, frames: usize) -> Vec<f32> {
 struct Session<'a> {
     left: Option<&'a Ir>,
     right: Option<&'a Ir>,
+    /// Left and right, in tenths of a dB.
+    trims: [i16; 2],
     linked: bool,
     double: bool,
     cab: bool,
@@ -98,6 +102,7 @@ struct Session<'a> {
 const EMPTY: Session = Session {
     left: None,
     right: None,
+    trims: [0; 2],
     linked: true,
     double: false,
     cab: true,
@@ -114,7 +119,7 @@ impl Session<'_> {
             .parameter("double", f64::from(u8::from(self.double)))
             .parameter("cab", f64::from(u8::from(self.cab)))
             .build();
-        set(&mut plugin, self.left, self.right, self.linked);
+        self.set(&mut plugin);
         assert_eq!(plugin.prepare(self.rate, self.block), Status::Ok);
         plugin
     }
@@ -122,14 +127,15 @@ impl Session<'_> {
     fn render(&self) -> Vec<Vec<f32>> {
         self.open().process(&[guitar(self.rate, 12_000)])
     }
-}
 
-fn set(plugin: &mut Plugin, left: Option<&Ir>, right: Option<&Ir>, linked: bool) {
-    let words = |ir: Option<&Ir>| ir.map(Ir::to_words).unwrap_or_default();
-    let state = plugin.state_mut();
-    assert!(state.ir_left.set(&words(left)));
-    assert!(state.ir_right.set(&words(right)));
-    state.ir_linked = linked;
+    fn set(&self, plugin: &mut Plugin) {
+        let words = |ir: Option<&Ir>| ir.map(Ir::to_words).unwrap_or_default();
+        let state = plugin.state_mut();
+        assert!(state.ir_left.set(&words(self.left)));
+        assert!(state.ir_right.set(&words(self.right)));
+        [state.ir_left_trim, state.ir_right_trim] = self.trims;
+        state.ir_linked = self.linked;
+    }
 }
 
 /// Gives the controller's state to the processing, as the runtime does.
@@ -137,7 +143,16 @@ fn publish(controller: &TestController<PluginController>, plugin: &mut Plugin) {
     let words = |name| from_json::<Vec<u32>>(&controller.host().state_json(name)).unwrap();
     let state = plugin.state_mut();
     assert!(state.ir_left.set(&words("irLeft")) && state.ir_right.set(&words("irRight")));
+    let trim = |name| from_json(&controller.host().state_json(name)).unwrap();
+    [state.ir_left_trim, state.ir_right_trim] = ["irLeftTrim", "irRightTrim"].map(trim);
     state.ir_linked = from_json(&controller.host().state_json("irLinked")).unwrap();
+}
+
+/// Trims in the session the host gives the controller, left and right.
+fn hold_trims(controller: &TestController<PluginController>, trims: [i16; 2]) {
+    for (field, trim) in ["irLeftTrim", "irRightTrim"].into_iter().zip(trims) {
+        controller.host().set_state_json(field, &trim.to_string());
+    }
 }
 
 /// The session the host gives the controller, before it is told so.
@@ -292,7 +307,24 @@ fn the_built_in_cabinet_still_sounds_as_released() {
         .named_layout("guitar")
         .parameter("double", 1.)
         .build()
-        .process(&[input]);
+        .process(&[&input]);
+    // Bit for bit the same with trims and nothing for them to act on.
+    for linked in [true, false] {
+        let mut plugin = Session {
+            trims: [-360, 120],
+            linked,
+            double: true,
+            ..EMPTY
+        }
+        .open();
+        assert_eq!(plugin.process(&[&input]), y, "linked {linked}");
+        [
+            plugin.state_mut().ir_left_trim,
+            plugin.state_mut().ir_right_trim,
+        ] = [120, i16::MIN];
+        plugin.reset();
+        assert_eq!(plugin.process(&[&input]), y, "linked {linked}");
+    }
     let text = include_str!("built-in-cabinet.json").replace(['[', ']'], "");
     let released: Vec<f32> = text.split(',').map(|x| x.trim().parse().unwrap()).collect();
     assert_eq!(released.len(), 600);
@@ -305,26 +337,165 @@ fn the_built_in_cabinet_still_sounds_as_released() {
     }
 }
 
+/// A unit impulse is the amp without a cabinet, from the first sample.
 #[test]
-fn a_unit_impulse_is_the_amp_without_a_cabinet() {
+fn zero_db_is_unity() {
     let unit = ir(48_000, vec![1.]);
-    for rate in [48_000.] {
-        for double in [false, true] {
-            let loaded = Session {
-                left: Some(&unit),
-                double,
-                rate,
-                ..EMPTY
+    for double in [false, true] {
+        for linked in [false, true] {
+            let loaded = |trims| {
+                Session {
+                    left: Some(&unit),
+                    right: Some(&unit),
+                    trims,
+                    linked,
+                    double,
+                    ..EMPTY
+                }
+                .render()
             };
             let off = Session {
                 double,
                 cab: false,
+                ..EMPTY
+            }
+            .render();
+            let case = format!("double {double}, linked {linked}");
+            assert_eq!(loaded([0, 0]), off, "{case}");
+            // The left alone, or both of one trim. Turned down it is not the same.
+            let y = loaded([-60, 0]);
+            assert!(worst(&y[0], &off[0]) > 0.01, "{case}");
+            assert_eq!(y[1] == off[1], double && !linked, "{case}");
+        }
+    }
+}
+
+/// `ir` as a file recorded at this many times its level.
+fn scaled(ir: &Ir, gain: f64) -> Ir {
+    let samples = ir.samples.iter().map(|x| (f64::from(*x) * gain) as f32);
+    Ir {
+        samples: samples.collect(),
+        ..ir.clone()
+    }
+}
+
+#[test]
+fn a_saved_trim_is_heard_from_the_first_sample() {
+    let (a, b) = (cabinet(48_000, 0.05, 1), cabinet(44_100, 0.08, 2));
+    // -6 dB and +12 dB.
+    let (quieter, louder) = (scaled(&a, 0.501_187_23), scaled(&b, 3.981_071_7));
+    for rate in [48_000., 96_000.] {
+        for linked in [false, true] {
+            let session = Session {
+                left: Some(&a),
+                right: Some(&b),
+                trims: [-60, 120],
+                linked,
+                double: true,
                 rate,
                 ..EMPTY
             };
-            assert_eq!(loaded.render(), off.render(), "double {double}");
+            let wanted = Session {
+                left: Some(&quieter),
+                right: Some(&louder),
+                trims: [0; 2],
+                ..session
+            };
+            let (y, wanted) = (session.render(), wanted.render());
+            for side in [0, 1] {
+                let off = worst(&y[side], &wanted[side]);
+                assert!(off < 1e-5, "{rate} Hz, linked {linked}, side {side}: {off}");
+            }
         }
     }
+}
+
+#[test]
+fn a_trim_out_of_range_plays_as_recorded() {
+    let cab = cabinet(48_000, 0.05, 1);
+    let render = |trim| {
+        Session {
+            left: Some(&cab),
+            right: Some(&cab),
+            trims: [trim; 2],
+            linked: false,
+            double: true,
+            ..EMPTY
+        }
+        .render()
+    };
+    let recorded = render(0);
+    for trim in [-361, 121, 3_000, i16::MIN, i16::MAX] {
+        assert_eq!(render(trim), recorded, "{trim}");
+    }
+    for trim in [-360, 120] {
+        assert_ne!(render(trim), recorded, "{trim}");
+    }
+}
+
+#[test]
+fn trims_follow_the_session_while_playing() {
+    alone("trims_follow_the_session_while_playing", &[()], |()| {
+        let (a, b) = (cabinet(48_000, 0.1, 1), cabinet(44_100, 0.1, 2));
+        let empty = Session {
+            double: true,
+            ..EMPTY
+        };
+        let mut note = Note::new(&empty);
+        let controller = TestController::<PluginController>::for_processor(&note.plugin);
+        // Restored with their trims, only the trims changed, then the link.
+        for (trims, linked) in [
+            ([-60, 40], false),
+            ([-60, -200], false),
+            ([30, -200], false),
+            ([30, -200], true),
+            ([-90, -200], true),
+            ([-90, 0], false),
+        ] {
+            hold_trims(&controller, trims);
+            restore(
+                &controller,
+                &mut note.plugin,
+                &a.to_words(),
+                &b.to_words(),
+                linked,
+            );
+            // The compressor takes longer to forget a change as large as these.
+            let y = note.play(2. * SETTLED);
+            let wanted = Session {
+                left: Some(&a),
+                right: Some(&b),
+                trims,
+                linked,
+                ..empty
+            };
+            assert!(note.plays(&y, &wanted), "{trims:?}, linked {linked}");
+        }
+    });
+}
+
+#[test]
+fn double_wakes_at_the_trim_changed_meanwhile() {
+    let (a, b) = (cabinet(48_000, 0.1, 1), cabinet(48_000, 0.1, 2));
+    let asleep = |trims| {
+        let mut plugin = Session {
+            left: Some(&a),
+            right: Some(&b),
+            trims,
+            linked: false,
+            ..EMPTY
+        }
+        .open();
+        plugin.process(&[guitar(48_000., 4_800)]);
+        plugin
+    };
+    let (mut always, mut late) = (asleep([0, -120]), asleep([0, 60]));
+    late.state_mut().ir_right_trim = -120;
+    for plugin in [&mut always, &mut late] {
+        plugin.set_parameter("double", 1.);
+    }
+    let input = [guitar(48_000., 9_600)];
+    assert_eq!(late.process(&input), always.process(&input));
 }
 
 #[test]
@@ -420,6 +591,7 @@ fn cab_off_bypasses_loaded_responses_on_both_sides() {
     let loaded = Session {
         left: Some(&a),
         right: Some(&b),
+        trims: [-60, 120],
         linked: false,
         ..off
     };
@@ -805,18 +977,24 @@ fn switching_while_playing_is_smooth_and_allocates_nothing() {
             }
             .open();
             let controller = TestController::<PluginController>::for_processor(&plugin);
-            let input = guitar(48_000., 12 * 4_800);
+            let input = guitar(48_000., 14 * 4_800);
             let mut parts = input.chunks(4_800);
             plugin.process(&[Vec::<f32>::new()]);
             let mut last = [0.; 2];
             let mut allocations = 0;
             type Act<'a> = Box<dyn Fn() + 'a>;
-            let acts: [Act; 12] = [
+            let acts: [Act; 14] = [
                 Box::new(|| ()),
                 Box::new(|| ()),
                 Box::new(|| load(&controller, IrSide::Left, &sides[0])),
-                Box::new(|| load(&controller, IrSide::Left, &sides[1])),
+                Box::new(|| hold_trims(&controller, [-360, -60])),
+                // Another response, with a trim of its own.
+                Box::new(|| {
+                    hold_trims(&controller, [-20, -60]);
+                    load(&controller, IrSide::Left, &sides[1]);
+                }),
                 Box::new(|| link(&controller, false)),
+                Box::new(|| hold_trims(&controller, [0, 0])),
                 Box::new(|| load(&controller, IrSide::Right, &sides[0])),
                 Box::new(|| set_field(&controller, IrSide::Right, &[])),
                 Box::new(|| link(&controller, true)),
@@ -848,10 +1026,80 @@ fn switching_while_playing_is_smooth_and_allocates_nothing() {
             }
             assert_eq!(allocations, 0, "block {block}");
             // Waiting, playing and damaged, at the end of each of the last steps.
-            let (id, last) = (sides[0].id(), &playback[9..]);
+            let (id, last) = (sides[0].id(), &playback[11..]);
             assert_eq!(last, [[0, 0, 2, 2], [id, id, 0, 0], [0, 0, 4, 4]]);
         },
     );
+}
+
+#[test]
+fn all_transitions_are_realtime_safe() {
+    let [a, b, c] = [1, 2, 3].map(|seed| cabinet(48_000, 0.2, seed));
+    let block = guitar(48_000., 64);
+    alone("all_transitions_are_realtime_safe", &[()], |()| {
+        let mut plugin = Session {
+            left: Some(&a),
+            right: Some(&b),
+            trims: [-60, 40],
+            linked: false,
+            double: true,
+            block: 64,
+            ..EMPTY
+        }
+        .open();
+        let controller = TestController::<PluginController>::for_processor(&plugin);
+        // The controller holds what the plugin was opened with.
+        hold(&controller, &a.to_words(), &b.to_words(), false);
+        hold_trims(&controller, [-60, 40]);
+        controller.restored(&RestoreReport::default());
+        // Plays so many blocks, and says what the cabinets play then.
+        let play = |plugin: &mut Plugin, what: &str, blocks: usize| {
+            let before = plugin.allocations();
+            for _ in 0..blocks {
+                plugin.process(&[&block]);
+            }
+            assert_eq!(plugin.allocations() - before, 0, "{what}");
+            plugin.stream_buffer::<u32>("irPlayback").unwrap()
+        };
+        let both = |x: u32, y: u32| [a.id(), b.id(), x, y];
+        assert_eq!(play(&mut plugin, "first block", 1), both(0, 0));
+        play(&mut plugin, "steady", 20);
+        let (status, calls) = count_allocations(|| plugin.reset());
+        assert_eq!((status, calls), (Status::Ok, 0), "reset");
+        assert_eq!(play(&mut plugin, "first after reset", 1), both(0, 0));
+
+        for trims in [[120, -360], [-360, 120], [0, 0]] {
+            hold_trims(&controller, trims);
+            publish(&controller, &mut plugin);
+            play(&mut plugin, "gains, one ramp into another", 2);
+        }
+        // Another, its trim moved as it fades in, a third before it is there.
+        let change = |plugin: &mut Plugin, ir: &Ir, trim| {
+            hold_trims(&controller, [trim, 0]);
+            set_field(&controller, IrSide::Left, &ir.to_words());
+            publish(&controller, plugin);
+        };
+        change(&mut plugin, &c, -60);
+        assert_eq!(play(&mut plugin, "swap", 2), [c.id(), b.id(), 1, 0]);
+        change(&mut plugin, &c, 60);
+        assert_eq!(play(&mut plugin, "gain in a fade", 2)[2], 1);
+        change(&mut plugin, &b, -30);
+        assert_eq!(play(&mut plugin, "replacement in a fade", 2)[0], c.id());
+        assert_eq!(play(&mut plugin, "the replacement", 20)[0], b.id());
+        set_field(&controller, IrSide::Left, &[]);
+        publish(&controller, &mut plugin);
+        assert_eq!(play(&mut plugin, "clear", 30), [0, b.id(), 0, 0]);
+
+        plugin.set_parameter("double", 0.);
+        play(&mut plugin, "falling asleep", 200);
+        hold_trims(&controller, [0, -120]);
+        set_field(&controller, IrSide::Right, &a.to_words());
+        publish(&controller, &mut plugin);
+        // At once: nobody hears it.
+        assert_eq!(play(&mut plugin, "asleep", 1), [0, a.id(), 0, 0]);
+        plugin.set_parameter("double", 1.);
+        play(&mut plugin, "wake", 20);
+    });
 }
 
 #[test]

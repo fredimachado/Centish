@@ -230,7 +230,11 @@ export default defineSoundorConfig({
       // Session settings like Cab and Double, so presets and A/B leave them alone.
       irLeft: { type: 'uint32[]', maxLength: IR_WORDS, default: [], audio: true },
       irRight: { type: 'uint32[]', maxLength: IR_WORDS, default: [], audio: true },
-      // Both voices play irLeft; irRight stays stored.
+      // What each response is turned up by, in tenths of a dB: -360 to 120, and
+      // anything else plays as 0. The built-in cabinet has no trim.
+      irLeftTrim: { type: 'int16', default: 0, audio: true },
+      irRightTrim: { type: 'int16', default: 0, audio: true },
+      // Both voices play irLeft at irLeftTrim; the right's stay stored.
       irLinked: { type: 'boolean', default: true, audio: true },
     },
     // The front panel of the preamp the amp is modelled on, then Centish's own.

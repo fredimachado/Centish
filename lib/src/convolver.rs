@@ -7,6 +7,8 @@ use std::sync::Arc;
 pub const BLOCK: usize = 128;
 /// Seconds a change of cabinet takes.
 const FADE: f32 = 0.02;
+/// Seconds a change of a response's trim takes.
+const RAMP: f32 = 0.006;
 
 type Plan = Arc<dyn Fft<f32>>;
 
@@ -51,9 +53,53 @@ enum Source {
     Slot(usize),
 }
 
+/// What a response is multiplied by, in a straight line to its target.
+#[derive(Default)]
+struct Gain {
+    current: f32,
+    target: f32,
+    /// Samples until it is there.
+    remaining: usize,
+}
+
+impl Gain {
+    fn new(gain: f32) -> Self {
+        Self {
+            current: gain,
+            target: gain,
+            remaining: 0,
+        }
+    }
+
+    /// Sets out for `target` from where it is, unless it is on its way there.
+    fn ramp(&mut self, target: f32, samples: usize) {
+        if target != self.target {
+            self.target = target;
+            self.remaining = samples;
+        }
+    }
+
+    fn tick(&mut self, x: f32) -> f32 {
+        if self.remaining > 0 {
+            self.current += (self.target - self.current) / self.remaining as f32;
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.current = self.target;
+            }
+        }
+        // At 0 dB a response is heard exactly as recorded.
+        if self.current == 1. {
+            x
+        } else {
+            x * self.current
+        }
+    }
+}
+
 #[derive(Default)]
 struct Slot {
     id: u32,
+    gain: Gain,
     kernel: Vec<f32>,
     length: usize,
     /// What the later blocks add to the outputs of the block being filled.
@@ -79,6 +125,8 @@ pub struct Convolver {
     /// From 0 to 1, as `from` gives way to `to`.
     fade: f32,
     step: f32,
+    /// Samples a change of trim takes.
+    ramp: usize,
 }
 
 impl Convolver {
@@ -106,6 +154,7 @@ impl Convolver {
         }
         self.to = Source::BuiltIn;
         self.step = 1. / (FADE * rate);
+        self.ramp = (RAMP * rate) as usize;
         self.reset();
     }
 
@@ -114,7 +163,7 @@ impl Convolver {
         2 * (self.block + 1)
     }
 
-    /// Clears the history and ends a crossfade. Allocates nothing.
+    /// Clears the history and ends a crossfade and a ramp. Allocates nothing.
     pub fn reset(&mut self) {
         self.recent.fill(0.);
         self.past.fill(0.);
@@ -122,6 +171,7 @@ impl Convolver {
         self.newest = 0;
         for slot in &mut self.slots {
             slot.tail.fill(0.);
+            slot.gain = Gain::new(slot.gain.target);
         }
         self.from = self.to;
         self.fade = 1.;
@@ -148,12 +198,27 @@ impl Convolver {
     /// else by a crossfade. Without its kernel, or during another crossfade,
     /// the one playing stays: ask again next block. Copies the kernel, so that
     /// its owner may replace it meanwhile. Allocates nothing.
-    pub fn select(&mut self, id: u32, kernel: Option<&[f32]>, jump: bool) {
+    ///
+    /// `trim` is that response's, in tenths of a dB: with `jump` it is taken at
+    /// once, else in a short ramp. One being faded out keeps the gain it had.
+    pub fn select(&mut self, id: u32, kernel: Option<&[f32]>, trim: i16, jump: bool) {
         if jump {
             self.from = self.to;
             self.fade = 1.;
         }
-        if id == self.playing() || self.fading() {
+        let gain = 10_f32.powf(f32::from(trim) / 200.);
+        if id == self.playing() {
+            if let Source::Slot(slot) = self.to {
+                let playing = &mut self.slots[slot].gain;
+                if jump {
+                    *playing = Gain::new(gain);
+                } else {
+                    playing.ramp(gain, self.ramp);
+                }
+            }
+            return;
+        }
+        if self.fading() {
             return;
         }
         let next = if id == 0 {
@@ -169,12 +234,18 @@ impl Convolver {
             };
             let slot = &mut self.slots[free];
             slot.id = id;
+            slot.gain = Gain::new(gain);
             slot.length = kernel.len();
             slot.kernel[..kernel.len()].copy_from_slice(kernel);
             // The history is shared, so the new kernel starts with all of it.
             self.fill_tail(free);
             Source::Slot(free)
         };
+        // The one giving way stays at the level it is heard at now.
+        if let Source::Slot(slot) = self.from {
+            let outgoing = &mut self.slots[slot].gain;
+            *outgoing = Gain::new(outgoing.current);
+        }
         self.to = next;
         if jump {
             self.from = next;
@@ -205,13 +276,14 @@ impl Convolver {
         y
     }
 
-    fn output(&self, source: Source, built_in: f32) -> f32 {
+    fn output(&mut self, source: Source, built_in: f32) -> f32 {
         let Source::Slot(slot) = source else {
             return built_in;
         };
-        let slot = &self.slots[slot];
+        let slot = &mut self.slots[slot];
         let recent = &self.recent[self.filled + 1..][..self.block];
-        dot(&slot.kernel[..self.block], recent) + slot.tail[self.filled]
+        let y = dot(&slot.kernel[..self.block], recent) + slot.tail[self.filled];
+        slot.gain.tick(y)
     }
 
     /// A block of input is complete: its spectrum joins the past, and both
@@ -328,7 +400,7 @@ mod tests {
         let mut convolver = Convolver::default();
         convolver.prepare(48_000., h.len(), block);
         let kernel = Partitioner::new(block).kernel(h);
-        convolver.select(1, Some(&kernel), true);
+        convolver.select(1, Some(&kernel), 0, true);
         assert_eq!(convolver.playing(), 1);
         convolver
     }
@@ -387,7 +459,7 @@ mod tests {
             Some(vec![0.; BLOCK + 1]),
             Some(vec![0.; 100_000]),
         ] {
-            convolver.select(5, kernel.as_deref(), true);
+            convolver.select(5, kernel.as_deref(), 0, true);
             assert_eq!(convolver.playing(), 0);
         }
     }
@@ -411,11 +483,11 @@ mod tests {
         for at in [8_000, 8_001, 8_063, 8_127] {
             let mut convolver = Convolver::default();
             convolver.prepare(48_000., 3_000, BLOCK);
-            convolver.select(1, Some(&Partitioner::new(BLOCK).kernel(&a)), true);
+            convolver.select(1, Some(&Partitioner::new(BLOCK).kernel(&a)), 0, true);
             let mut y = vec![];
             for (n, x) in x.iter().enumerate() {
                 if n == at {
-                    convolver.select(2, Some(&kernel), false);
+                    convolver.select(2, Some(&kernel), 0, false);
                 }
                 y.push(convolver.tick(*x, 0.));
             }
@@ -431,6 +503,90 @@ mod tests {
         assert!(widest > 5. * allowed, "a cut would pass too: {widest}");
     }
 
+    /// A trim's gain, and what a ramp that began at sample `start` (6 ms, or
+    /// 288 samples) makes of it at sample `n`.
+    fn level(trim: i16) -> f32 {
+        10_f64.powf(f64::from(trim) / 200.) as f32
+    }
+    fn ramp(from: f32, to: f32, start: usize, n: usize) -> f32 {
+        from + (to - from) * ((n + 1).saturating_sub(start) as f32 / 288.).min(1.)
+    }
+
+    #[test]
+    fn same_response_trim_ramps_once() {
+        // A constant through a unit impulse: what comes out is the gain. Asked
+        // for the same trim before every block, as the processing does.
+        for block in [1, 37, 512] {
+            let mut convolver = loaded(&[1.], BLOCK);
+            let mut play = |trim, count: usize| -> Vec<f32> {
+                let mut y = vec![];
+                while y.len() < count {
+                    convolver.select(1, None, trim, false);
+                    y.extend((0..block.min(count - y.len())).map(|_| convolver.tick(1., 99.)));
+                }
+                y
+            };
+            assert!(play(0, 300).iter().all(|y| *y == 1.));
+            let mut from = 1.;
+            // The third is cut short: the one after it starts where it got to.
+            for (trim, count) in [(-360, 700), (120, 700), (-60, 100), (90, 700), (0, 700)] {
+                let y = play(trim, count);
+                for (n, y) in y.iter().enumerate() {
+                    let wanted = ramp(from, level(trim), 0, n);
+                    let case = format!("blocks of {block}, to {trim}, sample {n}");
+                    assert!((y - wanted).abs() < 1e-5, "{case}: {y}, not {wanted}");
+                }
+                from = y[count - 1];
+                if count > 288 {
+                    assert!((from - level(trim)).abs() < 1e-6, "{from}");
+                    assert!(y[288..].iter().all(|y| *y == from));
+                }
+            }
+            assert_eq!(from, 1.);
+        }
+    }
+
+    #[test]
+    fn a_jump_takes_the_trim_at_once() {
+        let mut convolver = loaded(&[1.], BLOCK);
+        convolver.select(1, None, -60, true);
+        assert!((convolver.tick(1., 99.) - level(-60)).abs() < 1e-6);
+        // A reset ends a ramp, as it does a crossfade.
+        convolver.select(1, None, 60, false);
+        convolver.tick(1., 99.);
+        convolver.reset();
+        assert!((convolver.tick(1., 99.) - level(60)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fade_keeps_each_slots_gain() {
+        let x = noise(9_000, 14);
+        let (a, b) = (response(3_000, 15), response(2_000, 16));
+        let (old, new) = (reference(&x, &a), reference(&x, &b));
+        let kernel = |h: &[f32]| Partitioner::new(BLOCK).kernel(h);
+        let mut convolver = Convolver::default();
+        convolver.prepare(48_000., 3_000, BLOCK);
+        convolver.select(1, Some(&kernel(&a)), -120, true);
+        for n in 0..x.len() {
+            match n {
+                // Replaced 100 samples into a ramp, whose gain it keeps.
+                5_000 => convolver.select(1, None, 60, false),
+                5_100 => convolver.select(2, Some(&kernel(&b)), 30, false),
+                // The new one's trim moves as it fades in.
+                5_300 => convolver.select(2, None, -200, false),
+                // Another waits for the fade, and its trim with it.
+                5_700 => convolver.select(1, Some(&kernel(&a)), 120, false),
+                _ => {}
+            }
+            let y = convolver.tick(x[n], 0.);
+            let old = old[n] * ramp(level(-120), level(60), 5_000, n.min(5_099));
+            let new = new[n] * ramp(level(30), level(-200), 5_300, n);
+            let fade = ((n + 1).saturating_sub(5_100) as f32 / 960.).min(1.);
+            let wanted = old + (new - old) * fade * fade * (3. - 2. * fade);
+            assert!((y - wanted).abs() < 1e-4, "sample {n}: {y}, not {wanted}");
+        }
+    }
+
     #[test]
     fn a_response_loaded_mid_note_has_heard_the_note() {
         let (x, h) = (noise(9_000, 12), response(4_000, 13));
@@ -439,7 +595,7 @@ mod tests {
         convolver.prepare(48_000., 4_000, BLOCK);
         for n in 0..x.len() {
             if n == 5_050 {
-                convolver.select(1, Some(&Partitioner::new(BLOCK).kernel(&h)), false);
+                convolver.select(1, Some(&Partitioner::new(BLOCK).kernel(&h)), 0, false);
             }
             let y = convolver.tick(x[n], 0.);
             if n > 5_050 + 960 {
@@ -452,19 +608,19 @@ mod tests {
     fn another_change_waits_for_the_one_in_progress() {
         let mut convolver = loaded(&response(500, 7), BLOCK);
         let kernel = |seed| Partitioner::new(BLOCK).kernel(&response(500, seed));
-        convolver.select(2, Some(&kernel(8)), false);
+        convolver.select(2, Some(&kernel(8)), 0, false);
         convolver.tick(0.1, 0.);
-        convolver.select(3, Some(&kernel(9)), false);
+        convolver.select(3, Some(&kernel(9)), 0, false);
         assert_eq!(convolver.playing(), 2);
         for _ in 0..1_000 {
             convolver.tick(0.1, 0.);
         }
-        convolver.select(3, Some(&kernel(9)), false);
+        convolver.select(3, Some(&kernel(9)), 0, false);
         assert_eq!(convolver.playing(), 3);
         for _ in 0..1_000 {
             convolver.tick(0.1, 0.);
         }
-        convolver.select(0, None, false);
+        convolver.select(0, None, 0, false);
         for _ in 0..1_000 {
             convolver.tick(0.1, 0.);
         }

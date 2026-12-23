@@ -219,7 +219,7 @@ mod tests {
                 self.handoff.retire();
                 let kernels = self.handoff.current.as_deref();
                 let kernel = ir::find_kernel(kernels, self.wanted, RATE);
-                self.convolver.select(self.wanted, kernel, false);
+                self.convolver.select(self.wanted, kernel, 0, false);
                 out.extend(input().map(|x| self.convolver.tick(x, 0.)));
             }
             out
@@ -249,7 +249,7 @@ mod tests {
         let mut convolver = Convolver::default();
         convolver.prepare(RATE as f32, 1_000, BLOCK);
         let kernel = Partitioner::new(BLOCK).kernel(&ir.at_rate(RATE));
-        convolver.select(1, Some(&kernel), true);
+        convolver.select(1, Some(&kernel), 0, true);
         let mut out = vec![];
         for _ in 0..20 {
             out = input().map(|x| convolver.tick(x, 0.)).collect();

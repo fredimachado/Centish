@@ -307,7 +307,10 @@ test('a current session restores both boost and input EQ setups', () => {
     schema: 5,
     preset: { source: 'factory', id: 'lead', name: lead.entry.name },
     parameters: { ...b, input: 3, cab: false },
-    state: { compareSide: 'b', compareOther: a, irLeft: [], irRight: [], irLinked: true },
+    state: {
+      compareSide: 'b', compareOther: a,
+      irLeft: [], irRight: [], irLeftTrim: 0, irRightTrim: 0, irLinked: true,
+    },
   });
 
   expect(report).toMatchObject({ ignored: [] });

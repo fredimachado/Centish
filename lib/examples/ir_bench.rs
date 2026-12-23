@@ -63,12 +63,12 @@ fn convolution() {
             }
         });
         print!("  {rate} Hz, {taps} taps: direct FIR {direct:.2}");
-        for block in [64, 128, 256, 512] {
+        for (block, trim) in [(64, 0), (128, 0), (128, -60), (256, 0), (512, 0)] {
             let kernel = Partitioner::new(block).kernel(&ir.samples);
             let mut voices = [Convolver::default(), Convolver::default()];
             for voice in &mut voices {
                 voice.prepare(rate as f32, taps, block);
-                voice.select(1, Some(&kernel), true);
+                voice.select(1, Some(&kernel), trim, true);
             }
             let cost = load(f64::from(rate), frames, || {
                 for x in &input {
@@ -77,7 +77,8 @@ fn convolution() {
                     }
                 }
             });
-            print!(", partitions of {block} {cost:.2}");
+            let trimmed = if trim == 0 { "" } else { ", trimmed" };
+            print!(", partitions of {block}{trimmed} {cost:.2}");
         }
         println!();
     }
@@ -92,7 +93,7 @@ fn bursts() {
         let mut voices = [Convolver::default(), Convolver::default()];
         for voice in &mut voices {
             voice.prepare(rate as f32, ir.samples.len(), BLOCK);
-            voice.select(1, Some(&kernel), true);
+            voice.select(1, Some(&kernel), 0, true);
         }
         let mut spans: Vec<f64> = noise(BLOCK * 4_000)
             .chunks(BLOCK)
@@ -110,7 +111,7 @@ fn bursts() {
             .map(|id| {
                 let start = Instant::now();
                 for voice in &mut voices {
-                    voice.select(id, Some(&kernel), true);
+                    voice.select(id, Some(&kernel), 0, true);
                 }
                 start.elapsed().as_secs_f64() * 1e6
             })
