@@ -1,6 +1,6 @@
 # Centish
 
-A mono guitar amp with a built-in cabinet and an optional second performance. Its valve stages, tone controls and graphic equaliser follow the circuit of the MESA/Boogie Studio Preamp, with that preamp's front panel. The matched sound is the default. **Reset** restores it and turns **Double** off.
+A mono guitar amp with a built-in cabinet, which you can swap for your own impulse responses, and an optional second performance. Its valve stages, tone controls and graphic equaliser follow the circuit of the MESA/Boogie Studio Preamp, with that preamp's front panel. The matched sound is the default. **Reset** restores it and turns **Double** off.
 
 ![Centish Studio Preamp with its rack and input controls at their defaults](docs/editor.png)
 
@@ -22,7 +22,7 @@ The platforms are `windows-x64`, `macos-arm64` (Apple silicon), `macos-x86_64` (
 
 ### Play it in the browser
 
-The page runs the same editor and the same Rust amp, compiled to WebAssembly in an AudioWorklet. Nothing is recorded or uploaded. The **Dry guitar DI** input plays the README's recording. **Guitar · low latency** is how an audio interface reaches the page: it uses the browser's default input device (choose it in the browser's microphone permission or the system's sound settings), asks for no echo cancellation, noise suppression or automatic gain, and asks for the lowest capture latency at the audio context's sample rate. **Microphone** is the same without the latency request. Wear headphones, and start with the volume low. The page is tested in Chromium.
+The page runs the same editor and the same Rust amp, compiled to WebAssembly in an AudioWorklet. Nothing is recorded or uploaded. The **Dry guitar DI** input plays the README's recording. **Guitar · low latency** is how an audio interface reaches the page: it uses the browser's default input device (choose it in the browser's microphone permission or the system's sound settings), asks for no echo cancellation, noise suppression or automatic gain, and asks for the lowest capture latency at the audio context's sample rate. **Microphone** is the same without the latency request. Wear headphones, and start with the volume low. The page is tested in Chromium, and loading impulse responses also in Firefox and Playwright's WebKit. It has not been tried in Safari.
 
 The **Devices** button (bottom right) chooses the input and output the page uses, and remembers them in this browser; Chrome and Edge can send the amp to a chosen output, other browsers play through the system default. With an interface it also shows a level meter for every input channel and an **Input channel** list: play, see which channel moves, and choose it, so a guitar in Input 2 reaches the amp alone, or leave it on all channels mixed. Its **Latency meter** measures the browser's real round trip: cable an interface output to one of its inputs (volume down) or hold a microphone to the speaker, and Centish times short clicks coming back, to a fraction of a millisecond.
 
@@ -48,9 +48,9 @@ Unzip the Windows standalone zip and open **`Centish Live.exe`** with your audio
 
 If timing feels loose, try 64 samples if offered. If you hear clicks, return to 128 or try 256. Changing buffers restarts the stream briefly. Close Live to release the driver for a DAW.
 
-**Session recall** is automatic. Closing Live normally saves every amp control, Input, Gate, Output, Cab, Double, Spread, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). The saved amp state includes both complete Input sets. Live restores it before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
+**Session recall** is automatic. Closing Live normally saves every amp control, Input, Gate, Output, Cab, the impulse responses you loaded, Double, Spread, Bypass, Oversampling, the audio interface, input channel, Mute, the window size and last working buffer to `Live.xml` in `%APPDATA%\Centish` (`~/Library/Application Support/Centish` on macOS, `~/.config/Centish` on Linux). The saved amp state includes both complete Input sets. Live restores it before starting audio. The sample rate follows the driver. Live uses the driver's preferred buffer on first launch, when you switch drivers, or when the saved size is unavailable. If the interface is disconnected, Live keeps the previous driver and buffer for the next connection. A session saved by an earlier build has no driver: with several installed, choose yours once.
 
-**Reset** restores the amp defaults and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. DAW plug-in instances have independent settings.
+**Reset** restores the amp defaults and the built-in cabinet, and leaves routing and Mute alone. If the bottom button says **Unmute**, click it to resume monitoring. For a completely fresh start, close Live and rename `Live.xml` to `Live.backup.xml`. DAW plug-in instances have independent settings.
 
 ### Recordings and DAWs
 
@@ -92,7 +92,7 @@ The editor opens at 1200 × 768 and scales from 900 × 576 to 3600 × 2304. The 
 | 80, 240, 750, 2200, 6600 Hz | +9.5, −0.5, −8.0, −5.5, +7.0 | The equaliser's sliders, from −10 to +10. This V shape is what scoops the sound: the valves before it are not scooped. |
 | Output | 0 dB | Sets listening level after the amp and cabinet. |
 | Oversampling | 8x | How many times the session's rate the valves run at. 16x is cleaner in the highs under heavy drive and costs nearly twice the processor time; 4x costs about half. |
-| Cab | On | Switches the built-in cabinet and microphone sound on both voices. Turn it off to feed an external cabinet IR. |
+| Cab | On | Switches the cabinet on both voices: the built-in cabinet and microphone sound, or the [impulse response you loaded](#load-your-own-cabinet). Turn it off to feed an external cabinet IR. |
 | Double | Off | Adds a separately processed voice. Use stereo output for width. |
 | Spread | 6 ms | How far behind the first voice Double's plays, from 3 to 20 ms. Its timing drifts around this by about 30 percent either way. Short settings sound tight; long ones wider and looser. |
 | Bypass | Off | Crossfades to the dry input. The dry DI can peak higher than the amp. |
@@ -118,15 +118,25 @@ The top toolbar holds presets, A/B, undo, redo, Reset, meters and Bypass.
 - **Preset** lists seven factory presets: Default (the sound matched to the reference recording), Clean Rhythm, Edge of Breakup, Open Crunch, Singing Lead, Deep Scoop and No Equaliser. The arrows step through them. A preset sets the amp's front panel — Volume through the equaliser sliders, plus both complete Left and Right Input sets; all seven factory presets keep both boosts off at Neutral and 12 dB, and both Input EQs off and neutral — and leaves Input, Gate, Output, Cab, Double, Spread, Bypass and Oversampling alone. A dot beside the name means the panel has changed since the preset was loaded. Each preset's Master is set so that the supplied DI comes out as loud as Default. The presets are in the plug-in's own menu, and a DAW's preset list does not show them.
 - **Save** is the disk button beside the arrows. It saves the front panel as a preset of your own and asks for a name, starting from the current preset's. A new name makes a new preset, listed under **User** in the menu. The name of one of your own presets replaces that preset with the current settings. Factory presets never change: saving under a factory name makes a preset of your own with that name. Your presets are files in `Centish/Centish/Presets` in your Documents folder, shared by the plug-in and Live. To remove one, delete its file. In the browser they are kept in the page's storage in that browser.
 - **Compare** keeps two setups of the front panel, A and B. B starts as a copy of A. Each A/B setup keeps both complete Input sets and its own preset, and the copy button puts the setup showing over the other one. Both are saved with the session.
-- **Undo** and **Redo** cover every edit. A knob or slider move, a switch, a preset, an A/B switch or copy, either Input-side copy, and Reset are one step each. A Q wheel gesture over the selected marker is one step. Dragging the Input EQ graph's band handle adjusts Frequency and Gain together and records one undo step per changed axis (two steps for a diagonal drag, one for a horizontal or vertical drag); pressing Escape cancels the drag without recording an edit. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd on macOS). The history is not saved with the session.
+- **Undo** and **Redo** cover every edit. A knob or slider move, a switch, a preset, an A/B switch or copy, either Input-side copy, and Reset are one step each. So are loading a cabinet impulse response, changing its level, going back to the built-in cabinet, linking and unlinking. A Q wheel gesture over the selected marker is one step. Dragging the Input EQ graph's band handle adjusts Frequency and Gain together and records one undo step per changed axis (two steps for a diagonal drag, one for a horizontal or vertical drag); pressing Escape cancels the drag without recording an edit. Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes (Cmd on macOS). The history is not saved with the session.
 
-**Reset** puts every control back to its default in the A/B setup showing, including both complete Input sets and the controls presets leave alone, and selects Default. The L/R editing selection does not limit Reset.
+**Reset** puts every control back to its default in the A/B setup showing, including both complete Input sets and the controls presets leave alone, and selects Default. It also puts both sides back on the built-in cabinet, which A and B share. The L/R editing selection does not limit Reset.
+
+### Load your own cabinet
+
+Click **Load IR** in the strip under the rack and choose a WAV impulse response, mono or stereo. It takes the place of the built-in cabinet, at a level matched to it. **Built-in** goes back. **LINK L/R** gives each of Double's two voices a response of its own.
+
+Centish saves the response inside the session, so you can move or delete the WAV afterwards. Presets and A/B leave it alone. **Reset** brings back the built-in cabinet.
+
+**Before you go back to Centish 0.11.0,** read [this warning](docs/impulse-responses.md#before-you-go-back-to-an-older-version). That version does not know about loaded responses. Change anything there and save, and they are gone for good, without a message.
+
+[Cabinet impulse responses](docs/impulse-responses.md) covers the files that work, levels, the messages and where it has been tried.
 
 ### Use an external cabinet impulse response
 
-In your DAW, insert **Centish → IR loader** on the guitar track. Turn **Cab** and **Bypass** off, load a guitar cabinet IR in the second plug-in and set its mix to 100% wet. For Double, use a loader that processes left and right independently. A mono loader will collapse the stereo width. Set the loader's output to taste.
+Centish [loads impulse responses itself](#load-your-own-cabinet). To use another loader instead, insert **Centish → IR loader** on the guitar track in your DAW. Turn **Cab** and **Bypass** off, load a guitar cabinet IR in the second plug-in and set its mix to 100% wet. For Double, use a loader that processes left and right independently. A mono loader will collapse the stereo width. Set the loader's output to taste.
 
-Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. The Live standalone feeds the interface directly through ASIO and has no IR loader. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
+Cab off keeps the gate, driven amp, tone controls, Double, compression and output trim. The unfiltered amp is bright on its own. Centish Live hosts no other plug-in, so an external loader needs a DAW. Leave Cab on when monitoring directly unless you're using an external cabinet processor. Reset turns Cab back on.
 
 ## Local calibration previews
 
@@ -214,4 +224,4 @@ For fast DSP experiments, `cargo run --release --manifest-path lib/Cargo.toml --
 
 ## Releases and CI
 
-Pull requests run [Verify](.github/workflows/verify.yml): types, the UI and Rust tests, rustfmt and Clippy, the VST3 and standalone app on Windows, macOS (both CPUs) and Linux, pluginval, the Debug VST3 in the host under Xvfb, and the web build in Chromium. Commits use [Conventional Commits](https://www.conventionalcommits.org). [Release](.github/workflows/release.yml) opens a release pull request from them; merging it publishes the zips, `SHA256SUMS` and provenance, and deploys the browser version. [RELEASING.md](RELEASING.md) has the details, including the repository settings it needs.
+Pull requests run [Verify](.github/workflows/verify.yml): types, the UI and Rust tests, rustfmt and Clippy, the VST3 and standalone app on Windows, macOS (both CPUs) and Linux, pluginval, the Debug VST3 in the host under Xvfb, and the web build in Chromium, with the impulse responses in Firefox and WebKit as well. Commits use [Conventional Commits](https://www.conventionalcommits.org). [Release](.github/workflows/release.yml) opens a release pull request from them; merging it publishes the zips, `SHA256SUMS` and provenance, and deploys the browser version. [RELEASING.md](RELEASING.md) has the details, including the repository settings it needs.
