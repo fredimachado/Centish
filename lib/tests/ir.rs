@@ -320,6 +320,14 @@ impl Pair {
         }
     }
 
+    /// Plays one block, and says how it sounds.
+    fn block(&mut self) -> Vec<Vec<f32>> {
+        let input = &self.note.input[self.note.played..][..Self::BLOCK];
+        self.note.played += Self::BLOCK;
+        self.steady.process(&[input]);
+        self.note.plugin.process(&[input])
+    }
+
     /// Plays so many blocks, none of them with two sessions' responses side by
     /// side, and says what plays in the last.
     fn play(&mut self, blocks: usize) -> Vec<u32> {
@@ -720,6 +728,7 @@ fn ids(pair: &[Ir; 2], left: u32, right: u32) -> Vec<u32> {
 fn stereo_waits_for_both_destinations() {
     let scenarios = [
         for_both_kernels,
+        for_a_fade_on_one_side,
         while_double_is_off,
         before_another_session,
         before_a_link,
@@ -773,6 +782,44 @@ fn for_both_kernels() {
         let mut playing = ids(&b, 0, 0);
         (playing[late], playing[late + 2]) = (0, DAMAGED);
         assert_eq!(pair.note.playback(), playing);
+    }
+}
+
+/// One side stays and the other fades: the trim moves at once, but another
+/// response for the side that stays comes after the fade.
+fn for_a_fade_on_one_side() {
+    let [a, b, c, _] = pairs();
+    for (stays, fades) in [(0, 1), (1, 0)] {
+        let mut next = a.clone();
+        next[fades] = b[fades].clone();
+        let start = || {
+            let mut pair = Pair::new(&a, true);
+            pair.play(1);
+            // Only one side's response is another.
+            pair.changed = true;
+            pair.ask_pair(&next, 0);
+            pair.deliver(fades, &b[fades]);
+            pair.play(3);
+            pair
+        };
+        let (mut pair, mut untrimmed) = (start(), start());
+        pair.ask_pair(&next, -200);
+        let (y, untrimmed) = (pair.block(), untrimmed.block());
+        for side in [0, 1] {
+            assert_ne!(y[side], untrimmed[side], "side {side}'s trim waits");
+        }
+        let fading = |side| u32::from(side == fades) * FADING;
+        let during = ids(&next, fading(0), fading(1));
+        assert_eq!(pair.play(1), during);
+
+        let mut last = next.clone();
+        last[stays] = c[stays].clone();
+        pair.ask_pair(&last, 20);
+        pair.deliver(stays, &c[stays]);
+        assert_eq!(pair.play(3), during, "side {stays} left the pair alone");
+        let fading = |side| u32::from(side == stays) * FADING;
+        assert_eq!(pair.play(10), ids(&last, fading(0), fading(1)));
+        assert!(pair.becomes(last.each_ref().map(Some), 20));
     }
 }
 

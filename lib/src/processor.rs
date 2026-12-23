@@ -698,9 +698,14 @@ impl Processor for PluginProcessor {
             (saved, damaged, id, kernel)
         });
         let stereo = stereo(ctx.state);
+        let changes = (0..2).any(|i| wanted[i].2 != self.amps[i].convolver.playing());
         let ready = (0..2).all(|i| {
             let (_, _, id, kernel) = wanted[i];
-            self.amps[i].convolver.can_select(id, kernel, quiet[i])
+            let convolver = &self.amps[i].convolver;
+            // Beside a side that changes, one that stays has to be there already:
+            // its last response, of another pair, is heard until then.
+            let there = !changes || quiet[i] || !convolver.fading();
+            there && convolver.can_select(id, kernel, quiet[i])
         });
         if ready || !(stereo || self.paired) {
             for (i, (saved, _, id, kernel)) in wanted.into_iter().enumerate() {
