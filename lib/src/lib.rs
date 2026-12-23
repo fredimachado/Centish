@@ -12,6 +12,7 @@ mod gate;
 mod graphic;
 mod input_eq;
 mod ir;
+mod ir_level;
 mod lead_tail;
 mod network;
 mod one_pole;
@@ -25,6 +26,9 @@ pub use controller::PluginController;
 #[doc(hidden)]
 pub use dialog::read_file;
 pub use ir::{Capture, Ir};
+// The plugin matches no response yet: public for examples/ir_level.rs.
+#[doc(hidden)]
+pub use ir_level::{BUILT_IN, Match, Reference, gated_power, match_trim};
 pub use processor::PluginProcessor;
 
 const INPUT_PAIRS: [(&str, &str); 11] = [
