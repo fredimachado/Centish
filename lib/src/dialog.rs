@@ -403,7 +403,11 @@ pub mod tests {
     }
 
     impl NativeMethods for Reading {
-        async fn choose_ir(_: AsyncTaskContext<Self>, _: IrSide) -> Result<IrResult, Error> {
+        async fn choose_ir(
+            _: AsyncTaskContext<Self>,
+            _: IrSide,
+            _: bool,
+        ) -> Result<IrResult, Error> {
             let held = HELD.lock().unwrap().take().unwrap();
             let _ = detached(|cancelled| read_bounded(held, cancelled)).await;
             Ok(IrResult::default())
@@ -412,6 +416,7 @@ pub mod tests {
         async fn load_ir(
             _: AsyncTaskContext<Self>,
             _: IrSide,
+            _: bool,
             _: String,
             _: Vec<u8>,
         ) -> Result<IrResult, Error> {
@@ -428,16 +433,11 @@ pub mod tests {
         // Dropped before the controller: a failure here ends the read.
         let (end_read, go_on) = channel();
         *HELD.lock().unwrap() = Some(Held { asked, go_on });
-        controller
-            .start("chooseIr", &to_bytes(&IrSide::Left), 1)
-            .unwrap();
+        let both = [to_bytes(&IrSide::Left), to_bytes(&true)].concat();
+        controller.start("chooseIr", &both, 1).unwrap();
         reads.recv().unwrap();
 
-        let args = [
-            to_bytes(&IrSide::Left),
-            to_bytes(&String::new()),
-            to_bytes(&Vec::<u8>::new()),
-        ];
+        let args = [both, to_bytes(&String::new()), to_bytes(&Vec::<u8>::new())];
         controller.call_async("loadIr", &args.concat()).unwrap();
         controller.shutdown();
 

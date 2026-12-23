@@ -158,17 +158,28 @@ export default defineSoundorConfig({
   native: {
     types: {
       IrSide: { enum: ['left', 'right'] },
-      // A response ready to play: `state` is what irLeft or irRight is to hold.
-      // `error` is empty when it worked, or was cancelled.
-      IrResult: { struct: { loaded: 'boolean', state: 'buffer<uint32>', truncated: 'boolean', error: 'string' } },
+      // A file ready to play. `state` is what irLeft or irRight is to hold, and
+      // `right` what irRight is, for both channels of a stereo file. `stereo` says
+      // that the file has two, if only its left one was asked for. `trim` matches
+      // it to the built-in cabinet, in tenths of a dB, as far as a trim goes:
+      // `clamped` when that is not far enough. `error` is empty when it worked, or
+      // was cancelled.
+      IrResult: { struct: {
+        loaded: 'boolean', state: 'buffer<uint32>', truncated: 'boolean', error: 'string',
+        right: 'buffer<uint32>', stereo: 'boolean', trim: 'int16', clamped: 'boolean',
+      } },
     },
     // They return the state for the editor to set: what a controller sets itself
     // is not recorded in the VST3's History.
     methods: {
-      // Asks for a WAV with the system's file dialog (VST3 and Centish Live).
-      chooseIr: { args: { side: 'IrSide' }, returns: 'IrResult', async: true },
+      // Asks for a WAV with the system's file dialog (VST3 and Centish Live). Both
+      // channels of a stereo file are read for `linked` cabinets, else its left one.
+      chooseIr: { args: { side: 'IrSide', linked: 'boolean' }, returns: 'IrResult', async: true },
       // Takes a WAV's bytes: what a browser's file input gives.
-      loadIr: { args: { side: 'IrSide', name: 'string', wav: 'buffer<uint8>' }, returns: 'IrResult', async: true },
+      loadIr: {
+        args: { side: 'IrSide', linked: 'boolean', name: 'string', wav: 'buffer<uint8>' },
+        returns: 'IrResult', async: true,
+      },
       // Prepares what the state holds, after any change of it, for the rates in
       // use and the editor's: a browser's processing cannot tell its own. 0: unknown.
       syncIrs: { args: { rate: 'float64' } },

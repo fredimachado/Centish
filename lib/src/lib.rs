@@ -26,7 +26,7 @@ pub use controller::PluginController;
 #[doc(hidden)]
 pub use dialog::read_file;
 pub use ir::{Capture, Ir};
-// The plugin matches no response yet: public for examples/ir_level.rs.
+// Public for examples/ir_level.rs and tests/ir.rs.
 #[doc(hidden)]
 pub use ir_level::{BUILT_IN, LIFT, Match, Reference, gated_power, match_trim};
 pub use processor::PluginProcessor;

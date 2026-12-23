@@ -2,7 +2,8 @@
 //! on the control thread beside the UI. It loads impulse responses into the
 //! session's state and prepares their kernels for the processing. Each method
 //! soundor.config declares is one here, typed as declared.
-use crate::ir::{self, Ir};
+use crate::ir::{self, Capture, Ir};
+use crate::ir_level::{BUILT_IN, match_trim};
 use soundor::prelude::*;
 use soundor::types::{IrResult, IrSide};
 
@@ -106,16 +107,29 @@ fn sync_with(
 
 /// Reads a file into what the state is to hold. It reaches the processing once
 /// the editor has set it there, and a file that cannot be used changes nothing.
-fn read(name: &str, wav: &[u8]) -> IrResult {
-    match Ir::from_wav(name, wav) {
-        Ok(ir) => IrResult {
-            loaded: true,
-            state: ir.to_words(),
-            truncated: ir.truncated,
-            error: String::new(),
-        },
-        Err(error) => failed(error),
-    }
+fn read(name: &str, wav: &[u8], linked: bool) -> IrResult {
+    import(name, wav, linked).unwrap_or_else(failed)
+}
+
+fn import(name: &str, wav: &[u8], linked: bool) -> Result<IrResult, String> {
+    let capture = Capture::from_wav(name, wav, linked)?;
+    let trim = match_trim(&capture, &BUILT_IN)?;
+    let stereo = !matches!(capture, Capture::Mono(_));
+    let (first, right) = match capture {
+        Capture::Mono(ir) | Capture::LeftOnly(ir) => (ir, vec![]),
+        Capture::Stereo { left, right } => (left, right.to_words()),
+    };
+    Ok(IrResult {
+        loaded: true,
+        state: first.to_words(),
+        right,
+        stereo,
+        // Both channels are as long.
+        truncated: first.truncated,
+        trim: trim.tenths,
+        clamped: trim.clamped,
+        ..IrResult::default()
+    })
 }
 
 impl Controller for PluginController {
@@ -131,26 +145,35 @@ impl Controller for PluginController {
 
 impl NativeMethods for PluginController {
     #[cfg(not(target_arch = "wasm32"))]
-    async fn choose_ir(_ctx: AsyncTaskContext<Self>, _side: IrSide) -> Result<IrResult, Error> {
+    async fn choose_ir(
+        _ctx: AsyncTaskContext<Self>,
+        _side: IrSide,
+        linked: bool,
+    ) -> Result<IrResult, Error> {
         match crate::dialog::choose_wav().await {
-            Ok(Some((name, wav))) => Ok(read(&name, &wav)),
+            Ok(Some((name, wav))) => Ok(read(&name, &wav, linked)),
             Ok(None) => Ok(IrResult::default()),
             Err(error) => Ok(failed(error)),
         }
     }
 
     #[cfg(target_arch = "wasm32")]
-    async fn choose_ir(_ctx: AsyncTaskContext<Self>, _side: IrSide) -> Result<IrResult, Error> {
+    async fn choose_ir(
+        _ctx: AsyncTaskContext<Self>,
+        _side: IrSide,
+        _linked: bool,
+    ) -> Result<IrResult, Error> {
         Ok(failed("The page chooses files in the browser."))
     }
 
     async fn load_ir(
         _ctx: AsyncTaskContext<Self>,
         _side: IrSide,
+        linked: bool,
         name: String,
         wav: Vec<u8>,
     ) -> Result<IrResult, Error> {
-        Ok(read(&name, &wav))
+        Ok(read(&name, &wav, linked))
     }
 
     fn sync_irs(ctx: &mut Context<'_>, rate: f64) {

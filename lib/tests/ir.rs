@@ -1,13 +1,13 @@
 //! Impulse responses through the whole plugin: its state, controller and processing.
 
-use plugin::{Ir, PluginController, PluginProcessor};
+use plugin::{BUILT_IN, Capture, Ir, PluginController, PluginProcessor, match_trim};
 use soundor::NativeMethods;
 use soundor::RestoreReport;
 use soundor::json::from_json;
 use soundor::testing::{
     CountingAllocator, Status, TestController, TestProcessor, count_allocations,
 };
-use soundor::types::IrSide;
+use soundor::types::{IrResult, IrSide};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -367,32 +367,34 @@ impl Pair {
     }
 }
 
-fn wav(ir: &Ir) -> Vec<u8> {
+/// A file of these channels, at the first one's rate.
+fn wav(channels: &[&Ir]) -> Vec<u8> {
     let mut file = std::io::Cursor::new(vec![]);
     let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: ir.rate,
+        channels: channels.len() as u16,
+        sample_rate: channels[0].rate,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
     let mut writer = hound::WavWriter::new(&mut file, spec).unwrap();
-    for x in &ir.samples {
-        writer.write_sample(*x).unwrap();
+    for frame in 0..channels[0].samples.len() {
+        for ir in channels {
+            writer.write_sample(ir.samples[frame]).unwrap();
+        }
     }
     writer.finalize().unwrap();
     file.into_inner()
 }
 
-fn load(controller: &TestController<PluginController>, side: IrSide, ir: &Ir) {
+/// What the editor gets for this file.
+fn import(controller: &TestController<PluginController>, linked: bool, wav: Vec<u8>) -> IrResult {
     let context = controller.async_context();
-    let done = controller
-        .block_on(PluginController::load_ir(
-            context,
-            side,
-            "Test".into(),
-            wav(ir),
-        ))
-        .unwrap();
+    let load = PluginController::load_ir(context, IrSide::Left, linked, "Test".into(), wav);
+    controller.block_on(load).unwrap()
+}
+
+fn load(controller: &TestController<PluginController>, side: IrSide, ir: &Ir) {
+    let done = import(controller, true, wav(&[ir]));
     assert!(done.loaded, "{}", done.error);
     // As the editor does.
     set_field(controller, side, &done.state);
@@ -1327,10 +1329,9 @@ fn late_worker_cannot_publish() {
         hold(&controller, &a.to_words(), &[], true);
         controller.restored(&RestoreReport::default());
         // Decoded after the session changed, and never taken into it.
-        let context = controller.async_context();
-        let late = PluginController::load_ir(context, IrSide::Left, "Late".into(), wav(&b));
-        assert_eq!(controller.block_on(late).unwrap().state, {
-            let name = "Late".into();
+        let late = import(&controller, true, wav(&[&b]));
+        assert_eq!(late.state, {
+            let name = "Test".into();
             Ir { name, ..b }.to_words()
         });
         publish(&controller, &mut plugin);
@@ -1348,17 +1349,72 @@ fn a_refused_file_changes_nothing() {
     let controller = TestController::<PluginController>::for_processor(&plugin);
     load(&controller, IrSide::Left, &cabinet(48_000, 0.05, 1));
     let before = controller.host().state_json("irLeft");
-    let context = controller.async_context();
-    let refused = controller
-        .block_on(PluginController::load_ir(
-            context,
-            IrSide::Left,
-            "no".into(),
-            vec![1, 2, 3],
-        ))
-        .unwrap();
-    assert!(!refused.loaded && !refused.error.is_empty());
-    assert_eq!(controller.host().state_json("irLeft"), before);
+    let sample = |x: f32| ir(8_000, vec![x]);
+    let (loud, silent) = (sample(1.), sample(0.));
+    // So little that nothing is left of it at the rate it is measured at.
+    let faint = sample(f32::from_bits(1));
+    for (file, why) in [
+        (vec![1, 2, 3], "not a readable WAV"),
+        (wav(&[&loud, &silent]), "silent"),
+        (wav(&[&loud, &loud, &loud]), "Only mono and stereo"),
+        (wav(&[&faint]), "no level"),
+        (wav(&[&faint, &faint]), "no level"),
+    ] {
+        let refused = import(&controller, true, file);
+        assert!(refused.error.contains(why), "{refused:?}");
+        let error = refused.error.clone();
+        assert_eq!(
+            refused,
+            IrResult {
+                error,
+                ..IrResult::default()
+            }
+        );
+        assert_eq!(controller.host().state_json("irLeft"), before);
+    }
+}
+
+#[test]
+fn an_import_holds_its_channels_and_one_trim() {
+    let controller = TestController::<PluginController>::new();
+    let (left, right) = (cabinet(48_000, 0.15, 1), cabinet(48_000, 0.15, 2));
+    let right = scaled(&right, 0.3);
+    let trim = |capture: Capture| match_trim(&capture, &BUILT_IN).unwrap().tenths;
+    let one = IrResult {
+        loaded: true,
+        state: left.to_words(),
+        trim: trim(Capture::Mono(left.clone())),
+        ..IrResult::default()
+    };
+    let left_only = IrResult {
+        stereo: true,
+        ..one.clone()
+    };
+    let both = IrResult {
+        right: right.to_words(),
+        trim: trim(Capture::Stereo {
+            left: left.clone(),
+            right: right.clone(),
+        }),
+        ..left_only.clone()
+    };
+    assert_ne!(both.trim, one.trim);
+    for (channels, linked, wanted) in [
+        (&[&left][..], true, &one),
+        (&[&left], false, &one),
+        (&[&left, &right], true, &both),
+        (&[&left, &right], false, &left_only),
+    ] {
+        let got = import(&controller, linked, wav(channels));
+        assert!(&got == wanted, "{} channels, {linked}", channels.len());
+    }
+
+    let long = cabinet(48_000, 0.3, 3);
+    assert!(import(&controller, true, wav(&[&long])).truncated);
+    for (gain, trim) in [(1e-4, 120), (300., -360)] {
+        let far = import(&controller, true, wav(&[&scaled(&left, gain)]));
+        assert_eq!((far.trim, far.clamped), (trim, true), "{gain}");
+    }
 }
 
 #[test]

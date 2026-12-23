@@ -13,6 +13,7 @@ import type { UiNode } from 'soundor:ui';
 
 import { copyCompare, otherSide, switchCompare } from './compare';
 import { closeGestures } from './gestures';
+import { resetCabinets } from './ir';
 import { SaveDialog } from './save-preset';
 
 export const TOOLBAR_HEIGHT = 48;
@@ -28,15 +29,16 @@ interface Resettable { readonly info: { readonly default: unknown }; set(value: 
 const everything: readonly Resettable[] = Object.values(p);
 
 /**
- * Every parameter back to its default, the setup's too: one undo step. The
- * defaults are the first factory preset, so that one is selected and the
- * header names what is on the panel.
+ * Every parameter back to its default, the setup's too, and both cabinets to
+ * the built-in one: one undo step. The defaults are the first factory preset,
+ * so that one is selected and the header names what is on the panel.
  */
 export function reset() {
   closeGestures(() => history.transaction('Reset amp', () => {
     const defaults = presets.list()[0];
     if (defaults) presets.load(defaults.ref);
     for (const parameter of everything) parameter.set(parameter.info.default);
+    resetCabinets();
   }));
 }
 
