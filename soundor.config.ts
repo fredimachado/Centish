@@ -115,6 +115,12 @@ const leftInputParameters = {
   },
 } as const;
 
+// The crates of macOS's file dialog come without a license file, and Soundor
+// does not build without one. It asks for two that are not compiled in: dispatch2,
+// optional in objc2-core-foundation, and objc2-uniform-type-identifiers, which
+// only rfd has a use for.
+const objc2 = { license: 'MIT', file: './licenses/objc2.md' };
+
 export default defineSoundorConfig({
   plugin: {
     id: 'local.fredi.centish',
@@ -140,6 +146,18 @@ export default defineSoundorConfig({
     // What the valve stages take to recover after the hardest drive (0.5 s),
     // then the length of a loaded impulse response.
     tail: { mode: 'dynamic' },
+  },
+  licenses: {
+    crates: {
+      block2: objc2,
+      dispatch2: objc2,
+      objc2,
+      'objc2-app-kit': objc2,
+      'objc2-core-foundation': objc2,
+      'objc2-encode': objc2,
+      'objc2-foundation': objc2,
+      'objc2-uniform-type-identifiers': objc2,
+    },
   },
   // Resizable, drawn larger or smaller with its layout intact: a DAW can resize it
   // and Centish Live's Size list scales it, from three quarters to three times.
