@@ -608,11 +608,15 @@ impl PluginProcessor {
     /// and `wanted` the response each voice is to play, 0 for the built-in cabinet;
     /// `together` that the session gives both one trim. A preview is for the
     /// responses it names, while they are wanted and play already: once it
-    /// is for anything else, it is over.
+    /// is for anything else, it is over. So it is once the session has the same
+    /// trim (`saved`), which nobody hears: the session and the preview come here
+    /// on ways of their own, so no word that a preview is over could be sure to
+    /// come after the trim that was recorded.
     fn previewed(
         &mut self,
         said: Option<&[i32]>,
         wanted: [u32; 2],
+        saved: [i16; 2],
         together: bool,
         rate: f64,
     ) -> [Option<i16>; 2] {
@@ -634,7 +638,8 @@ impl PluginProcessor {
         } else {
             !together || wanted.contains(&0)
         };
-        if !(there && whole) {
+        let recorded = (0..2).all(|i| !meant[i] || i32::from(saved[i]) == trim);
+        if !(there && whole) || recorded {
             self.preview.end();
         }
         let heard = self.preview.frames_left > 0;
@@ -794,6 +799,7 @@ impl Processor for PluginProcessor {
         let previewed = self.previewed(
             ctx.resources.ir_trim_preview.get(),
             wanted.map(|(_, _, id, _)| id),
+            wanted.map(|(saved, ..)| saved.trim),
             stereo || ctx.state.ir_linked,
             ctx.sample_rate,
         );

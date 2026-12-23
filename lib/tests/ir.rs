@@ -1933,6 +1933,111 @@ fn a_preview_ends_with_its_response() {
     }
 }
 
+/// The session and what is previewed come to the audio thread in any order, and
+/// no word follows that a level was recorded: its preview is over once the
+/// session says the same, and nothing of that is heard.
+#[test]
+fn a_recorded_level_ends_its_preview() {
+    let [a, b] = [1, 2].map(|seed| cabinet(48_000, 0.05, seed));
+    let [x, y] = [&a, &b].map(Ir::id);
+    let session = |linked, stereo| Session {
+        left: Some(&a),
+        right: Some(&b),
+        trims: [-20, 35],
+        linked,
+        stereo,
+        double: true,
+        block: 64,
+        ..EMPTY
+    };
+    // The session, whose trim is previewed, and the trims it has with one recorded.
+    type Recorded = fn(i16) -> [i16; 2];
+    let rows: [(Session, [u32; 3], Recorded); 6] = [
+        (session(true, false), [3, x, x], |trim| [trim, 35]),
+        (session(false, false), [1, x, y], |trim| [trim, 35]),
+        (session(false, false), [2, x, y], |trim| [-20, trim]),
+        // The other side has the previewed level already.
+        (
+            Session {
+                trims: [-20, -150],
+                ..session(false, false)
+            },
+            [1, x, y],
+            |trim| [trim, -150],
+        ),
+        // The level beside a pair's is not in use.
+        (session(false, true), [3, x, y], |trim| [trim, 35]),
+        // The one left of a pair.
+        (
+            Session {
+                left: None,
+                ..session(false, true)
+            },
+            [2, 0, y],
+            |trim| [trim, 35],
+        ),
+    ];
+    for (row, (before, whose, trims)) in rows.into_iter().enumerate() {
+        let with = |trim| Session {
+            trims: trims(trim),
+            ..before
+        };
+        // Previewed at -150 and heard so; the same is in the session next.
+        let recorded = || {
+            let mut twins = Twins::new(&before);
+            twins.preview(whose, -150);
+            with(-150).set(&mut twins.wanted);
+            assert!(twins.agree(1_000), "row {row}");
+            with(-150).set(&mut twins.plugin);
+            twins
+        };
+        // Nothing is heard of it, nor of the end of the preview's time.
+        let mut twins = recorded();
+        assert!(twins.agree(20_000), "row {row}, recorded");
+
+        // An undo is heard at once, and so is the next level.
+        for next in [with(-20), with(60)] {
+            let mut twins = recorded();
+            assert!(twins.agree(64), "row {row}");
+            for plugin in [&mut twins.plugin, &mut twins.wanted] {
+                next.set(plugin);
+            }
+            assert!(twins.agree(2_000), "row {row}, undone");
+        }
+
+        // An undo withdraws it as well, in case its level never came: before the
+        // session has the old one again, or after.
+        for late in [false, true] {
+            let mut twins = recorded();
+            assert!(twins.agree(64), "row {row}");
+            for step in [late, !late] {
+                if step {
+                    before.set(&mut twins.plugin);
+                    before.set(&mut twins.wanted);
+                } else {
+                    twins.preview([0; 3], 0);
+                }
+                assert!(twins.agree(64), "row {row}, withdrawn late: {late}");
+            }
+            assert!(twins.agree(2_000), "row {row}, withdrawn late: {late}");
+        }
+
+        // The next gesture is previewed before the last one's level is there: it
+        // is heard on, and for its own time.
+        let mut twins = Twins::new(&before);
+        twins.preview(whose, -150);
+        with(-150).set(&mut twins.wanted);
+        assert!(twins.agree(1_024), "row {row}");
+        twins.preview(whose, -90);
+        with(-90).set(&mut twins.wanted);
+        assert!(twins.agree(64), "row {row}");
+        with(-150).set(&mut twins.plugin);
+        assert!(twins.agree(14_336 - 64), "row {row}, a newer preview");
+        with(-150).set(&mut twins.wanted);
+        assert!(!twins.agree(64), "row {row}, a newer preview's last block");
+    }
+}
+
 /// Prepared or reset, the plugin plays what is saved from the first sample, whether
 /// or not a preview was heard before, or was only on its way.
 #[test]

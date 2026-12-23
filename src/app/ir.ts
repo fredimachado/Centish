@@ -169,6 +169,7 @@ function reconcile() {
   if (now.every((value, i) => same(value, seen[i]))) return;
   seen = now;
   cancelTrim();
+  checkReleased();
   invalidateLoad();
   tell(silence);
 }
@@ -191,6 +192,7 @@ const commit = (label: string, value: () => Cabinets) =>
   closeGestures(() => {
     const next = value();
     record(label, () => writeCabinets(next));
+    checkReleased();
   });
 
 // A trim being changed is heard through previewIrTrim alone: the state, which
@@ -224,6 +226,24 @@ function preview({ side, current, cabinets }: TrimEdit) {
   }
 }
 
+/**
+ * The last trim that was previewed and then recorded. The processing ends such a
+ * preview by itself, once it has the recorded trim: the two go there on ways of
+ * their own, and withdrawn from here the preview could be gone before the trim is
+ * there.
+ */
+let released: { side: IrSide; id: number; trim: number } | undefined;
+
+/**
+ * Withdraws that preview once its response has another trim, as after an undo: the
+ * processing may never have had the recorded one, as while the host plays nothing.
+ */
+function checkReleased() {
+  if (!released) return;
+  const now = sides(readCabinets())[released.side];
+  if (now.kind === 'response' && now.response.id === released.id && now.trim !== released.trim) withdraw();
+}
+
 /** Set while a control ends its gesture by itself. */
 let lettingGo = false;
 
@@ -241,6 +261,7 @@ function leaveTrim({ side }: TrimEdit): boolean {
 }
 
 function withdraw() {
+  released = undefined;
   try {
     previewIrTrim(0, 0, 0, 0);
   } catch (error) {
@@ -275,18 +296,28 @@ function moveTrim(tenths: number): void {
 function finishTrim(): void {
   reconcile();
   if (trimming.kind === 'idle') return;
-  const { side, initial, current, cabinets } = trimming;
+  const mine = trimming;
+  const { side, initial, current, cabinets } = mine;
+  const target = sides(cabinets)[side];
+  // Heard for as long as the write takes: the longest responses' may take the VST3 0.1 s.
+  if (renewal !== undefined && current !== initial) preview(mine);
+  if (trimming !== mine) return;
   const previewed = leaveTrim(trimming);
+  let recorded = false;
   try {
     if (current !== initial) {
       // Of what is left of a stereo pair, the left field is the right side's, too.
       const own = side === 'right' && cabinets.kind === 'independent' && !state.irStereo.get();
       record('Change IR level', () => (own ? state.irRightTrim : state.irLeftTrim).set(current));
+      recorded = true;
       say({ side, linked: cabinets.kind !== 'independent' }, '');
     }
   } finally {
-    // The processing has the new trim by now.
-    if (previewed) withdraw();
+    if (previewed && recorded && target.kind === 'response') {
+      released = { side, id: target.response.id, trim: current };
+    } else if (previewed) {
+      withdraw();
+    }
     wakeReaders();
   }
 }
