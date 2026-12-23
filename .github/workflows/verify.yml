@@ -79,7 +79,8 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1920x1200x24" npm run test:vst3
 
   # The web build in Chromium (e2e/web): the amp as the Pages site plays it,
-  # below /Centish/, with the browser's layout, input and Web Audio.
+  # below /Centish/, with the browser's layout, input and Web Audio. The impulse
+  # responses run in Firefox and WebKit as well.
   browser:
     name: Browser (e2e)
     runs-on: ubuntu-24.04
@@ -90,7 +91,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run build:web
       - run: npm run test:e2e
 
