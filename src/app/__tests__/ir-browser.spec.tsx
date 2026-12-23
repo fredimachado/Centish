@@ -229,3 +229,43 @@ test('a file window ends with what it was opened for', async () => {
   await editor.unmount();
   expect([attached.size, listeners(input)]).toEqual([0, 0]);
 });
+
+test('the strip waits for a file only while it is read', async () => {
+  const editor = await render(<App />);
+  const failed = 'The file could not be loaded.';
+  const slow = 'The file took too long to load.';
+  // However the reading ends, the waiting does, and only what there is to say of it stays.
+  for (const [end, said] of [
+    [(file: ReturnType<typeof held>) => file.fail(), failed],
+    [(file: ReturnType<typeof held>) => file.read(99), failed],
+    [() => advanceTime(31_000), slow],
+    // Another file is asked for, and never chosen.
+    [async () => {
+      const input = await open();
+      expect(strip()).toEqual([builtIn, '']);
+      await input.tell('cancel');
+    }, ''],
+    // The cabinets change.
+    [() => act(() => { history.undo(); }), ''],
+    [() => act(() => { ir.clear('left'); }), ''],
+  ] as const) {
+    await act(() => { state.irLeftTrim.set(state.irLeftTrim.get() - 10, { history: { label: 'Any' } }); });
+    const input = await open();
+    expect(strip()).toEqual([builtIn, '']);
+    const file = held('A.wav');
+    await input.pick(file.file);
+    expect(strip()).toEqual([builtIn, reading]);
+    await end(file);
+    expect(strip(), end.toString()).toEqual([builtIn, said]);
+  }
+
+  const file = held('B.wav');
+  await (await open()).pick(file.file);
+  expect(strip()).toEqual([builtIn, reading]);
+  await editor.unmount();
+  await render(<App />);
+  expect(strip()).toEqual([builtIn, '']);
+  await file.read();
+  expect(strip()).toEqual([builtIn, '']);
+  expect(state.irLeft.get()).toEqual([]);
+});
