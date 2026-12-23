@@ -701,15 +701,46 @@ test('preview_writes_once_at_the_end', async () => {
     expect(steps()).toEqual([]);
 
     await act(() => { control.endGesture(); });
-    // Written before the preview goes: nothing in between is heard.
-    expect(heard()).toEqual(['write', withdrawn]);
+    // Said once more for as long as the write takes, and not withdrawn: that
+    // could be heard before the write is.
+    expect(heard()).toEqual([[...mask, -277], 'write']);
     expect(session()).toEqual({ ...before, [field]: -277 });
     expect(steps()).toEqual(['Change IR level']);
     await act(() => { history.undo(); });
     expect(session()).toEqual(before);
     await advanceTime(1000);
-    expect(heard()).toEqual(['write', 'write', 'write']);
+    // The processing may not have had that level yet.
+    expect(heard().filter(said => said !== 'write')).toEqual([withdrawn]);
   }
+});
+
+test('a recorded level is withdrawn only for another one of its response', async () => {
+  clock();
+  await render(<App />);
+  const { heard } = listen();
+  const said = () => heard().filter(entry => entry !== 'write');
+  const change = async (trim: number) => {
+    const control = ir.getTrim('left')!;
+    await act(() => { control.beginGesture(); control.set(trim); control.endGesture(); });
+  };
+  const undo = () => act(() => { history.undo(); });
+  await restore(linked(a, 10));
+  await change(-20);
+  expect(said()).toEqual([[3, 11, 11, -200], [3, 11, 11, -200]]);
+  // Each of these ends the preview where it is heard.
+  await act(() => ir.link(false));
+  await undo();
+  await act(() => ir.clear('left'));
+  await undo();
+  expect(session()).toEqual(linked(a, -200));
+  expect(said()).toEqual([]);
+  // The next gesture's preview takes its place, and is left alone as well.
+  await change(-30);
+  expect(said()).toEqual([[3, 11, 11, -300], [3, 11, 11, -300]]);
+  await undo();
+  expect(said()).toEqual([withdrawn]);
+  await undo();
+  expect(said()).toEqual([]);
 });
 
 test('the level is one plain control for what is shown', async () => {
@@ -836,7 +867,9 @@ test('preview_withdraws_on_every_exit', async () => {
         .toBe(history.canUndo());
     }
     if (!name.startsWith('a failed')) {
-      expect(heard().filter(said => said !== 'write').at(-1), name).toEqual(withdrawn);
+      // One that was recorded says the same as the session from then on.
+      expect(heard().filter(said => said !== 'write').at(-1), name)
+        .toEqual(undo.includes(saved) ? [3, 11, 11, trim] : withdrawn);
     }
     // Nothing goes on, whatever the mouse still does.
     heard();
@@ -858,7 +891,7 @@ test('preview_withdraws_on_every_exit', async () => {
   await request.answer(mono(c, 30));
   expect(session()).toEqual(linked(a, trim));
   expect(line()).toBe(changed);
-  expect(heard().at(-1)).toEqual(withdrawn);
+  expect(heard().at(-1)).toEqual('write');
   await held.release();
 });
 
@@ -892,7 +925,7 @@ test('each gesture of the level is taken, however soon after the last', async ()
       heard();
       await gesture();
       left(state.irLeftTrim.get());
-      expect(heard().at(-1), name).toEqual(withdrawn);
+      expect(heard().at(-1), name).toEqual('write');
       await advanceTime(300);
       left(state.irLeftTrim.get());
       expect(steps(), name).toEqual(['Change IR level', 'Change IR level']);
