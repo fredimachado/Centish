@@ -6,7 +6,7 @@ import {
 } from 'react';
 import type { IrSide } from 'soundor:native';
 import { state } from 'soundor:state';
-import { announce, focusedNode, type KeyboardEvent, type UiNode } from 'soundor:ui';
+import { announce, focusedNode, type UiNode } from 'soundor:ui';
 import { parameters as p } from './gestures';
 import * as ir from './ir';
 
@@ -133,18 +133,10 @@ function Name({ children: name, label }: { children: string; label: string }) {
   </View>;
 }
 
-/**
- * Before the control in `node` takes a cancelled press for a release. It takes
- * Escape back in a drag alone, and not after the wheel or the arrows.
- */
-function cancelLevel(node: UiNode | null) {
-  const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') ir.cancelTrim(); };
+/** Before the control in `node` takes a cancelled press for a release. */
+function cancelOnPointerCancel(node: UiNode | null) {
   node?.addEventListener('pointercancel', ir.cancelTrim, true);
-  node?.addEventListener('keydown', escape, true);
-  return () => {
-    node?.removeEventListener('pointercancel', ir.cancelTrim, true);
-    node?.removeEventListener('keydown', escape, true);
-  };
+  return () => node?.removeEventListener('pointercancel', ir.cancelTrim, true);
 }
 
 export function Responses() {
@@ -191,7 +183,7 @@ export function Responses() {
       </View>
       <View style={s.row}>
         {level && <Passing heir={load}>
-          <View ref={cancelLevel}>
+          <View ref={cancelOnPointerCancel}>
             <ThemeProvider theme={{ color: { track: '#070707', trackFill: '#00000000', control: '#181819', controlRim: '#464647' } }}>
               <Slider size="sm" parameter={level} label="" accessibilityLabel="IR level"
                 accessibilityHint={`${linked || stereo ? 'Both cabinets' : whose}. Delete for 0 dB.`}

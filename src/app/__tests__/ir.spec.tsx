@@ -1321,7 +1321,7 @@ test('trim_is_accessible_only_for_a_response', async () => {
   await show('right');
   expect(there()).toBeNull();
 
-  // By the keys to its ends and to 0 dB, and back by Escape with the focus where it was.
+  // By the keys to its ends and to 0 dB, with the focus where it was.
   await restore(linked(a, -35));
   await act(() => level().focus());
   for (const [key, trim] of [['{Home}', -360], ['{End}', 120], ['{Backspace}', 0]] as const) {
@@ -1329,9 +1329,6 @@ test('trim_is_accessible_only_for_a_response', async () => {
     await advanceTime(300);
     expect(state.irLeftTrim.get()).toBe(trim);
   }
-  await user.keyboard('{ArrowUp}{Escape}');
-  await advanceTime(300);
-  expect(state.irLeftTrim.get()).toBe(0);
   expect(focused()).toBe('adjustable IR level');
 });
 
