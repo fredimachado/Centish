@@ -1,5 +1,5 @@
 //! The system's file dialog, for the impulse response to load. Soundor 0.23
-//! has none of its own. Runs on the controller's worker, never the audio thread.
+//! has none of its own. Nothing here runs on the audio thread.
 use crate::ir::{MAX_FILE, TOO_LARGE};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
