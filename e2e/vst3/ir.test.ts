@@ -2,6 +2,8 @@ import { readSnapshot } from '@soundor/core/state';
 import type { PluginState, Vst3Host } from '@soundor/vst3-host';
 import { launchHost, launchPlugin, rms, sine } from '@soundor/vitest-e2e';
 import { expect, test } from 'vitest';
+import { session080B } from './fixtures/centish-0.8.0-b';
+import { sessionSchema2B } from './fixtures/centish-schema-2-b';
 import { sessionSchema3B } from './fixtures/centish-schema-3-b';
 
 // Impulse responses embedded in the session, recalled by the Debug VST3 with
@@ -38,15 +40,26 @@ interface Cabinets {
   irLeft?: number[]; irRight?: number[]; irLinked?: boolean;
   /** Tenths of a dB. */
   irLeftTrim?: number; irRightTrim?: number;
+  irStereo?: boolean;
+}
+const none = { irLeft: [], irRight: [], irLeftTrim: 0, irRightTrim: 0, irLinked: true, irStereo: false } satisfies Cabinets;
+
+/** A saved document as JSON: `readSnapshot` would refuse one a test has damaged. */
+interface Document { schema: number; parameters: Record<string, unknown>; state: Record<string, unknown> }
+
+/** This saved state, with its document changed. */
+function changed(saved: PluginState, change: (document: Document) => void): PluginState {
+  const document = JSON.parse(Buffer.from(saved.component).toString('utf8'));
+  change(document);
+  return { component: Buffer.from(JSON.stringify(document)), controller: saved.controller };
 }
 
 /** The host's own saved state, with these responses in it. */
-async function session(host: Vst3Host, state: Cabinets) {
-  const saved = await host.getState();
-  const document = JSON.parse(Buffer.from(saved.component).toString('utf8'));
-  Object.assign(document.state, state);
-  return { component: Buffer.from(JSON.stringify(document)), controller: saved.controller };
-}
+const session = async (host: Vst3Host, state: Cabinets) =>
+  changed(await host.getState(), document => Object.assign(document.state, state));
+
+/** One changed sample, and the id of the whole response. */
+const damaged = (words: number[]) => words.map((word, i) => i === 500 ? (word ^ 1) >>> 0 : word);
 
 const first = async (host: Vst3Host, frames = input.length) =>
   (await host.process({ inputs: [[input.subarray(0, frames)]] })).outputs[0]!;
@@ -60,6 +73,14 @@ async function play(host: Vst3Host, state: PluginState, then?: PluginState) {
   if (then) await host.setState(then);
   for (let part = 1; part < 4; part += 1) await first(host);
   return (await first(host)).map(channel => channel.slice(-4800));
+}
+
+/** The first quarter of a second, the session restored before activation as for an offline render. */
+async function fromTheStart(host: Vst3Host, state: PluginState) {
+  await host.recreate();
+  await host.setState(state);
+  await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'offline' });
+  return first(host);
 }
 
 const off = (a: Float32Array, b: Float32Array) => rms(a.map((v, i) => v - b[i]!)) / rms(b);
@@ -114,11 +135,9 @@ test('a damaged response restored over a playing one leaves the built-in cabinet
   const saved = await session(host, { irLeft: long });
   const wanted = await play(host, builtIn);
   expect(off((await play(host, saved))[0]!, wanted[0]!)).toBeGreaterThan(0.1);
-  const changed = [...long];
-  changed[500]! ^= 1;
   // The first has the id of the one that plays, the others the id their samples give.
   for (const [why, irLeft] of Object.entries({
-    changed: changed.map(word => word >>> 0),
+    changed: damaged(long),
     silent: pack('Silent', new Float32Array(100)),
     'too long for its rate': pack('Long', response(1601, 1), 8000),
   })) {
@@ -139,20 +158,15 @@ test('a trim is heard from the first block, in any change of the session, and no
   const same = await session(host, {
     ...both, irLeft: pack('Long', louder(9600, 1, -6)), irRight: pack('Other', louder(6000, 2, 12), 44100),
   });
-  const fromTheStart = async (state: PluginState) => {
-    await host.recreate();
-    await host.setState(state);
-    await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'offline' });
-    return first(host);
-  };
-  const [y, wanted, plain] = [await fromTheStart(trimmed), await fromTheStart(same), await fromTheStart(recorded)];
+  const start = (state: PluginState) => fromTheStart(host, state);
+  const [y, wanted, plain] = [await start(trimmed), await start(same), await start(recorded)];
   for (const side of [0, 1]) {
     expect(off(y[side]!, wanted[side]!)).toBeLessThan(1e-4);
     expect(off(plain[side]!, wanted[side]!)).toBeGreaterThan(0.1);
   }
   // Out of range: a level nobody could have set.
   for (const trim of [-361, 121, 3000])
-    expect(await fromTheStart(await session(host, { ...both, irLeftTrim: trim, irRightTrim: trim }))).toEqual(plain);
+    expect(await start(await session(host, { ...both, irLeftTrim: trim, irRightTrim: trim }))).toEqual(plain);
 
   // Restored while playing: a trim alone, another response with its own, and none.
   await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'realtime' });
@@ -166,6 +180,95 @@ test('a trim is heard from the first block, in any change of the session, and no
     }
   }
 }, 30_000);
+
+test('a stereo pair, whole, damaged or contradictory, plays before and after activation and is saved as it was', async () => {
+  const host = await launchHost();
+  await host.parameter('Double').set(1);
+  const pair = { irLeft: long, irRight: other, irLinked: false, irStereo: true, irLeftTrim: -60, irRightTrim: 120 };
+  // What each plays, said with two separate sides.
+  const apart = { ...none, irLinked: false };
+  const rows: [string, Cabinets, Cabinets][] = [
+    ['whole', pair, { ...apart, irLeft: long, irRight: other, irLeftTrim: -60, irRightTrim: -60 }],
+    ['damaged right', { ...pair, irRight: damaged(other) }, { ...apart, irLeft: long, irLeftTrim: -60 }],
+    ['damaged left', { ...pair, irLeft: damaged(long) }, { ...apart, irRight: other, irRightTrim: -60 }],
+    ['empty left', { ...pair, irLeft: [] }, { ...apart, irRight: other, irRightTrim: -60 }],
+    ['linked too', { ...pair, irLinked: true }, { ...apart, irLeft: long, irRight: long, irLeftTrim: -60, irRightTrim: -60 }],
+    ['impossible trim', { ...pair, irLeftTrim: 3000 }, { ...apart, irLeft: long, irRight: other }],
+  ];
+  const separate = await session(host, { ...apart, irLeft: other, irRight: long });
+  for (const [why, cabinets, same] of rows) {
+    const [state, wanted] = [await session(host, cabinets), await session(host, same)];
+    const start = await fromTheStart(host, state);
+    // Saved as it was restored, and again the same from that.
+    const saved = await host.getState();
+    expect(parse(saved).state, why).toMatchObject(cabinets);
+    expect(start, why).toEqual(await fromTheStart(host, wanted));
+    expect(await fromTheStart(host, saved), why).toEqual(start);
+
+    await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'realtime' });
+    const [live, settled] = [await play(host, separate, state), await play(host, wanted)];
+    for (const side of [0, 1]) expect(off(live[side]!, settled[side]!), why).toBeLessThan(1e-3);
+  }
+}, 60_000);
+
+test('damaged restore preserves valid fields', async () => {
+  const host = await launchHost();
+  // Both setups of A/B, a preset and settings of its own.
+  await host.setState(changed(sessionSchema3B(), document => {
+    Object.assign(document.parameters, { cab: true, double: true });
+  }));
+  const cabinets = { ...none, irLeft: long, irRight: other, irLinked: false, irLeftTrim: -35, irRightTrim: 12 };
+  await host.setState(await session(host, cabinets));
+  const whole = await host.getState();
+  const { parameters, preset, state } = parse(whole);
+  expect(state).toMatchObject({ ...cabinets, compareSide: 'b', compareOther: { volume: 4 } });
+  const rename = (from: string, to: string) => ({ state }: Document) => {
+    state[to] = state[from];
+    delete state[from];
+  };
+  const set = (values: Record<string, unknown>) => ({ state }: Document) => void Object.assign(state, values);
+  const text = long.map((word, i) => i === 500 ? 'x' : word);
+  const tooLong = [...long, ...new Array<number>(38435 - long.length).fill(0)];
+  // What Soundor makes of the damaged field, and nothing else; then what is heard, where that is not the same.
+  const rows: [string, (document: Document) => void, Record<string, unknown>, Cabinets?][] = [
+    ['response of another type', set({ irLeft: 'gone' }), { irLeft: [] }],
+    ['response missing', ({ state }) => { delete state.irLeft; }, { irLeft: [] }],
+    ['response named in another case', rename('irLeft', 'IRLeft'), { irLeft: [] }],
+    ['text among the samples', set({ irLeft: text }), { irLeft: long.map((word, i) => i === 500 ? 0 : word) }, { irLeft: [] }],
+    ['response too long', set({ irLeft: tooLong }), { irLeft: tooLong.slice(0, 38434) }, { irLeft: [] }],
+    ['changed sample', set({ irRight: damaged(other) }), { irRight: damaged(other) }, { irRight: [] }],
+    ['trim of another type', set({ irLeftTrim: 'loud' }), { irLeftTrim: 0 }],
+    ['trim in between', set({ irLeftTrim: -34.6 }), { irLeftTrim: -35 }],
+    ['trim beyond its type', set({ irRightTrim: 1e6 }), { irRightTrim: 32767 }, { irRightTrim: 0 }],
+    ['link of another type', set({ irLinked: 'no' }), { irLinked: true }],
+    ['pair of another type', set({ irStereo: 1 }), { irStereo: false }],
+    ['pair missing', ({ state }) => { delete state.irStereo; }, {}],
+    ['unknown fields', set({ irFuture: [1, 2], IRSTEREO: true }), {}],
+    ['other setup of another type', set({ compareOther: 5 }), { compareOther: null }],
+  ];
+  for (const [why, damage, repaired, heard = {}] of rows) {
+    const start = await fromTheStart(host, changed(whole, damage));
+    const saved = await host.getState();
+    expect(parse(saved), why).toMatchObject({ parameters, preset });
+    expect(parse(saved).state, why).toEqual({ ...state, ...repaired });
+    const same = changed(whole, set({ ...repaired, ...heard }));
+    expect(start, why).toEqual(await fromTheStart(host, same));
+  }
+  // A damaged setting leaves both responses, too.
+  await host.setState(changed(whole, document => {
+    Object.assign(document.parameters, { volume: 'x', gate: 99 });
+    delete document.parameters.spread;
+  }));
+  expect(parse(await host.getState()).state).toEqual(state);
+
+  // Nor does an open editor write what it was not told to.
+  const plugin = await launchPlugin();
+  await plugin.host.setState(changed(whole, set({ irLinked: true, irStereo: true, irRight: damaged(other), irLeftTrim: 3000 })));
+  await expect(plugin.getByText('Long', { exact: true })).toBeVisible();
+  await first(plugin.host);
+  expect(parse(await plugin.host.getState()).state)
+    .toEqual({ ...state, irLinked: true, irStereo: true, irRight: damaged(other), irLeftTrim: 3000 });
+}, 60_000);
 
 test('the right voice wakes at a trim restored while Double was off', async () => {
   const host = await launchHost();
@@ -255,21 +358,19 @@ test('both responses, their trims, the link and Cab survive saving and a new ins
   expect(bypassed).toEqual(await first(plain));
 });
 
+/** This state as an earlier build saved it: of this schema, without the fields it did not have. */
+const saved = (schema: number, dropped: string[], state: PluginState) => changed(state, document => {
+  document.schema = schema;
+  for (const field of dropped) delete document.state[field];
+});
+
 test('sessions from before responses open with the built-in cabinet and save again', async () => {
   const host = await launchHost();
   await host.setState(sessionSchema3B());
-  const none = { irLeft: [], irRight: [], irLeftTrim: 0, irRightTrim: 0, irLinked: true };
   expect(parse(await host.getState()).state).toMatchObject(none);
-  // As 0.11.0 saved them, of the schema before responses.
-  const saved = (schema: number, dropped: string[], state: PluginState) => {
-    const document = JSON.parse(Buffer.from(state.component).toString('utf8'));
-    document.schema = schema;
-    for (const field of dropped) delete document.state[field];
-    const component = new TextEncoder().encode(JSON.stringify(document));
-    return { ...state, component };
-  };
   await host.recreate();
   await host.parameter('Volume').set(0.25);
+  // As 0.11.0 saved them, of the schema before responses.
   const old = saved(4, Object.keys(none), await host.getState());
   expect(Object.keys(parse(old).state).toSorted()).toEqual(['compareOther', 'compareSide']);
   await host.recreate();
@@ -279,27 +380,69 @@ test('sessions from before responses open with the built-in cabinet and save aga
   const again = await host.getState();
   expect(parse(again).state).toMatchObject(none);
   expect(parse(again).parameters).toEqual(parse(old).parameters);
-
-  // And as the first builds with responses did, without trims.
-  const loaded = { irLeft: long, irRight: other, irLinked: false };
-  const recorded = await session(host, loaded);
-  const before = saved(5, ['irLeftTrim', 'irRightTrim'], recorded);
-  expect(parse(before).state).not.toHaveProperty('irLeftTrim');
-  expect(await play(host, before)).toEqual(await play(host, recorded));
-  expect(parse(await host.getState()).state).toMatchObject({ ...none, ...loaded });
 });
 
-test('two responses of the longest kind fit the session', async () => {
-  const largest = pack('n'.repeat(120), response(38400, 3), 192000);
-  expect(largest.length).toBe(38434);
+test('old snapshots keep their gain', async () => {
   const host = await launchHost();
-  await host.setState(await session(host, { irLeft: largest, irRight: largest.slice(), irLinked: false }));
-  const saved = await host.getState();
-  expect(parse(saved).state).toMatchObject({ irLeft: largest, irRight: largest });
+  // From releases without responses, by the schema of each.
+  for (const [schema, state] of [[1, session080B()], [2, sessionSchema2B()], [3, sessionSchema3B()]] as const) {
+    const audible = changed(state, ({ parameters }) => void Object.assign(parameters, { cab: true, double: true }));
+    expect(parse(audible).schema).toBe(schema);
+    const heard = await fromTheStart(host, audible);
+    const again = await host.getState();
+    expect(parse(again)).toMatchObject({ schema: 5, state: none });
+    expect(await fromTheStart(host, again)).toEqual(heard);
+  }
+  // From the first builds with responses, which had no trims; then from before pairs.
   await host.recreate();
-  await host.setState(saved);
-  expect(rms((await first(host))[0]!)).toBeGreaterThan(0.001);
+  await host.parameter('Double').set(1);
+  for (const linked of [true, false]) {
+    const loaded = { ...none, irLeft: long, irRight: other, irLinked: linked };
+    // The right one is not heard while they are linked.
+    const recorded = await session(host, { ...loaded, irRight: linked ? [] : other });
+    const wanted = await fromTheStart(host, recorded);
+    for (const dropped of [['irLeftTrim', 'irRightTrim', 'irStereo'], ['irStereo']]) {
+      const before = saved(5, dropped, await session(host, loaded));
+      for (const field of dropped) expect(parse(before).state).not.toHaveProperty(field);
+      for (let time = 0; time < 2; time += 1) expect(await fromTheStart(host, before)).toEqual(wanted);
+      const again = await host.getState();
+      expect(parse(again).state).toMatchObject(loaded);
+      expect(await fromTheStart(host, again)).toEqual(wanted);
+    }
+  }
 });
+
+test('maximum project round trips', async () => {
+  const largest = (seed: number) => pack('n'.repeat(120), response(38400, seed), 192000);
+  const cabinets = { irLeft: largest(3), irRight: largest(4), irLinked: false, irStereo: true, irLeftTrim: -360, irRightTrim: -360 };
+  expect(cabinets.irLeft.length).toBe(38434);
+  const host = await launchHost();
+  // Both setups of A/B and the preset each came from.
+  await host.setState(changed(sessionSchema3B(), ({ parameters }) => void Object.assign(parameters, { cab: true, double: true })));
+  await host.setState(await session(host, cabinets));
+  await host.configure({ sampleRate: rate, blockSize: 512, processMode: 'offline' });
+  const before = await first(host);
+  const saved = await host.getState();
+  const document = parse(saved);
+  expect(document).toMatchObject({ preset: { id: 'lead' }, state: { ...cabinets, compareSide: 'b', compareOther: { preset: { id: 'clean' } } } });
+  // Soundor refuses a document of more than either.
+  const values = (value: unknown): number =>
+    1 + (value && typeof value === 'object' ? Object.values(value).reduce((sum: number, x) => sum + values(x), 0) : 0);
+  const size = [values(document), saved.component.length];
+  // 76,978 values in 820 kB when this was written.
+  expect(size[0]).toBeLessThan(100_000);
+  expect(size[1]).toBeLessThan(8 * 1024 * 1024);
+
+  const fresh = await launchHost();
+  expect(await fromTheStart(fresh, saved)).toEqual(before);
+  for (const channel of before) expect(rms(channel)).toBeGreaterThan(0.001);
+  expect(parse(await fresh.getState())).toEqual(document);
+  // An editor has to take it too.
+  const plugin = await launchPlugin();
+  await plugin.host.setState(saved);
+  await expect(plugin.getByText('n'.repeat(120), { exact: true })).toBeVisible();
+  expect(parse(await plugin.host.getState())).toEqual(document);
+}, 30_000);
 
 test('the editor shows the responses, links, clears and undoes, and A/B and presets leave them alone', async () => {
   const plugin = await launchPlugin();
