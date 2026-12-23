@@ -13,7 +13,7 @@ import type { UiNode } from 'soundor:ui';
 
 import { copyCompare, otherSide, switchCompare } from './compare';
 import { closeGestures } from './gestures';
-import { resetCabinets } from './ir';
+import { resetCabinets, subscribe as subscribeCabinets, trimChanged } from './ir';
 import { SaveDialog } from './save-preset';
 
 export const TOOLBAR_HEIGHT = 48;
@@ -158,10 +158,12 @@ function CompareControls() {
 
 function UndoRedo() {
   const status = useHistory();
+  // An edit History learns of when Undo ends it.
+  const editing = useSyncExternalStore(subscribeCabinets, trimChanged);
   return (
     <View style={styles.group}>
       <IconButton icon={Undo2} label="Undo" tip={status.undoLabel ? `Undo: ${status.undoLabel}` : 'Undo'}
-        disabled={!status.canUndo} onPress={() => closeGestures(status.undo)} />
+        disabled={!status.canUndo && !editing} onPress={() => closeGestures(status.undo)} />
       <IconButton icon={Redo2} label="Redo" tip={status.redoLabel ? `Redo: ${status.redoLabel}` : 'Redo'}
         disabled={!status.canRedo} onPress={() => closeGestures(status.redo)} />
     </View>

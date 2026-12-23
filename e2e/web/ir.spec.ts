@@ -109,3 +109,45 @@ test('a stereo file is a pair or a left channel, and a refused or overtaken file
   await line('Built-in cabinet');
   await expect(button('Undo')).toBeDisabled();
 });
+
+test('a level is heard while it moves, and not after', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('./');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const level = page.getByRole('slider', { name: 'IR level', exact: true });
+  await expect(level).toHaveCount(0);
+  await choose(page, 'Thud.wav', wav(48_000, Float32Array.from({ length: 4800 }, (_, i) => 0.1 * Math.sin(i / 20) * Math.exp(-i / 400))));
+  await expect(level).toBeVisible();
+  await button('Play').click();
+  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(-30);
+  const loud = await peak(page);
+  const text = await level.getAttribute('aria-valuetext');
+
+  const drag = async () => {
+    const box = (await level.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 50, y, { steps: 10 });
+    await expect(level).toHaveAttribute('aria-valuetext', '-36.0 dB');
+    await expect.poll(() => peak(page), { timeout: 20_000 }).toBeLessThan(loud - 10);
+    // Held for longer than a preview lasts by itself.
+    for (let i = 0; i < 10; i += 1) {
+      expect(await peak(page)).toBeLessThan(loud - 10);
+      await page.waitForTimeout(100);
+    }
+  };
+  await drag();
+  await page.keyboard.press('Escape');
+  await expect(level).toHaveAttribute('aria-valuetext', text!);
+  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(loud - 5);
+  await page.mouse.up();
+
+  await drag();
+  await page.mouse.up();
+  await page.waitForTimeout(1000);
+  expect(await peak(page)).toBeLessThan(loud - 10);
+  await button('Undo').click();
+  await expect(level).toHaveAttribute('aria-valuetext', text!);
+  await expect.poll(() => peak(page), { timeout: 20_000 }).toBeGreaterThan(loud - 5);
+});

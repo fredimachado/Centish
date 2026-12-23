@@ -39,7 +39,8 @@ function reopen(hold: Hold) {
   }
 }
 
-function track<P extends Gestured>(parameter: P): P {
+/** `parameter` for a control, its gestures seen here. Soundor's own are below. */
+export function track<P extends Gestured>(parameter: P): P {
   const hold: Hold = { parameter, depth: 0, open: 0, options: undefined };
   const own: Partial<Record<PropertyKey, unknown>> = {
     beginGesture(options?: HistoryOptions) {

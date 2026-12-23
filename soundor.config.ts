@@ -201,11 +201,20 @@ export default defineSoundorConfig({
       // Prepares what the state holds, after any change of it, for the rates in
       // use and the editor's: a browser's processing cannot tell its own. 0: unknown.
       syncIrs: { args: { rate: 'float64' } },
+      // A trim, in tenths of a dB, heard while the player still moves it, which the
+      // state is not told until the end. `mask` says whose: 1 the left's, 2 the
+      // right's, 3 both, as linked cabinets and stereo pairs have it; 0 ends it.
+      // `left` and `right` are the ids of the responses meant. It ends by itself
+      // unless it is said again: hold it by a call every 100 ms or so.
+      previewIrTrim: { args: { mask: 'uint32', left: 'uint32', right: 'uint32', trim: 'int16' } },
     },
     // Kernels for the rates in use, for a state that changes while playing.
     resources: {
       irLeftKernel: { type: 'buffer<float32>' },
       irRightKernel: { type: 'buffer<float32>' },
+      // What previewIrTrim said last: the number of the call, then its arguments, as
+      // the bits they have. Empty for none.
+      irTrimPreview: { type: 'buffer<int32>' },
     },
     streams: {
       inputPeak: { type: 'float32' },

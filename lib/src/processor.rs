@@ -29,7 +29,9 @@ const FADING: u32 = 1;
 const WAITING: u32 = 2;
 const DAMAGED: u32 = 4;
 /// The trims a response can have, in tenths of a dB.
-const TRIM: std::ops::RangeInclusive<i16> = -360..=120;
+pub const TRIM: std::ops::RangeInclusive<i16> = -360..=120;
+/// Seconds of audio a trim the editor previews is heard after it was last said.
+const LEASE: f64 = 0.3;
 /// Samples between the moments a moving control reaches the circuit.
 const REFRESH: u32 = 16;
 
@@ -56,6 +58,9 @@ struct Amp {
     /// Seconds the convolver's responses last: of the one playing, and of the
     /// one it is fading out.
     lengths: [f64; 2],
+    /// The trim the session gave the response that plays, in tenths of a dB. A
+    /// preview goes back to it, whatever the session asks for by then.
+    trim: i16,
     dc_block: Filter,
     previous: f32,
     level: f32,
@@ -102,10 +107,25 @@ impl Amp {
     }
 
     /// [`Convolver::select`], keeping count of what sounds: `saved` is the
-    /// response `id` names, which has to be a sound one, or 0.
-    fn select(&mut self, id: u32, kernel: Option<&[f32]>, saved: Selection, rate: f64, jump: bool) {
+    /// response `id` names, which has to be a sound one, or 0. `preview` is
+    /// heard in place of its trim.
+    fn select(
+        &mut self,
+        id: u32,
+        kernel: Option<&[f32]>,
+        saved: Selection,
+        preview: Option<i16>,
+        rate: f64,
+        jump: bool,
+    ) {
         let before = self.convolver.playing();
-        self.convolver.select(id, kernel, saved.trim, jump);
+        let trim = preview.unwrap_or(saved.trim);
+        self.convolver.select(id, kernel, trim, jump);
+        if self.convolver.playing() == id {
+            self.trim = saved.trim;
+        } else {
+            self.end_preview(jump);
+        }
         if self.convolver.playing() != before {
             let length = if id == 0 {
                 0.
@@ -117,6 +137,11 @@ impl Amp {
         if !self.convolver.fading() {
             self.lengths[1] = 0.;
         }
+    }
+
+    /// What plays goes back to the level the session gave it.
+    fn end_preview(&mut self, jump: bool) {
+        self.convolver.set_trim(self.trim, jump);
     }
 
     /// Runs the valve stages at another multiple of the session's rate,
@@ -453,11 +478,39 @@ impl Controls {
     }
 }
 
+/// How much longer the trim the editor previews is heard. The editor may close in
+/// a drag, and the word that a preview is over be lost (`sync_with` in
+/// controller.rs says how), so one ends by itself unless it is said again: with
+/// another number, since the same one can only be the old one read again.
+#[derive(Default)]
+struct PreviewAge {
+    sequence: u32,
+    frames_left: usize,
+}
+
+impl PreviewAge {
+    fn observe(&mut self, sequence: u32, rate: f64) {
+        if sequence != self.sequence {
+            self.sequence = sequence;
+            self.frames_left = (rate * LEASE).ceil() as usize;
+        }
+    }
+
+    fn advance(&mut self, frames: usize) {
+        self.frames_left = self.frames_left.saturating_sub(frames);
+    }
+
+    fn end(&mut self) {
+        self.frames_left = 0;
+    }
+}
+
 #[derive(Default)]
 pub struct PluginProcessor {
     amps: [Amp; 2],
     /// The two cabinets are a stereo pair's: they are left together too.
     paired: bool,
+    preview: PreviewAge,
     extra: SecondTake,
     controls: Controls,
     smoothing: f32,
@@ -551,6 +604,43 @@ impl PluginProcessor {
         RECOVERY + lengths.fold(0., f64::max)
     }
 
+    /// The trim previewed for each voice. `said` is what `irTrimPreview` holds
+    /// and `wanted` the response each voice is to play, 0 for the built-in cabinet;
+    /// `together` that the session gives both one trim. A preview is for the
+    /// responses it names, while they are wanted and play already: once it
+    /// is for anything else, it is over.
+    fn previewed(
+        &mut self,
+        said: Option<&[i32]>,
+        wanted: [u32; 2],
+        together: bool,
+        rate: f64,
+    ) -> [Option<i16>; 2] {
+        let Some(&[sequence, mask, left, right, trim]) = said else {
+            self.preview.end();
+            return [None; 2];
+        };
+        self.preview.observe(sequence.cast_unsigned(), rate);
+        // A damaged member of a pair plays the built-in cabinet, and the other
+        // one is still previewed.
+        let meant = [0, 1].map(|i| mask & (1 << i) != 0 && wanted[i] != 0);
+        let ids = [left, right].map(i32::cast_unsigned);
+        let there = (0..2).all(|i| {
+            let playing = self.amps[i].convolver.playing();
+            !meant[i] || wanted[i] == ids[i] && wanted[i] == playing
+        });
+        let whole = if mask == 3 {
+            together
+        } else {
+            !together || wanted.contains(&0)
+        };
+        if !(there && whole) {
+            self.preview.end();
+        }
+        let heard = self.preview.frames_left > 0;
+        meant.map(|meant| (meant && heard).then_some(trim as i16))
+    }
+
     fn frame(&mut self, left: f32, right: f32, stereo_out: bool) -> [f32; 2] {
         if self.want != self.factor {
             self.audible -= self.fade;
@@ -638,6 +728,8 @@ impl Processor for PluginProcessor {
             boost.prepare(ctx.sample_rate);
         }
         self.meter_decay = 1. - approach(rate, 0.22);
+        // One on its way is not for what is prepared here.
+        ctx.resources.ir_trim_preview.publish(vec![]);
         self.voiced = Knobs {
             master: VOICED_MASTERS[0],
             lead_master: VOICED_MASTERS[1],
@@ -657,13 +749,14 @@ impl Processor for PluginProcessor {
         for (amp, saved) in self.amps.iter_mut().zip(responses(ctx.state)) {
             if let Some(ir) = Ir::from_words(saved.words) {
                 let kernel = Partitioner::new(BLOCK).kernel(&ir.at_rate(ctx.sample_rate));
-                amp.select(ir.id(), Some(&kernel), saved, ctx.sample_rate, true);
+                amp.select(ir.id(), Some(&kernel), saved, None, ctx.sample_rate, true);
             }
         }
         ctx.report_tail_seconds(self.tail_seconds());
     }
     fn reset(&mut self) {
         self.settled = false;
+        self.preview.end();
         self.expander.reset();
         for boost in &mut self.boosts {
             boost.reset();
@@ -698,6 +791,12 @@ impl Processor for PluginProcessor {
             (saved, damaged, id, kernel)
         });
         let stereo = stereo(ctx.state);
+        let previewed = self.previewed(
+            ctx.resources.ir_trim_preview.get(),
+            wanted.map(|(_, _, id, _)| id),
+            stereo || ctx.state.ir_linked,
+            ctx.sample_rate,
+        );
         let changes = (0..2).any(|i| wanted[i].2 != self.amps[i].convolver.playing());
         let ready = (0..2).all(|i| {
             let (_, _, id, kernel) = wanted[i];
@@ -709,10 +808,18 @@ impl Processor for PluginProcessor {
         });
         if ready || !(stereo || self.paired) {
             for (i, (saved, _, id, kernel)) in wanted.into_iter().enumerate() {
-                self.amps[i].select(id, kernel, saved, ctx.sample_rate, quiet[i]);
+                let preview = previewed[i];
+                self.amps[i].select(id, kernel, saved, preview, ctx.sample_rate, quiet[i]);
             }
             self.paired = stereo;
+        } else {
+            for (amp, quiet) in self.amps.iter_mut().zip(quiet) {
+                amp.end_preview(quiet);
+            }
         }
+        // The frame of this block, if any, at which the preview is over.
+        let expiry = self.preview.frames_left;
+        self.preview.advance(ctx.audio.frames());
         let mut playback = [0; 4];
         for (i, (_, damaged, id, kernel)) in wanted.into_iter().enumerate() {
             let convolver = &self.amps[i].convolver;
@@ -751,6 +858,11 @@ impl Processor for PluginProcessor {
             self.settled = true;
         }
         for (i, l) in left.iter_mut().enumerate() {
+            if i == expiry && i > 0 {
+                for amp in &mut self.amps {
+                    amp.end_preview(false);
+                }
+            }
             if !restarting {
                 self.controls.slide(&target, self.smoothing);
                 if self.wait == 0 {

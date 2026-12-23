@@ -334,6 +334,7 @@ mod tests {
         }
 
         fn sync_irs(_: &mut TaskContext<'_, Self>, _: f64) {}
+        fn preview_ir_trim(_: &mut TaskContext<'_, Self>, _: u32, _: u32, _: u32, _: i16) {}
     }
 
     type Asked = Pin<Box<dyn Future<Output = Result<Option<PathBuf>, String>>>>;
