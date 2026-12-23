@@ -1476,16 +1476,22 @@ fn switching_while_playing_is_smooth_and_allocates_nothing() {
             }
             .open();
             let controller = TestController::<PluginController>::for_processor(&plugin);
-            let input = guitar(48_000., 14 * 4_800);
+            let input = guitar(48_000., 17 * 4_800);
             let mut parts = input.chunks(4_800);
             plugin.process(&[Vec::<f32>::new()]);
             let mut last = [0.; 2];
             let mut allocations = 0;
             type Act<'a> = Box<dyn Fn() + 'a>;
-            let acts: [Act; 14] = [
+            let named = sides.each_ref().map(Ir::id);
+            let acts: [Act; 17] = [
                 Box::new(|| ()),
                 Box::new(|| ()),
                 Box::new(|| load(&controller, IrSide::Left, &sides[0])),
+                // Previewed as far as it goes, back, and once more, when the next
+                // response comes in its place.
+                Box::new(|| preview(&controller, [3, named[0], named[0]], -360)),
+                Box::new(|| preview(&controller, [0; 3], 0)),
+                Box::new(|| preview(&controller, [3, named[0], named[0]], -200)),
                 Box::new(|| hold_trims(&controller, [-360, -60])),
                 // Another response, with a trim of its own.
                 Box::new(|| {
@@ -1525,7 +1531,7 @@ fn switching_while_playing_is_smooth_and_allocates_nothing() {
             }
             assert_eq!(allocations, 0, "block {block}");
             // Waiting, playing and damaged, at the end of each of the last steps.
-            let (id, last) = (sides[0].id(), &playback[11..]);
+            let (id, last) = (named[0], &playback[14..]);
             assert_eq!(last, [[0, 0, 2, 2], [id, id, 0, 0], [0, 0, 4, 4]]);
         },
     );
@@ -1572,6 +1578,14 @@ fn all_transitions_are_realtime_safe() {
             publish(&controller, &mut plugin);
             play(&mut plugin, "gains, one ramp into another", 2);
         }
+        for whose in [[1, a.id(), 0], [2, 0, b.id()], [1, c.id(), 0], [0; 3]] {
+            preview(&controller, whose, -90);
+            play(&mut plugin, "a preview", 2);
+        }
+        preview(&controller, [1, a.id(), 0], 90);
+        play(&mut plugin, "a preview that ends by itself", 300);
+        preview(&controller, [1, a.id(), 0], 60);
+        play(&mut plugin, "a preview another response takes over", 2);
         // Another, its trim moved as it fades in, a third before it is there.
         let change = |plugin: &mut Plugin, ir: &Ir, trim| {
             hold_trims(&controller, [trim, 0]);
@@ -1669,5 +1683,294 @@ fn a_changed_sample_rate_prepares_the_same_session_again() {
             wanted.render(),
             "{rate}"
         );
+    }
+}
+
+/// Says `previewIrTrim` as the editor does.
+fn preview(controller: &TestController<PluginController>, [mask, l, r]: [u32; 3], trim: i16) {
+    controller.task(|ctx| PluginController::preview_ir_trim(ctx, mask, l, r, trim));
+}
+
+/// A plugin whose trim is previewed, beside one whose session says what should
+/// be heard of that: they have to sound the same to the last bit.
+struct Twins {
+    plugin: Plugin,
+    controller: TestController<PluginController>,
+    wanted: Plugin,
+    input: Vec<f32>,
+    played: usize,
+}
+
+impl Twins {
+    fn new(session: &Session) -> Self {
+        let [plugin, mut wanted] = [session.open(), session.open()];
+        let controller = TestController::<PluginController>::for_processor(&plugin);
+        // The controller of the other is told what is damaged as well.
+        let other = TestController::<PluginController>::for_processor(&wanted);
+        let words = |ir: Option<&Ir>| ir.map(Ir::to_words).unwrap_or_default();
+        let [left, right] = [session.left, session.right].map(words);
+        for controller in [&controller, &other] {
+            hold(controller, &left, &right, session.linked);
+            controller.restored(&RestoreReport::default());
+        }
+        wanted.process(&[Vec::<f32>::new()]);
+        Self {
+            plugin,
+            controller,
+            wanted,
+            input: guitar(session.rate, 96_000),
+            played: 0,
+        }
+    }
+
+    fn preview(&self, whose: [u32; 3], trim: i16) {
+        preview(&self.controller, whose, trim);
+    }
+
+    /// Whether the two sound the same for so many frames.
+    fn agree(&mut self, frames: usize) -> bool {
+        let input = &self.input[self.played..][..frames];
+        self.played += frames;
+        self.plugin.process(&[input]) == self.wanted.process(&[input])
+    }
+}
+
+#[test]
+fn preview_only_targets_its_response() {
+    let [a, b, c] = [1, 2, 3].map(|seed| cabinet(48_000, 0.05, seed));
+    let [x, y, z] = [&a, &b, &c].map(Ir::id);
+    let session = |left, right, linked, stereo| Session {
+        left,
+        right,
+        trims: [-20, 35],
+        linked,
+        stereo,
+        double: true,
+        block: 64,
+        ..EMPTY
+    };
+    let linked = || session(Some(&a), Some(&b), true, false);
+    let alike = || session(Some(&a), Some(&a), false, false);
+    let apart = || session(Some(&a), Some(&b), false, false);
+    let pair = || session(Some(&a), Some(&b), false, true);
+    let built_in = || session(None, None, true, false);
+    let half = || session(None, Some(&b), false, false);
+    let half_pair = || session(Some(&a), None, false, true);
+    // The session, whose trim is previewed, then the trims that are heard
+    // with -150 previewed. A pair's is the left one.
+    const BOTH: [i16; 2] = [-150, -150];
+    const LEFT: [i16; 2] = [-150, 35];
+    const RIGHT: [i16; 2] = [-20, -150];
+    const SAVED: [i16; 2] = [-20, 35];
+    let rows: [(Session, [u32; 3], [i16; 2]); 30] = [
+        (linked(), [3, x, x], BOTH),
+        // One of two sides that sound as one, or another response.
+        (linked(), [1, x, x], SAVED),
+        (linked(), [2, x, x], SAVED),
+        (linked(), [3, y, y], SAVED),
+        (linked(), [3, x, y], SAVED),
+        (linked(), [3, y, x], SAVED),
+        // The same response on both, and yet two voices.
+        (alike(), [1, x, 0], LEFT),
+        (alike(), [2, 0, x], RIGHT),
+        (alike(), [3, x, x], SAVED),
+        (apart(), [1, x, 0], LEFT),
+        (apart(), [2, 0, y], RIGHT),
+        (apart(), [1, y, 0], SAVED),
+        (apart(), [2, 0, x], SAVED),
+        (apart(), [3, x, y], SAVED),
+        (pair(), [3, x, y], BOTH),
+        (pair(), [1, x, 0], SAVED),
+        (pair(), [2, 0, y], SAVED),
+        (pair(), [3, y, x], SAVED),
+        (pair(), [3, x, z], SAVED),
+        // The built-in cabinet has no level, and does not lend its place.
+        (built_in(), [3, x, x], SAVED),
+        (half(), [1, x, 0], SAVED),
+        (half(), [3, x, y], SAVED),
+        (half(), [2, 0, y], RIGHT),
+        // The one left of a pair, however the editor sees it.
+        (half_pair(), [3, x, y], BOTH),
+        (half_pair(), [1, x, 0], BOTH),
+        (half_pair(), [2, 0, y], SAVED),
+        // What no editor says.
+        (linked(), [0, x, x], SAVED),
+        (linked(), [4, x, x], SAVED),
+        (linked(), [7, x, x], SAVED),
+        (built_in(), [3, 0, 0], SAVED),
+    ];
+    for (row, (session, whose, heard)) in rows.into_iter().enumerate() {
+        let mut twins = Twins::new(&session);
+        assert!(twins.agree(1_000), "row {row}");
+        twins.preview(whose, -150);
+        assert!(twins.plugin.process(&[Vec::<f32>::new()])[0].is_empty());
+        if heard != SAVED {
+            // It can be heard at all: the twin has not been told.
+            let mut untold = Twins::new(&session);
+            untold.preview(whose, -150);
+            assert!(!untold.agree(1_000), "row {row} is not heard");
+        }
+        Session {
+            trims: heard,
+            ..session
+        }
+        .set(&mut twins.wanted);
+        assert!(twins.agree(2_000), "row {row}");
+        // Withdrawn, it goes back as smoothly.
+        twins.preview([0; 3], 0);
+        session.set(&mut twins.wanted);
+        assert!(twins.agree(2_000), "row {row}, withdrawn");
+    }
+
+    // A trim no response can have ends the one before it.
+    for trim in [-361, 121, i16::MIN, i16::MAX] {
+        let mut twins = Twins::new(&linked());
+        twins.preview([3, x, x], -150);
+        twins.preview([3, x, x], trim);
+        assert!(twins.agree(1_000), "{trim}");
+    }
+}
+
+/// A response that gives way keeps the gain it is heard at, and the next one has
+/// its own: neither is previewed. One that waits for its kernel leaves the old
+/// one to play on, at the level the session gave it.
+#[test]
+fn a_preview_ends_with_its_response() {
+    let [a, b] = [1, 2].map(|seed| cabinet(48_000, 0.05, seed));
+    let session = |ir, trim, linked, stereo| Session {
+        left: Some(ir),
+        right: Some(ir),
+        trims: [trim; 2],
+        linked,
+        stereo,
+        double: true,
+        block: 64,
+        ..EMPTY
+    };
+    for (linked, stereo, whose) in [
+        (true, false, [3, a.id(), a.id()]),
+        (false, true, [3, a.id(), a.id()]),
+        (false, false, [1, a.id(), 0]),
+    ] {
+        let [mask, _, right] = whose;
+        let old = session(&a, -20, linked, stereo);
+        let previewed = Session {
+            trims: if linked || stereo {
+                [-150; 2]
+            } else {
+                [-150, -20]
+            },
+            ..old
+        };
+        let new = session(&b, 40, linked, stereo);
+        let case = format!("linked {linked}, stereo {stereo}");
+        let kernels = |twins: &Twins| {
+            let other = TestController::<PluginController>::for_processor(&twins.wanted);
+            for side in [0, 1] {
+                deliver(&twins.controller, side, &b);
+                deliver(&other, side, &b);
+            }
+        };
+        let start = || {
+            let mut twins = Twins::new(&old);
+            twins.preview(whose, -150);
+            previewed.set(&mut twins.wanted);
+            assert!(twins.agree(1_000), "{case}");
+            twins
+        };
+
+        // Its kernel is there, as after an undo.
+        let mut twins = start();
+        kernels(&twins);
+        new.set(&mut twins.plugin);
+        new.set(&mut twins.wanted);
+        assert!(twins.agree(200), "{case}, fading");
+        // The old preview comes again, late: it is of nothing that plays now,
+        // not even once the old response is back.
+        twins.preview(whose, -150);
+        assert!(twins.agree(2_000), "{case}, faded");
+
+        // The new one is previewed while it fades in.
+        let mut twins = start();
+        kernels(&twins);
+        new.set(&mut twins.plugin);
+        new.set(&mut twins.wanted);
+        assert!(twins.agree(200), "{case}");
+        twins.preview([mask, b.id(), right.min(1) * b.id()], -90);
+        Session {
+            trims: if linked || stereo {
+                [-90; 2]
+            } else {
+                [-90, 40]
+            },
+            ..new
+        }
+        .set(&mut twins.wanted);
+        assert!(twins.agree(2_000), "{case}, previewed in its fade");
+
+        // Its kernel is still to come: the old one goes back to its own level, and
+        // the new one is not previewed before it plays.
+        let mut twins = start();
+        new.set(&mut twins.plugin);
+        old.set(&mut twins.wanted);
+        assert!(twins.agree(1_000), "{case}, waiting");
+        twins.preview([mask, b.id(), right.min(1) * b.id()], -90);
+        assert!(twins.agree(1_000), "{case}, waiting and previewed");
+        new.set(&mut twins.wanted);
+        kernels(&twins);
+        assert!(twins.agree(2_000), "{case}, there");
+
+        // Gone and back within the preview's time: it is over all the same.
+        let mut twins = start();
+        new.set(&mut twins.plugin);
+        old.set(&mut twins.wanted);
+        assert!(twins.agree(200), "{case}");
+        old.set(&mut twins.plugin);
+        assert!(twins.agree(2_000), "{case}, back");
+    }
+}
+
+/// Prepared or reset, the plugin plays what is saved from the first sample, whether
+/// or not a preview was heard before, or was only on its way.
+#[test]
+fn prepare_discards_preview() {
+    let a = cabinet(48_000, 0.05, 1);
+    let whose = [3, a.id(), a.id()];
+    let session = Session {
+        left: Some(&a),
+        trims: [-20, 0],
+        double: true,
+        ..EMPTY
+    };
+    for heard in [false, true] {
+        for reset in [false, true] {
+            // A reset leaves alone what the audio thread has yet to be told.
+            if reset && !heard {
+                continue;
+            }
+            let case = format!("heard {heard}, reset {reset}");
+            let mut twins = Twins::new(&session);
+            twins.preview(whose, -150);
+            if heard {
+                assert!(!twins.agree(1_000), "{case}");
+            }
+            for plugin in [&mut twins.plugin, &mut twins.wanted] {
+                let status = if reset {
+                    plugin.reset()
+                } else {
+                    plugin.prepare(48_000., 512)
+                };
+                assert_eq!(status, Status::Ok);
+            }
+            assert!(twins.agree(12_000), "{case}");
+            // A gesture still held says it again.
+            twins.preview(whose, -90);
+            Session {
+                trims: [-90, 0],
+                ..session
+            }
+            .set(&mut twins.wanted);
+            assert!(twins.agree(2_000), "{case}, renewed");
+        }
     }
 }

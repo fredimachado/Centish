@@ -4,6 +4,7 @@
 //! soundor.config declares is one here, typed as declared.
 use crate::ir::{self, Capture, Ir};
 use crate::ir_level::{BUILT_IN, match_trim};
+use crate::processor::TRIM;
 use soundor::prelude::*;
 use soundor::types::{IrResult, IrSide};
 
@@ -14,6 +15,8 @@ use soundor::types::{IrResult, IrSide};
 pub struct LocalStore {
     /// What the processing was given, left and right.
     published: [Published; 2],
+    /// The number of the last trim previewed, 0 before the first.
+    previews: u32,
 }
 
 /// The response whose kernels a side's resource holds, and the rates they are for.
@@ -132,6 +135,13 @@ fn import(name: &str, wav: &[u8], linked: bool) -> Result<IrResult, String> {
     })
 }
 
+/// Ends any preview of a trim. That can fail to arrive, as [`sync_with`] says of
+/// publications, so the processing ends one that is not renewed by itself.
+fn withdraw_preview(ctx: &mut Context<'_>) {
+    let resources = ctx.processor.resources();
+    resources.ir_trim_preview.publish(vec![]);
+}
+
 impl Controller for PluginController {
     type Local = LocalStore;
     type Shared = SharedStore;
@@ -139,6 +149,7 @@ impl Controller for PluginController {
     /// Before the host's next block when it restores a session it already
     /// activated: `prepare` read the old one then.
     fn restored(ctx: &mut Context<'_>, _report: &RestoreReport) {
+        withdraw_preview(ctx);
         sync(ctx, 0.);
     }
 }
@@ -179,28 +190,56 @@ impl NativeMethods for PluginController {
     fn sync_irs(ctx: &mut Context<'_>, rate: f64) {
         sync(ctx, rate);
     }
+
+    fn preview_ir_trim(ctx: &mut Context<'_>, mask: u32, left: u32, right: u32, trim: i16) {
+        let names_a_response = match mask {
+            1 => left != 0,
+            2 => right != 0,
+            // One of a pair may be damaged, and play as the built-in cabinet.
+            3 => left != 0 || right != 0,
+            _ => false,
+        };
+        if !names_a_response || !TRIM.contains(&trim) {
+            withdraw_preview(ctx);
+            return;
+        }
+        let number = &mut ctx.store.local.previews;
+        *number = number.checked_add(1).unwrap_or(1);
+        let preview = [*number, mask, left, right].map(u32::cast_signed);
+        let preview = [&preview[..], &[i32::from(trim)]].concat();
+        ctx.processor.resources().ir_trim_preview.publish(preview);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::convolver::{BLOCK, Convolver, Partitioner};
-    use soundor::testing::TestController;
+    use crate::processor::PluginProcessor;
+    use soundor::testing::{TestController, TestProcessor};
 
     /// One resource as Soundor hands it over, by the owners its value passes
     /// through, so that a test can stop the audio thread between them.
-    #[derive(Default)]
-    struct Handoff {
-        pending: Option<Vec<f32>>,
+    struct Handoff<T> {
+        pending: Option<Vec<T>>,
         /// Out of `pending` and not yet `current`: the audio thread is on its way.
-        taken: Option<Vec<f32>>,
-        current: Option<Vec<f32>>,
-        retired: Option<Vec<f32>>,
+        taken: Option<Vec<T>>,
+        current: Option<Vec<T>>,
+        retired: Option<Vec<T>>,
     }
 
-    impl Handoff {
-        fn publish(&mut self, kernels: Vec<f32>) {
-            self.pending = Some(kernels);
+    impl<T> Handoff<T> {
+        fn new() -> Self {
+            Self {
+                pending: None,
+                taken: None,
+                current: None,
+                retired: None,
+            }
+        }
+
+        fn publish(&mut self, value: Vec<T>) {
+            self.pending = Some(value);
             self.retired = None;
         }
 
@@ -219,7 +258,7 @@ mod tests {
 
     /// A side's convolver, fed from its handoff as the processing does.
     struct Voice {
-        handoff: Handoff,
+        handoff: Handoff<f32>,
         convolver: Convolver,
         wanted: u32,
     }
@@ -229,7 +268,7 @@ mod tests {
             let mut convolver = Convolver::default();
             convolver.prepare(RATE as f32, 1_000, BLOCK);
             Self {
-                handoff: Handoff::default(),
+                handoff: Handoff::new(),
                 convolver,
                 wanted: 0,
             }
@@ -372,6 +411,93 @@ mod tests {
                 assert_eq!(order, [&both[..sides], &both[..sides]].concat(), "{case}");
             }
         }
+    }
+
+    /// A preview's end is lost between two publications: it is heard for 300 ms
+    /// of audio, however that is cut into blocks, and then ramps to the saved trim.
+    #[test]
+    fn stranded_withdrawal_expires() {
+        let ir = response(3);
+        let words = ir.to_words();
+        let id = ir.id();
+        for rate in [44_100., 48_000., 96_000., 44_055.944_055_944_06] {
+            let lease = (rate * 0.3_f64).ceil() as usize;
+            for block in [37, 512, 5_000, 20_000] {
+                let case = format!("{rate} Hz in blocks of {block}");
+                let open = || {
+                    let mut plugin = TestProcessor::<PluginProcessor>::new()
+                        .named_layout("guitar")
+                        .sample_rate(rate)
+                        .block_size(20_000)
+                        .build();
+                    let state = plugin.state_mut();
+                    assert!(state.ir_left.set(&words));
+                    state.ir_left_trim = 20;
+                    plugin.prepare(rate, 20_000);
+                    plugin
+                };
+                let (mut plugin, mut wanted) = (open(), open());
+                let controller = TestController::<PluginController>::for_processor(&plugin);
+                let mut handoff = Handoff::new();
+                let preview =
+                    |number, trim| vec![number, 3, id.cast_signed(), id.cast_signed(), trim];
+                // The first one is heard, the second one is taken as the withdrawal
+                // comes and finds nothing to free, then the first is retired.
+                handoff.publish(preview(1, -50));
+                handoff.take();
+                handoff.retire();
+                handoff.retired = None;
+                let give = |handoff: &Handoff<i32>| {
+                    let value = handoff.current.clone().unwrap();
+                    controller.task(|ctx| ctx.processor.resources().ir_trim_preview.publish(value));
+                };
+                give(&handoff);
+                let input: Vec<f32> = (0..2 * lease)
+                    .map(|i| (i as f32 * 0.02).sin() * 0.1)
+                    .collect();
+                let (before, after) = input.split_at(1_000);
+                wanted.state_mut().ir_left_trim = -50;
+                assert_eq!(
+                    plugin.process(&[before]),
+                    wanted.process(&[before]),
+                    "{case}"
+                );
+
+                handoff.publish(preview(2, -150));
+                handoff.take();
+                handoff.publish(vec![]);
+                handoff.retire();
+                give(&handoff);
+                wanted.state_mut().ir_left_trim = -150;
+                let mut heard = vec![];
+                for part in after.chunks(block) {
+                    handoff.take();
+                    handoff.retire();
+                    assert_eq!(handoff.pending, Some(vec![]), "not stranded: {case}");
+                    heard.extend(plugin.process(&[part]).swap_remove(0));
+                }
+                let (held, freed) = after.split_at(lease);
+                let mut y = wanted.process(&[held]).swap_remove(0);
+                // To the frame, though it be in the middle of a block.
+                wanted.state_mut().ir_left_trim = 20;
+                y.extend(wanted.process(&[freed]).swap_remove(0));
+                let off = heard.iter().zip(&y).position(|(a, b)| a != b);
+                assert_eq!(off, None, "{case}: the first frame that differs");
+            }
+        }
+    }
+
+    /// The numbers go on after the last: 0 is the one the processing starts with.
+    #[test]
+    fn previews_are_numbered_without_a_zero() {
+        let controller = TestController::<PluginController>::new();
+        controller.task(|ctx| {
+            ctx.store.local.previews = u32::MAX - 1;
+            for wanted in [u32::MAX, 1, 2] {
+                PluginController::preview_ir_trim(ctx, 3, 7, 7, 0);
+                assert_eq!(ctx.store.local.previews, wanted);
+            }
+        });
     }
 
     /// Whether `y` ends in `block`.

@@ -53,6 +53,11 @@ enum Source {
     Slot(usize),
 }
 
+/// The gain of a trim, which is in tenths of a dB.
+fn linear(trim: i16) -> f32 {
+    10_f32.powf(f32::from(trim) / 200.)
+}
+
 /// What a response is multiplied by, in a straight line to its target.
 #[derive(Default)]
 struct Gain {
@@ -217,16 +222,8 @@ impl Convolver {
             self.from = self.to;
             self.fade = 1.;
         }
-        let gain = 10_f32.powf(f32::from(trim) / 200.);
         if id == self.playing() {
-            if let Source::Slot(slot) = self.to {
-                let playing = &mut self.slots[slot].gain;
-                if jump {
-                    *playing = Gain::new(gain);
-                } else {
-                    playing.ramp(gain, self.ramp);
-                }
-            }
+            self.set_trim(trim, jump);
             return;
         }
         if !self.can_select(id, kernel, jump) {
@@ -241,7 +238,7 @@ impl Convolver {
             let free = usize::from(self.to == Source::Slot(0));
             let slot = &mut self.slots[free];
             slot.id = id;
-            slot.gain = Gain::new(gain);
+            slot.gain = Gain::new(linear(trim));
             slot.length = kernel.len();
             slot.kernel[..kernel.len()].copy_from_slice(kernel);
             // The history is shared, so the new kernel starts with all of it.
@@ -258,6 +255,19 @@ impl Convolver {
             self.from = next;
         } else {
             self.fade = 0.;
+        }
+    }
+
+    /// The trim alone of the response [`playing`](Self::playing), as
+    /// [`select`](Self::select) takes it. The built-in cabinet has none.
+    pub fn set_trim(&mut self, trim: i16, jump: bool) {
+        if let Source::Slot(slot) = self.to {
+            let playing = &mut self.slots[slot].gain;
+            if jump {
+                *playing = Gain::new(linear(trim));
+            } else {
+                playing.ramp(linear(trim), self.ramp);
+            }
         }
     }
 
