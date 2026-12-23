@@ -18,6 +18,7 @@ const LEAD: usize = 4;
 pub const LONGEST: f64 = SECONDS + LEAD as f64 / 8_000.;
 /// The largest file read, in bytes.
 pub const MAX_FILE: usize = 16 * 1024 * 1024;
+pub const TOO_LARGE: &str = "This file is too large for an impulse response.";
 /// The rates kernels are made for while none is known to be in use.
 const RATES: [f64; 6] = [44_100., 48_000., 88_200., 96_000., 176_400., 192_000.];
 /// The rates the processing was prepared at, by every instance in this process:
@@ -175,7 +176,7 @@ impl<'a> Wav<'a> {
     fn read(file: &'a [u8]) -> Result<Self, String> {
         const UNREADABLE: &str = "This is not a readable WAV file.";
         if file.len() > MAX_FILE {
-            return Err("This file is too large for an impulse response.".into());
+            return Err(TOO_LARGE.into());
         }
         if file.get(..4) != Some(b"RIFF") || file.get(8..12) != Some(b"WAVE") {
             return Err(UNREADABLE.into());
