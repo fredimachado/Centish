@@ -330,7 +330,7 @@ impl Ir {
     }
 
     fn check(&self) -> Result<(), String> {
-        if self.samples.is_empty() {
+        if self.samples.iter().all(|x| *x == 0.) {
             return Err("This impulse response is silent.".into());
         }
         if self
@@ -379,7 +379,7 @@ impl Ir {
             samples: samples.iter().map(|&bits| f32::from_bits(bits)).collect(),
             truncated: false,
         };
-        (ir.samples.len() <= limit(MAX_RATE) && ir.check().is_ok() && ir.id() == *id).then_some(ir)
+        (ir.samples.len() <= limit(*rate) && ir.check().is_ok() && ir.id() == *id).then_some(ir)
     }
 
     /// The response as a filter at `rate`: the samples themselves when that is theirs.
@@ -920,6 +920,65 @@ mod tests {
             assert_eq!(Ir::from_words(&words[..end]), None, "cut to {end}");
         }
         assert_eq!((id(&[]), seconds(&[])), (0, 0.));
+    }
+
+    #[test]
+    fn saved_words_are_valid_at_their_rate() {
+        // With the id the samples have, whatever they are.
+        let saved = |rate, samples: &[f32]| {
+            Ir {
+                name: "Mésa".into(),
+                rate,
+                samples: samples.to_vec(),
+                truncated: false,
+            }
+            .to_words()
+        };
+        let valid = |words: &[u32]| Ir::from_words(words).is_some();
+
+        let longest = Ir {
+            name: "é".repeat(MAX_NAME / 2),
+            rate: MAX_RATE,
+            samples: vec![0.5; 38_400],
+            truncated: false,
+        };
+        let words = longest.to_words();
+        assert_eq!(words.len(), MAX_WORDS);
+        assert_eq!(Ir::from_words(&words).as_ref(), Some(&longest));
+        let name = "n".repeat(MAX_NAME + 1);
+        assert!(!valid(&Ir { name, ..longest }.to_words()), "long name");
+
+        for (rate, longest) in [(8_000, 1_600), (44_100, 8_820), (192_000, 38_400)] {
+            let x = vec![0.5; longest + 1];
+            assert!(valid(&saved(rate, &x[..longest])), "{rate}");
+            assert!(!valid(&saved(rate, &x)), "too long at {rate}");
+        }
+        for rate in [0, 7_999, 192_001] {
+            assert!(!valid(&saved(rate, &[0.5; 100])), "{rate} Hz");
+        }
+        assert!(!valid(&saved(48_000, &[])), "no samples");
+        assert!(!valid(&saved(48_000, &[0.; 100])), "silence");
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1_000.1] {
+            assert!(!valid(&saved(48_000, &[0.5, bad, 0.5])), "{bad}");
+        }
+
+        let good = saved(48_000, &[0.5; 100]);
+        assert!(valid(&good));
+        for (word, bad, why) in [
+            (0, 0, "version"),
+            (0, 2, "version"),
+            (1, 44_100, "another rate"),
+            (2, 0, "id"),
+            (2, good[2] ^ 1, "id"),
+            (3, MAX_NAME as u32 + 1, "name's length"),
+            (3, u32::MAX, "name's length"),
+            (HEADER, u32::MAX, "name's text"),
+            (good.len() - 1, 0.25_f32.to_bits(), "sample"),
+        ] {
+            let mut words = good.clone();
+            words[word] = bad;
+            assert!(!valid(&words), "{why}: word {word} is {bad}");
+        }
     }
 
     #[test]
