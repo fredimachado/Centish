@@ -707,114 +707,170 @@ fn each_side_plays_its_own_response_and_linked_sides_share_the_left() {
     );
 }
 
+/// Four pairs, and what `irPlayback` says of one with these flags.
+fn pairs() -> [[Ir; 2]; 4] {
+    [1, 3, 5, 7].map(|seed| [seed, seed + 1].map(|seed| cabinet(48_000, 0.1, seed)))
+}
+
+fn ids(pair: &[Ir; 2], left: u32, right: u32) -> Vec<u32> {
+    vec![pair[0].id(), pair[1].id(), left, right]
+}
+
 #[test]
 fn stereo_waits_for_both_destinations() {
-    alone("stereo_waits_for_both_destinations", &[()], |()| {
-        let pair = |seed| [seed, seed + 1].map(|seed| cabinet(48_000, 0.1, seed));
-        let [a, b, c, d] = [1, 3, 5, 7].map(pair);
-        let ids = |pair: &[Ir; 2], left, right| vec![pair[0].id(), pair[1].id(), left, right];
-        for (early, late) in [(0, 1), (1, 0)] {
-            // One side's kernel is there and the other's is not.
-            let mut pair = Pair::new(&a, true);
-            pair.play(10);
-            pair.ask_pair(&b, -60);
-            pair.deliver(early, &b[early]);
-            let waiting = if late == 0 {
-                [WAITING, 0]
-            } else {
-                [0, WAITING]
-            };
-            assert_eq!(pair.play(40), ids(&a, waiting[0], waiting[1]));
-            assert!(!pair.changed);
-            pair.deliver(late, &b[late]);
-            assert_eq!(pair.play(1), ids(&b, FADING, FADING));
-            assert!(pair.changed);
+    let scenarios = [
+        for_both_kernels,
+        while_double_is_off,
+        before_another_session,
+        before_a_link,
+    ];
+    alone(
+        "stereo_waits_for_both_destinations",
+        &scenarios,
+        |scenario| scenario(),
+    );
+}
 
-            // Replaced twice within the fade, which takes 15 blocks: only the last is heard.
-            pair.ask_pair(&c, 0);
-            pair.deliver(early, &c[early]);
-            pair.deliver(late, &c[late]);
-            assert_eq!(pair.play(3), ids(&b, FADING, FADING));
-            pair.ask_pair(&d, 40);
-            pair.deliver(early, &d[early]);
-            assert_eq!(pair.play(20)[..2], ids(&b, 0, 0)[..2]);
-            pair.deliver(late, &d[late]);
-            assert_eq!(pair.play(1), ids(&d, FADING, FADING));
-            assert!(pair.becomes(d.each_ref().map(Some), 40));
+fn for_both_kernels() {
+    let [a, b, c, d] = pairs();
+    for (early, late) in [(0, 1), (1, 0)] {
+        let waiting = |side| u32::from(side == late) * WAITING;
+        // One side's kernel is there and the other's is not.
+        let mut pair = Pair::new(&a, true);
+        pair.play(10);
+        pair.ask_pair(&b, -60);
+        pair.deliver(early, &b[early]);
+        assert_eq!(pair.play(40), ids(&a, waiting(0), waiting(1)));
+        assert!(!pair.changed);
+        pair.deliver(late, &b[late]);
+        assert_eq!(pair.play(1), ids(&b, FADING, FADING));
+        assert!(pair.changed);
 
-            // One member is damaged: both wait until that is known, then go on.
-            let words = b.each_ref().map(Ir::to_words);
-            let mut broken = words.clone();
-            broken[late] = damaged(&b[late]);
-            pair.ask([&broken[0], &broken[1]], -30, false, true);
-            pair.deliver(early, &b[early]);
-            assert_eq!(pair.play(20)[..2], ids(&d, 0, 0)[..2]);
-            pair.controller.restored(&RestoreReport::default());
-            pair.play(1);
-            let mut whole = b.each_ref().map(Some);
-            whole[late] = None;
-            assert!(pair.becomes(whole, -30));
-            let mut playing = ids(&b, 0, 0);
-            (playing[late], playing[late + 2]) = (0, DAMAGED);
-            assert_eq!(pair.note.playback(), playing);
+        // Replaced twice within the fade, which takes 15 blocks: only the last is heard.
+        pair.ask_pair(&c, 0);
+        pair.deliver(early, &c[early]);
+        pair.deliver(late, &c[late]);
+        assert_eq!(pair.play(3), ids(&b, FADING, FADING));
+        pair.ask_pair(&d, 40);
+        pair.deliver(early, &d[early]);
+        assert_eq!(pair.play(20)[..2], ids(&b, 0, 0)[..2]);
+        pair.deliver(late, &d[late]);
+        assert_eq!(pair.play(1), ids(&d, FADING, FADING));
+        assert!(pair.becomes(d.each_ref().map(Some), 40));
 
-            // While Double is off nobody hears the right, and it could change at once.
-            let mut pair = Pair::new(&a, true);
-            pair.double(false);
-            pair.play(200);
-            pair.ask_pair(&b, -60);
-            pair.deliver(early, &b[early]);
-            assert_eq!(pair.play(5), ids(&a, waiting[0], waiting[1]));
-            pair.deliver(late, &b[late]);
-            assert_eq!(pair.play(1), ids(&b, FADING, 0));
-            // The left is still changing as another comes and Double wakes.
-            pair.ask_pair(&c, 20);
-            pair.deliver(early, &c[early]);
-            pair.deliver(late, &c[late]);
-            assert_eq!(pair.play(1), ids(&b, FADING, 0));
-            pair.double(true);
-            assert_eq!(pair.play(3), ids(&b, FADING, 0));
-            assert_eq!(pair.play(15), ids(&c, FADING, FADING));
-            assert!(pair.becomes(c.each_ref().map(Some), 20));
+        // One member is damaged: both wait until that is known, then go on.
+        let words = b.each_ref().map(Ir::to_words);
+        let mut broken = words.clone();
+        broken[late] = damaged(&b[late]);
+        pair.ask([&broken[0], &broken[1]], -30, false, true);
+        pair.deliver(early, &b[early]);
+        assert_eq!(pair.play(20)[..2], ids(&d, 0, 0)[..2]);
+        pair.controller.restored(&RestoreReport::default());
+        pair.play(1);
+        let mut whole = b.each_ref().map(Some);
+        whole[late] = None;
+        assert!(pair.becomes(whole, -30));
+        let mut playing = ids(&b, 0, 0);
+        (playing[late], playing[late + 2]) = (0, DAMAGED);
+        assert_eq!(pair.note.playback(), playing);
+    }
+}
 
-            // Another session's separate responses replace a pair together, and
-            // then each other one by one.
-            let mut pair = Pair::new(&a, true);
-            let words = |left: &Ir, right: &Ir| [left.to_words(), right.to_words()];
-            let ask = |pair: &mut Pair, left, right| {
-                let [left, right] = words(left, right);
-                pair.ask([&left, &right], 0, false, false);
-            };
-            ask(&mut pair, &b[0], &c[1]);
-            pair.deliver(early, [&b[0], &c[1]][early]);
-            assert_eq!(pair.play(20), ids(&a, waiting[0], waiting[1]));
-            pair.deliver(late, [&b[0], &c[1]][late]);
-            assert_eq!(pair.play(1)[..2], [b[0].id(), c[1].id()]);
-            pair.play(20);
-            ask(&mut pair, &d[0], &d[1]);
-            pair.deliver(early, &d[early]);
-            let mut half = [b[0].id(), c[1].id()];
-            half[early] = d[early].id();
-            pair.sessions.push(half);
-            assert_eq!(pair.play(1)[..2], half);
-        }
-
-        // Linked, both sides leave a pair for the left's response, the right
-        // one asleep and the left one still fading.
+fn while_double_is_off() {
+    let [a, b, c, _] = pairs();
+    for (early, late) in [(0, 1), (1, 0)] {
+        let waiting = |side| u32::from(side == late) * WAITING;
+        // While Double is off nobody hears the right, and it could change at once.
         let mut pair = Pair::new(&a, true);
         pair.double(false);
         pair.play(200);
+        pair.ask_pair(&b, -60);
+        pair.deliver(early, &b[early]);
+        assert_eq!(pair.play(5), ids(&a, waiting(0), waiting(1)));
+        pair.deliver(late, &b[late]);
+        assert_eq!(pair.play(1), ids(&b, FADING, 0));
+        // The left is still changing as another comes and Double wakes.
+        pair.ask_pair(&c, 20);
+        pair.deliver(early, &c[early]);
+        pair.deliver(late, &c[late]);
+        assert_eq!(pair.play(1), ids(&b, FADING, 0));
+        pair.double(true);
+        assert_eq!(pair.play(3), ids(&b, FADING, 0));
+        assert_eq!(pair.play(15), ids(&c, FADING, FADING));
+        assert!(pair.becomes(c.each_ref().map(Some), 20));
+    }
+
+    // The right falls asleep in a fade, which stops there while the next pair
+    // waits for the left's. That comes all the same, whether or not it leaves
+    // the right as it is.
+    for next in [[&c[0], &b[1]], [&c[0], &c[1]]] {
+        let mut pair = Pair::new(&a, true);
+        pair.play(1);
+        // Double takes 52 blocks to go, and a fade 15.
+        pair.double(false);
+        pair.play(45);
         pair.ask_pair(&b, 0);
         pair.deliver(0, &b[0]);
         pair.deliver(1, &b[1]);
-        pair.play(1);
-        pair.ask([&c[0].to_words(), &c[1].to_words()], 0, true, true);
-        pair.deliver(0, &c[0]);
-        pair.double(true);
-        assert_eq!(pair.play(3), ids(&b, FADING, 0));
-        pair.play(15);
-        assert!(pair.becomes([Some(&c[0]), Some(&c[0])], 0));
-    });
+        assert_eq!(pair.play(1), ids(&b, FADING, FADING));
+        let next = next.map(Ir::clone);
+        pair.ask_pair(&next, 0);
+        pair.deliver(0, &next[0]);
+        pair.deliver(1, &next[1]);
+        assert_eq!(pair.play(10), ids(&b, FADING, FADING));
+        assert_eq!(pair.play(10), ids(&next, FADING, 0));
+    }
+}
+
+fn before_another_session() {
+    let [a, b, c, d] = pairs();
+    for (early, late) in [(0, 1), (1, 0)] {
+        let waiting = |side| u32::from(side == late) * WAITING;
+        // Another session's separate responses replace a pair together, and
+        // then each other one by one.
+        let mut pair = Pair::new(&a, true);
+        let words = |left: &Ir, right: &Ir| [left.to_words(), right.to_words()];
+        let ask = |pair: &mut Pair, left, right| {
+            let [left, right] = words(left, right);
+            pair.ask([&left, &right], 0, false, false);
+        };
+        ask(&mut pair, &b[0], &c[1]);
+        pair.deliver(early, [&b[0], &c[1]][early]);
+        assert_eq!(pair.play(20), ids(&a, waiting(0), waiting(1)));
+        pair.deliver(late, [&b[0], &c[1]][late]);
+        assert_eq!(pair.play(1)[..2], [b[0].id(), c[1].id()]);
+        pair.play(20);
+        ask(&mut pair, &d[0], &d[1]);
+        pair.deliver(early, &d[early]);
+        let mut half = [b[0].id(), c[1].id()];
+        half[early] = d[early].id();
+        pair.sessions.push(half);
+        assert_eq!(pair.play(1)[..2], half);
+    }
+}
+
+fn before_a_link() {
+    let [a, b, c, d] = pairs();
+    // Linked, both sides leave a pair for the left's response, the right
+    // one asleep and the left one still fading.
+    let mut pair = Pair::new(&a, true);
+    pair.double(false);
+    pair.play(200);
+    pair.ask_pair(&b, 0);
+    pair.deliver(0, &b[0]);
+    pair.deliver(1, &b[1]);
+    pair.play(1);
+    pair.ask([&c[0].to_words(), &c[1].to_words()], 0, true, true);
+    pair.deliver(0, &c[0]);
+    pair.double(true);
+    assert_eq!(pair.play(3), ids(&b, FADING, 0));
+    pair.play(15);
+    assert!(pair.becomes([Some(&c[0]), Some(&c[0])], 0));
+    // Linked sides are no pair, though the session calls them one as well.
+    pair.ask([&d[0].to_words(), &d[1].to_words()], 0, false, false);
+    pair.deliver(0, &d[0]);
+    pair.sessions.push([d[0].id(), c[0].id()]);
+    assert_eq!(pair.play(1), [d[0].id(), c[0].id(), FADING, WAITING]);
 }
 
 /// What a session cannot mean plays as the nearest that it can, from the first
