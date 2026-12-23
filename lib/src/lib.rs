@@ -28,7 +28,7 @@ pub use dialog::read_file;
 pub use ir::{Capture, Ir};
 // The plugin matches no response yet: public for examples/ir_level.rs.
 #[doc(hidden)]
-pub use ir_level::{BUILT_IN, Match, Reference, gated_power, match_trim};
+pub use ir_level::{BUILT_IN, LIFT, Match, Reference, gated_power, match_trim};
 pub use processor::PluginProcessor;
 
 const INPUT_PAIRS: [(&str, &str); 11] = [

@@ -1,5 +1,5 @@
-//! How far to turn a response up or down so that it plays as loud as the
-//! built-in cabinet in the default sound.
+//! How far to turn a response up or down so that it plays about as loud as the
+//! built-in cabinet: matched on the default sound, then raised by [`LIFT`].
 //!
 //! What a response does to the default sound's level is told by the amp's
 //! spectrum without a cabinet: the response's gain filters it. tools/ir-level.py
@@ -15,6 +15,10 @@ const SIZE: usize = 65_536;
 /// What a trim can be, in tenths of a dB.
 const LOWEST: f64 = -360.;
 const HIGHEST: f64 = 120.;
+/// What every trim is raised by, in tenths of a dB. Matched on the default
+/// sound alone, a response plays much quieter than the built-in cabinet on
+/// Clean Rhythm and a little louder on others: this centres it between them.
+pub const LIFT: f64 = 15.;
 
 /// A third of an octave around `hz`, and what each of the transform's bins in
 /// it adds to the power per unit of a response's squared gain there.
@@ -29,7 +33,7 @@ pub struct Reference {
     built_in_power: f64,
 }
 
-/// The trim that makes a response as loud as the built-in cabinet.
+/// The trim for a response.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Match {
     /// In tenths of a dB.
@@ -121,7 +125,7 @@ pub fn match_trim(capture: &Capture, reference: &Reference) -> Result<Match, Str
     // 10 dB a decade, in tenths. A difference of logarithms: a quotient of
     // two powers can overflow.
     let built_in = measurable(reference.built_in_power)?;
-    let tenths = (100. * (built_in.log10() - predicted.log10())).round();
+    let tenths = (100. * (built_in.log10() - predicted.log10()) + LIFT).round();
     let within = tenths.clamp(LOWEST, HIGHEST);
     Ok(Match {
         tenths: within as i16,
@@ -340,7 +344,7 @@ mod tests {
         // The channels' mean power, which is neither side's trim, nor between
         // them in dB.
         let mean = [&left, &right].map(|ir| power(ir, &BUILT_IN).unwrap());
-        let wanted = 10. * decibels(BUILT_IN.built_in_power, (mean[0] + mean[1]) / 2.);
+        let wanted = 10. * decibels(BUILT_IN.built_in_power, (mean[0] + mean[1]) / 2.) + LIFT;
         assert_eq!(shared.tenths, wanted.round() as i16);
         let (l, r) = (matched(&left).tenths, matched(&right).tenths);
         assert!(r - l > 120, "the sides are too alike: {l} and {r}");
@@ -352,9 +356,10 @@ mod tests {
     #[test]
     fn matching_handles_limits() {
         let unit = power(&ir(48_000, vec![1.]), &BUILT_IN).unwrap();
-        // One tap that asks for `db` of trim.
+        // One tap that asks for `db` of trim, the lift included.
         let asking = |db: f64| {
-            let tap = 10_f64.powf((decibels(BUILT_IN.built_in_power, unit) - db) / 20.);
+            let matched_at = decibels(BUILT_IN.built_in_power, unit) + LIFT / 10.;
+            let tap = 10_f64.powf((matched_at - db) / 20.);
             matched(&ir(48_000, vec![tap as f32]))
         };
         for (db, tenths, clamped) in [

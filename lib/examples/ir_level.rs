@@ -11,7 +11,9 @@
 //! what is read. It says counts and levels only, and names no
 //! file: the responses may be anyone's. What it writes is processed guitar:
 //! the trim is applied to the responses in memory.
-use plugin::{BUILT_IN, Capture, Ir, Match, PluginProcessor, gated_power, match_trim, read_file};
+use plugin::{
+    BUILT_IN, Capture, Ir, LIFT, Match, PluginProcessor, gated_power, match_trim, read_file,
+};
 use rustfft::{FftPlanner, num_complex::Complex};
 use soundor::json::{Json, member, parse};
 use soundor::testing::{Status, TestProcessor};
@@ -99,14 +101,20 @@ fn level(output: &[Vec<f32>]) -> f64 {
 }
 
 /// How much louder than the built-in cabinet `capture` plays, turned by `trim`.
-fn error(di: &[f32], capture: &Capture, trim: i16, built_in: &[f64; 2]) -> f64 {
+fn error(
+    di: &[f32],
+    capture: &Capture,
+    trim: i16,
+    settings: &Settings,
+    built_in: &[f64; 2],
+) -> f64 {
     let stereo = matches!(capture, Capture::Stereo { .. });
-    level(&render(di, Some(capture), trim, stereo, &vec![])) - built_in[usize::from(stereo)]
+    level(&render(di, Some(capture), trim, stereo, settings)) - built_in[usize::from(stereo)]
 }
 
 /// The built-in cabinet's levels, with Double off and on.
-fn built_in_levels(di: &[f32]) -> [f64; 2] {
-    [false, true].map(|double| level(&render(di, None, 0, double, &vec![])))
+fn built_in_levels(di: &[f32], settings: &Settings) -> [f64; 2] {
+    [false, true].map(|double| level(&render(di, None, 0, double, settings)))
 }
 
 /// Responses of several kinds, at several rates and levels.
@@ -369,8 +377,8 @@ fn find(path: &Path) -> Result<Found, String> {
     })
 }
 
-/// A factory preset's settings, as `soundor gen` wrote them.
-fn preset(id: &str) -> Settings {
+/// The factory presets' ids and settings, as `soundor gen` wrote them.
+fn presets() -> Vec<(String, Settings)> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../.soundor/generated/runtimes/web/manifest.json"
@@ -389,25 +397,35 @@ fn preset(id: &str) -> Settings {
         let at = items.iter().position(|item| get(item, key) == wanted);
         (at.expect(name), items[at.expect(name)].clone())
     };
-    let preset = named(list(&manifest, "presets"), "id", id).1;
-    let Json::Object(values) = get(&preset, "parameters") else {
-        panic!("no parameters");
+    let parameters = list(&manifest, "parameters");
+    let setting = |id: &str, value: Json| match value {
+        Json::Bool(on) => f64::from(u8::from(on)),
+        Json::Number(number) => number.parse().unwrap(),
+        Json::String(option) => {
+            let parameter = named(parameters.clone(), "id", id).1;
+            named(list(&parameter, "options"), "value", &option).0 as f64
+        }
+        other => panic!("no value: {other:?}"),
     };
-    values
-        .into_iter()
-        .map(|(id, value)| {
-            let value = match value {
-                Json::Bool(on) => f64::from(u8::from(on)),
-                Json::Number(number) => number.parse().unwrap(),
-                Json::String(option) => {
-                    let parameter = named(list(&manifest, "parameters"), "id", &id).1;
-                    named(list(&parameter, "options"), "value", &option).0 as f64
-                }
-                other => panic!("no value: {other:?}"),
+    list(&manifest, "presets")
+        .iter()
+        .map(|preset| {
+            let (Json::String(id), Json::Object(values)) =
+                (get(preset, "id"), get(preset, "parameters"))
+            else {
+                panic!("no preset");
             };
-            (id, value)
+            let values = values.into_iter();
+            let values = values.map(|(id, value)| (id.clone(), setting(&id, value)));
+            (id, values.collect())
         })
         .collect()
+}
+
+/// A factory preset's settings.
+fn preset(id: &str) -> Settings {
+    let found = presets().into_iter().find(|(known, _)| known == id);
+    found.expect(id).1
 }
 
 /// Writes the three renders of a comparison, turned down together so that
@@ -542,9 +560,12 @@ fn compare(folder: &Path, di: &[f32], reference: &Path, found: &[Found]) {
          \x20 0dB        the response as its file has it\n\
          \x20 matched    the response turned by the trim below\n\
          The three share one playback level, so they are fair to compare.\n\
-         The question: does \"matched\" sound as loud as \"built-in\"?\n\n\
-         The trim is measured on the Default preset. On other presets the two can\n\
-         differ more.\n\n"
+         The question: is \"matched\" close enough in loudness to \"built-in\"?\n\n\
+         The trim is measured on the Default preset and then raised by {:.1} dB:\n\
+         matched there exactly, a response plays much quieter than the built-in\n\
+         cabinet on Clean Rhythm. Expect \"matched\" a little louder than \"built-in\"\n\
+         on Default and most presets, and quieter on Clean Rhythm.\n\n",
+        LIFT / 10.
     );
     let mut number = 1;
     for (what, title, path, settings) in cases {
@@ -601,14 +622,15 @@ fn main() {
     std::fs::create_dir_all(out).expect("a folder to write to");
     let start = std::time::Instant::now();
     let di = guitar();
-    let built_in = built_in_levels(&di);
+    let default = Settings::new();
+    let built_in = built_in_levels(&di, &default);
 
     let generated = generated();
     let errors = parallel(&generated, |ir| {
         let capture = Capture::Mono(ir.clone());
         let trim = match_trim(&capture, &BUILT_IN).unwrap();
         assert!(!trim.clamped);
-        error(&di, &capture, trim.tenths, &built_in)
+        error(&di, &capture, trim.tenths, &default, &built_in)
     });
     println!("{}", Summary::line("generated responses", &errors));
 
@@ -651,7 +673,7 @@ fn main() {
         (
             x.trim.clamped,
             x.like_a_response,
-            error(&di, &capture, x.trim.tenths, &built_in),
+            error(&di, &capture, x.trim.tenths, &default, &built_in),
         )
     });
     let of = |keep: fn(bool, bool) -> bool| -> Vec<f64> {
@@ -775,32 +797,38 @@ mod tests {
         );
     }
 
-    /// Against the built-in cabinet itself: no corpus, no offset.
+    /// Against the built-in cabinet itself, on every factory preset: one trim
+    /// has to do for all of them.
     #[test]
     fn matched_level_is_absolute() {
         // One phrase of the DI: enough to measure a level by, and quick.
         let second = RATE as usize;
         let di = &guitar()[second * 6 / 5..][..second * 2];
-        let built_in = built_in_levels(di);
-        let errors: Vec<f64> = generated()
+        let trimmed: Vec<(Capture, i16)> = generated()
             .into_iter()
             .map(|ir| {
                 let capture = Capture::Mono(ir);
                 let trim = match_trim(&capture, &BUILT_IN).unwrap();
                 assert!(!trim.clamped, "{trim:?}");
-                error(di, &capture, trim.tenths, &built_in)
+                (capture, trim.tenths)
             })
             .collect();
-        println!(
-            "{}",
-            Summary::line("generated responses, one phrase", &errors)
-        );
-        let summary = Summary::of(&errors).expect("generated responses");
+        let medians: Vec<(String, f64)> = presets()
+            .into_iter()
+            .map(|(id, settings)| {
+                let built_in = built_in_levels(di, &settings);
+                let errors = parallel(&trimmed, |(capture, trim)| {
+                    error(di, capture, *trim, &settings, &built_in)
+                });
+                println!("{}", Summary::line(&id, &errors));
+                let summary = Summary::of(&errors).expect("generated responses");
+                (id, summary.median)
+            })
+            .collect();
+        let far: Vec<_> = medians.iter().filter(|(_, x)| x.abs() > 2.5).collect();
         assert!(
-            summary.median.abs() <= 0.5,
-            "signed median {}",
-            summary.median
+            far.is_empty(),
+            "over 2.5 dB from the built-in cabinet: {far:?}"
         );
-        assert!(summary.absolute <= 0.5, "median error {}", summary.absolute);
     }
 }
