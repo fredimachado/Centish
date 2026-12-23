@@ -519,7 +519,10 @@ fn resample(x: &[f32], from: f64, to: f64) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialog::{read_file, tests::Folder};
     use std::io::Cursor;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
 
     fn wav(rate: u32, bits: u16, float: bool, channels: &[&[f32]]) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
@@ -1175,49 +1178,109 @@ mod tests {
         assert!(!rejected(Some(&kernels), ir.id()) && !rejected(None, ir.id()));
     }
 
-    /// Reads a folder of real responses, given in CENTISH_IRS:
+    /// Reads every WAV in a folder, given in CENTISH_IRS, and below it. Says how
+    /// many and never which: they may be anyone's.
     /// `cargo test --release corpus -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs a folder of impulse responses in CENTISH_IRS"]
     fn corpus() {
-        let mut folders = vec![std::path::PathBuf::from(
-            std::env::var("CENTISH_IRS").expect("CENTISH_IRS"),
+        let mut folders = vec![PathBuf::from(
+            std::env::var_os("CENTISH_IRS").expect("CENTISH_IRS"),
         )];
-        let (mut read, mut cut, mut longest) = (0, 0, 0_u128);
+        let (mut mono, mut stereo, mut cut, mut slowest) = (0, 0, 0, 0);
         let mut refused = std::collections::BTreeMap::<String, usize>::new();
         while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
+            for entry in std::fs::read_dir(folder).expect("a folder that can be read") {
+                let entry = entry.expect("a folder that can be read");
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     folders.push(path);
-                } else if path
+                    continue;
+                }
+                if !path
                     .extension()
                     .is_some_and(|x| x.eq_ignore_ascii_case("wav"))
                 {
-                    let bytes = std::fs::read(&path).unwrap();
-                    let name = path.file_stem().unwrap().to_string_lossy();
-                    let start = std::time::Instant::now();
-                    match Ir::from_wav(&name, &bytes) {
-                        Ok(ir) => {
-                            assert_eq!(Ir::from_words(&ir.to_words()).unwrap().samples, ir.samples);
-                            assert!(ir.to_words().len() <= MAX_WORDS);
-                            read += 1;
-                            cut += usize::from(ir.truncated);
-                        }
-                        Err(error) => {
-                            if !error.contains("mono") && !error.contains("large") {
-                                println!("{}: {error}", path.display());
-                            }
-                            *refused.entry(error).or_default() += 1;
-                        }
-                    }
-                    longest = longest.max(start.elapsed().as_micros());
+                    continue;
                 }
+                let read = read_file(&path, &AtomicBool::new(false));
+                let start = std::time::Instant::now();
+                match read.and_then(|(name, wav)| Capture::from_wav(&name, &wav, true)) {
+                    Ok(capture) => {
+                        let irs = match &capture {
+                            Capture::Stereo { left, right } => vec![left, right],
+                            Capture::Mono(ir) | Capture::LeftOnly(ir) => vec![ir],
+                        };
+                        for ir in &irs {
+                            let words = ir.to_words();
+                            let saved = Ir::from_words(&words).map(|ir| ir.to_words());
+                            assert!(saved == Some(words), "one is not saved as it is");
+                        }
+                        mono += usize::from(irs.len() == 1);
+                        stereo += usize::from(irs.len() == 2);
+                        cut += usize::from(irs[0].truncated);
+                    }
+                    Err(error) => *refused.entry(error).or_default() += 1,
+                }
+                slowest = slowest.max(start.elapsed().as_micros());
             }
         }
-        println!(
-            "read {read}, {cut} longer than 200 ms, refused {refused:?}, slowest {longest} us"
-        );
-        assert!(read > 0);
+        println!("{mono} mono, {stereo} stereo, {cut} of them longer than 200 ms");
+        println!("refused: {refused:?}");
+        println!("the slowest took {slowest} us");
+        assert!(mono + stereo > 0, "none was read");
+    }
+
+    #[test]
+    fn corpus_output_is_anonymous() {
+        let folder = Folder::new("centish sentinel pack");
+        let scan = |folder: &Path| {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["ir::tests::corpus", "--exact", "--ignored", "--nocapture"])
+                .env("CENTISH_IRS", folder)
+                .output()
+                .unwrap();
+            let said = [run.stdout, run.stderr].map(|x| String::from_utf8_lossy(&x).into_owned());
+            let said = said.concat();
+            assert!(!said.to_lowercase().contains("sentinel"), "{said}");
+            (run.status.success(), said)
+        };
+        let below = folder.0.join("Sentinel pack.wav");
+        std::fs::create_dir(&below).unwrap();
+        let x = response(300);
+        let good = wav(48_000, 24, false, &[&x]);
+        for (name, file) in [
+            ("mono", &good),
+            ("both", &wav(48_000, 24, false, &[&x, &x])),
+            ("long", &wav(8_000, 16, false, &[&[0.5; 2_000]])),
+            ("cut", &good[..100].to_vec()),
+            ("silent", &wav(48_000, 16, false, &[&[0.; 9]])),
+        ] {
+            std::fs::write(below.join(format!("Sentinel {name}.WAV")), file).unwrap();
+        }
+        let large = std::fs::File::create(below.join("Sentinel large.wav")).unwrap();
+        large.set_len(MAX_FILE as u64 + 1).unwrap();
+
+        let (passed, said) = scan(&folder.0);
+        assert!(passed, "{said}");
+        for expected in [
+            "2 mono, 1 stereo, 1 of them longer",
+            "\"This is not a readable WAV file.\": 1",
+            "\"This impulse response is silent.\": 1",
+            "large for an impulse response.\": 1",
+        ] {
+            assert!(said.contains(expected), "no {expected:?} in {said}");
+        }
+        for (missing, why) in [
+            ("Sentinel empty", "none was read"),
+            ("Sentinel gone", "a folder"),
+        ] {
+            let missing = folder.0.join(missing);
+            if why == "none was read" {
+                std::fs::create_dir(&missing).unwrap();
+            }
+            let (passed, said) = scan(&missing);
+            assert!(!passed && said.contains(why), "{said}");
+        }
     }
 }

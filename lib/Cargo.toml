@@ -31,6 +31,11 @@ libc = "0.2"
 [dev-dependencies]
 hound = "3.5.1"
 
+# Its report of private files is tested.
+[[example]]
+name = "ir_bench"
+test = true
+
 # soundor dev's builds, and tests: optimized enough to process audio in real
 # time, still with debug assertions and symbols.
 [profile.dev]

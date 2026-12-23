@@ -20,6 +20,10 @@ mod processor;
 mod triode;
 
 pub use controller::PluginController;
+// Public for examples/ir_bench.rs.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use dialog::read_file;
 pub use ir::{Capture, Ir};
 pub use processor::PluginProcessor;
 

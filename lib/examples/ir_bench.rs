@@ -1,8 +1,12 @@
-//! Measures impulse responses: `cargo run --release --example ir_bench [a.wav ...]`.
+//! Measures impulse responses: `cargo run -q --release --example ir_bench [a.wav ...]`.
+//! Without `-q`, Cargo prints the files' names.
 use plugin::convolver::{BLOCK, Convolver, Partitioner, dot};
-use plugin::{Ir, PluginProcessor};
+use plugin::{Ir, PluginProcessor, read_file};
 use soundor::testing::TestProcessor;
+use std::fmt::Write;
 use std::hint::black_box;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 fn noise(length: usize) -> Vec<f32> {
@@ -174,12 +178,13 @@ fn preparation() {
     }
 }
 
-/// What resampling to `to` changes, against the response at its own rate.
-fn fidelity(path: &str) {
-    let bytes = std::fs::read(path).expect("a WAV");
-    let ir = match Ir::from_wav("", &bytes) {
+/// What resampling changes, against the response at its own rate. The report
+/// never says which file it is of: it may be anyone's.
+fn fidelity(path: &Path) -> String {
+    let wav = read_file(path, &AtomicBool::new(false));
+    let ir = match wav.and_then(|(_, wav)| Ir::from_wav("", &wav)) {
         Ok(ir) => ir,
-        Err(error) => return println!("  {path}: {error}"),
+        Err(error) => return error,
     };
     let gain = |x: &[f32], rate: f64, hz: f64| {
         let w = std::f64::consts::TAU * hz / rate;
@@ -189,10 +194,9 @@ fn fidelity(path: &str) {
         });
         10. * f64::log10(re * re + im * im)
     };
-    let name = std::path::Path::new(path).file_name().unwrap().display();
     let level = gain(&ir.samples, f64::from(ir.rate), 1000.);
-    print!(
-        "  {name}: {} Hz, {:.0} ms, {level:.1} dB at 1 kHz;",
+    let mut out = format!(
+        "{} Hz, {:.0} ms, {level:.1} dB at 1 kHz;",
         ir.rate,
         1e3 * ir.samples.len() as f64 / f64::from(ir.rate)
     );
@@ -201,7 +205,7 @@ fn fidelity(path: &str) {
         if to == f64::from(ir.rate) {
             continue;
         }
-        print!(" to {to}:");
+        write!(out, " to {to}:").unwrap();
         for lead in [0, 2, 4, 8, 16] {
             let mut later = ir.clone();
             later.samples.splice(0..0, vec![0.; lead]);
@@ -214,26 +218,56 @@ fn fidelity(path: &str) {
                     })
                     .fold(0., f64::max)
             };
-            print!(
+            write!(
+                out,
                 " [{lead}] {:.2}/{:.2}",
                 worst(70., 6000.),
                 worst(6000., 12_000.)
-            );
+            )
+            .unwrap();
         }
-        print!(";");
+        out.push(';');
     }
-    println!();
+    out
 }
 
 fn main() {
-    let files: Vec<String> = std::env::args().skip(1).collect();
+    let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if files.is_empty() {
         convolution();
         bursts();
         amp();
         preparation();
     }
-    for path in &files {
-        fidelity(path);
+    for (i, path) in files.iter().enumerate() {
+        println!("  file {}: {}", i + 1, fidelity(path));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bench_output_is_anonymous() {
+        let name = format!("centish sentinel {}.wav", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let mut reports = vec![fidelity(&path)];
+        for (text, x) in [("48000 Hz, 0 ms", 0.5_f32), ("silent", 0.)] {
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
+            let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+            writer.write_sample(x).unwrap();
+            writer.finalize().unwrap();
+            reports.push(fidelity(&path));
+            assert!(reports[reports.len() - 1].contains(text), "{reports:?}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert!(reports[0].contains("could not be read"), "{reports:?}");
+        assert!(!reports.concat().contains("sentinel"), "{reports:?}");
     }
 }

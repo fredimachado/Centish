@@ -212,7 +212,7 @@ mod windows {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use soundor::prelude::*;
     use soundor::testing::TestController;
@@ -225,10 +225,10 @@ mod tests {
     static NEVER: AtomicBool = AtomicBool::new(false);
 
     /// A folder of this test's own, removed with all it holds.
-    struct Folder(PathBuf);
+    pub struct Folder(pub PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let folder = std::env::temp_dir().join(format!("{name} {}", std::process::id()));
             std::fs::create_dir(&folder).unwrap();
             Self(folder)
