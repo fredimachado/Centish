@@ -157,7 +157,7 @@ fn generated() -> Vec<Ir> {
             noise.collect(),
         ];
         for (j, shape) in shapes.into_iter().enumerate() {
-            let gain = [1., 2., 4.][(i + j) % 3];
+            let gain = [1.5, 3., 6.][(i + j) % 3];
             irs.push(Ir {
                 name: String::new(),
                 rate,
