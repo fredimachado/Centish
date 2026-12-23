@@ -33,8 +33,12 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 name = "centish"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "hound",
  "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "raw-window-handle",
  "rfd",
  "rustfft",
