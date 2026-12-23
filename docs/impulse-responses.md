@@ -69,6 +69,15 @@ With **Double** on and the sides linked, both voices play the very same response
 
 With **Double** off you hear the left side only. **CAB** off bypasses the cabinet on both sides, your own or the built-in one. **Bypass** plays your dry guitar. None of them unloads anything.
 
+## Processor time
+
+Loaded responses cost processor time mostly at high sample rates. We measured on one Windows PC, with buffers of 128 samples and **Double** on.
+
+- At 48 kHz, the difference could not be told from chance.
+- At 192 kHz, two 200 ms responses added 50 to 80 µs to each buffer of 667 µs.
+
+At 192 kHz with **Double** on and **Oversampling** at 8x, that PC was too slow even without a response, and so was Centish 0.11.0. At 4x it kept up with two responses. If you get clicks at 192 kHz with **Double** on, set **Oversampling** to 4x.
+
 ## Undo, Reset, presets and A/B
 
 Loading, a level change, **Built-in**, linking and unlinking are one **Undo** step each.
@@ -100,7 +109,7 @@ The strip writes these in small print under the name. With the sides unlinked, a
 | Message | What it means |
 | --- | --- |
 | Waiting for audio. | No sound has run through Centish with this response yet. Start your DAW's audio or press Play. In Centish Live, choose an audio interface. |
-| Waiting for the file… | The file window is open, or Centish is reading the file. |
+| Waiting for the file… | Centish is reading the file. In the VST3 and Centish Live it also shows while the file window is open. |
 | The built-in still plays. | The new response is not ready yet. |
 | The last one still plays. | The same, with your earlier response still playing. |
 | Fading in. | The crossfade to the new cabinet is running. |
