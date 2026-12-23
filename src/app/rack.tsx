@@ -1,10 +1,11 @@
-import { Button, Fader, Knob, SegmentedControl } from '@soundor/components';
+import { Button, Fader, Knob, SegmentedControl, Slider } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
 import { Image, Pressable, StyleSheet, Text, View, useParameter, useStateValue } from '@soundor/react';
 import type { IrSide } from 'soundor:native';
 import type { Parameter } from 'soundor:parameters';
 import { state } from 'soundor:state';
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { UiNode } from 'soundor:ui';
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { parameters as p, closeGestures } from './gestures';
 import * as ir from './ir';
 import rack from '../../assets/rack.svg';
@@ -136,15 +137,24 @@ export function Rack() {
   </View>;
 }
 
+/** Before the control in `node` takes a cancelled press for a release. */
+function cancelOnPointerCancel(node: UiNode | null) {
+  node?.addEventListener('pointercancel', ir.cancelTrim, true);
+  return () => node?.removeEventListener('pointercancel', ir.cancelTrim, true);
+}
+
 /** The prototype's plain controls for the impulse responses: no design yet. */
 function Responses() {
   const left = useStateValue(state.irLeft);
   const right = useStateValue(state.irRight);
   const linked = useStateValue(state.irLinked);
   const [side, setSide] = useState<IrSide>('left');
-  const notices = useSyncExternalStore(ir.subscribeNotices, ir.getNotices);
-  useEffect(ir.follow, []);
+  const notices = useSyncExternalStore(ir.subscribe, ir.getNotices);
+  // Its end comes before that of the controls in here, which would record a
+  // trim still being changed.
+  useLayoutEffect(ir.follow, []);
   const shown = linked ? 'left' : side;
+  const level = useSyncExternalStore(ir.subscribe, () => ir.getTrim(shown));
   const name = ir.irName(shown === 'left' ? left : right) ?? 'Built-in cabinet';
   // Of a side that was linked meanwhile, too.
   const notice = linked ? `${notices.left} ${notices.right}`.trim() : notices[side];
@@ -153,10 +163,18 @@ function Responses() {
       onPress={() => setSide(shown === 'left' ? 'right' : 'left')}>{shown === 'left' ? 'L' : 'R'}</Button>}
     <Text numberOfLines={notice ? 4 : 1} accessibilityLabel="Impulse response"
       style={[s.response, notice !== '' && s.notice]}>{notice || name}</Text>
-    <Button size="sm" accessibilityLabel="Load IR" onPress={() => void ir.load(shown)}>Load</Button>
-    <Button size="sm" accessibilityLabel="Use built-in cabinet" onPress={() => ir.clear(shown)}>Built-in</Button>
-    <Button size="sm" accessibilityLabel={linked ? 'Unlink cabinets' : 'Link cabinets'}
-      onPress={() => ir.link(!linked)}>{linked ? 'L=R' : 'L/R'}</Button>
+    <View style={s.actions}>
+      <View style={s.row}>
+        <Button size="sm" accessibilityLabel="Load IR" onPress={() => void ir.load(shown)}>Load</Button>
+        <Button size="sm" accessibilityLabel="Use built-in cabinet" onPress={() => ir.clear(shown)}>Built-in</Button>
+        <Button size="sm" accessibilityLabel={linked ? 'Unlink cabinets' : 'Link cabinets'}
+          onPress={() => ir.link(!linked)}>{linked ? 'L=R' : 'L/R'}</Button>
+      </View>
+      {level && <View ref={cancelOnPointerCancel}>
+        <Slider size="sm" parameter={level} accessibilityLabel="IR level"
+          styles={{ root: s.level, control: { flex: 1 } }} />
+      </View>}
+    </View>
   </View>;
 }
 
@@ -216,6 +234,8 @@ const s = StyleSheet.create({
   responses: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   response: { flex: 1, fontSize: 12, color: '#e1e0d9' },
   notice: { fontSize: 11 },
+  actions: { gap: 5 },
+  level: { flexDirection: 'row', alignItems: 'center' },
   cab: { width: 94, height: 46, flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 9 },
   bezel: { width: 36, height: 36, borderRadius: 18, borderWidth: 3, borderColor: '#090a0c', alignItems: 'center', justifyContent: 'center' },
   released: { backgroundColor: '#36393c', boxShadow: [{ offsetY: 2, blur: 4, color: '#000b' }, { inset: true, offsetY: 1, blur: 1, color: '#fff5' }] },

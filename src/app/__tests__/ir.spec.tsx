@@ -1,5 +1,5 @@
 import {
-  act, advanceTime, mockNative, render, screen, testHost, testParameters, testPresets, testState, userEvent,
+  act, advanceTime, fireEvent, mockNative, render, screen, testHost, testParameters, testPresets, testState, userEvent,
 } from '@soundor/testing-library/react';
 import { history } from 'soundor:history';
 import type { IrResult, IrSide } from 'soundor:native';
@@ -607,4 +607,324 @@ test('presets_and_compare_leave_cabinets_alone', async () => {
     await act(() => { while (history.canUndo()) history.undo(); });
     expect(session()).toEqual(cabinets);
   }
+});
+
+// The level: heard through previewIrTrim while it is changed, and written to the
+// state, which carries every sample each time, once at the end.
+
+type Said = [mask: number, left: number, right: number, trim: number];
+const withdrawn: Said = [0, 0, 0, 0];
+/** What the processing is told of the level, oldest first, and with every write of the cabinets in its place. */
+function listen() {
+  const log: (Said | 'write')[] = [];
+  const hear = (...said: Said) => { log.push(said); };
+  mockNative('previewIrTrim', hear);
+  const { irLeft, irRight, irLeftTrim, irRightTrim, irLinked, irStereo } = state;
+  for (const field of [irLeft, irRight, irLeftTrim, irRightTrim, irLinked, irStereo]) {
+    onTestFinished(field.subscribe(() => { log.push('write'); }));
+  }
+  return { hear, heard: () => log.splice(0) };
+}
+function clock() {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+}
+const level = () => screen.getByRole('adjustable', { name: 'IR level' });
+/** A drag of the control, 100 px long here, where nothing is laid out. The test ends it as it likes. */
+async function drag(...to: number[]) {
+  const node = level();
+  vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(
+    { x: 0, y: 0, width: 100, height: 20 } as ReturnType<typeof node.getBoundingClientRect>);
+  const at = (x: number) => ({ pointerId: 1, button: 0, pageX: x, pageY: 10, clientX: x, clientY: 10 });
+  const move = (x: number) => act(() => { fireEvent.pointerMove(node, at(x)); });
+  await act(() => { node.focus(); fireEvent.pointerDown(node, at(to[0]!)); });
+  for (const x of to.slice(1)) await move(x);
+  return {
+    node, move,
+    release: (x = to.at(-1)!) => act(() => { fireEvent.pointerUp(node, at(x)); }),
+    cancel: () => act(() => { fireEvent.pointerCancel(node, at(to.at(-1)!)); }),
+  };
+}
+
+test('preview_writes_once_at_the_end', async () => {
+  clock();
+  await render(<App />);
+  const { heard } = listen();
+  for (const [before, mask, side, field] of [
+    [linked(a, 10), [3, 11, 11], 'left', 'irLeftTrim'],
+    [apart(a, 10, b, 20), [1, 11, 12], 'left', 'irLeftTrim'],
+    [apart(a, 10, b, 20), [2, 11, 12], 'right', 'irRightTrim'],
+    [pair(a, b, 10), [3, 11, 12], 'left', 'irLeftTrim'],
+    [pair(a, b, 10), [3, 11, 12], 'right', 'irLeftTrim'],
+    // What is left of a pair has the trim it had.
+    [pair([], b, 10), [2, 0, 12], 'right', 'irLeftTrim'],
+  ] as const) {
+    await restore(before);
+    heard();
+    const control = ir.getTrim(side)!;
+    await act(() => { control.beginGesture({ history: true }); });
+    expect(heard()).toEqual([]);
+    const moves = Array.from({ length: 60 }, (_, i) => -100 - 3 * i);
+    for (const trim of moves) {
+      await act(() => { control.set(trim / 10); });
+      expect(control.get()).toBe(trim / 10);
+    }
+    expect(heard()).toEqual(moves.map(trim => [...mask, trim]));
+    expect(session()).toEqual(before);
+    expect(steps()).toEqual([]);
+
+    await act(() => { control.endGesture(); });
+    // Written before the preview goes: nothing in between is heard.
+    expect(heard()).toEqual(['write', withdrawn]);
+    expect(session()).toEqual({ ...before, [field]: -277 });
+    expect(steps()).toEqual(['Change IR level']);
+    await act(() => { history.undo(); });
+    expect(session()).toEqual(before);
+    await advanceTime(1000);
+    expect(heard()).toEqual(['write', 'write', 'write']);
+  }
+});
+
+test('the level is one plain control for what is shown', async () => {
+  clock();
+  await render(<App />);
+  const user = userEvent.setup();
+  expect(screen.queryByRole('adjustable', { name: 'IR level' })).toBeNull();
+  await restore(apart(a, -35, b, 20));
+  expect(level().accessibility.value).toMatchObject({ min: -36, max: 12, now: -3.5, text: '-3.5 dB' });
+  await user.click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+  expect(level().accessibility.value?.text).toBe('2.0 dB');
+  await restore(apart(a, -35, [], 0));
+  expect(screen.queryByRole('adjustable', { name: 'IR level' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Cabinet side: right' }));
+
+  // By the mouse, over its whole length and past its ends.
+  const { release } = await drag(50, 25, -50);
+  expect(level().accessibility.value?.text).toBe('-36.0 dB');
+  await release();
+  expect(state.irLeftTrim.get()).toBe(-360);
+  await (await drag(50, 150)).release();
+  expect(state.irLeftTrim.get()).toBe(120);
+  expect(steps()).toEqual(['Change IR level', 'Change IR level']);
+});
+
+test('renewal_extends_only_a_live_gesture', async () => {
+  clock();
+  await render(<App />);
+  const { heard } = listen();
+  await restore(linked(a, 10));
+  heard();
+  const intervals: (() => void)[] = [];
+  const setInterval_ = globalThis.setInterval;
+  const spy = vi.spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void, every: number) => {
+    intervals.push(tick);
+    return setInterval_(tick, every);
+  }) as typeof setInterval);
+  onTestFinished(() => { spy.mockRestore(); });
+
+  let control = ir.getTrim('left')!;
+  await act(() => { control.beginGesture(); });
+  // Held without a move, there is nothing to hear.
+  await advanceTime(1000);
+  expect(heard()).toEqual([]);
+  await act(() => { control.set(-5); });
+  await advanceTime(50);
+  await act(() => { control.set(-6); });
+  expect(heard()).toEqual([[3, 11, 11, -50], [3, 11, 11, -60]]);
+  // Its latest value, well within the 300 ms the processing gives it.
+  await advanceTime(1000);
+  expect(heard()).toEqual(Array.from({ length: 10 }, () => [3, 11, 11, -60]));
+  await act(() => { control.endGesture(); });
+  heard();
+  await advanceTime(1000);
+  expect(heard()).toEqual([]);
+
+  // A tick of the old gesture that was already due says nothing in the next one.
+  control = ir.getTrim('left')!;
+  await act(() => { control.beginGesture(); control.set(3); });
+  heard();
+  expect(intervals).toHaveLength(2);
+  await act(() => { intervals[0]!(); });
+  expect(heard()).toEqual([]);
+  await act(() => { intervals[1]!(); });
+  expect(heard()).toEqual([[3, 11, 11, 30]]);
+  await act(() => { control.endGesture(); });
+});
+
+test('preview_withdraws_on_every_exit', async () => {
+  clock();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => { warn.mockRestore(); });
+  let editor = await render(<App />);
+  const user = userEvent.setup();
+  const { hear, heard } = listen();
+  // What ends the drag of a trim from 10, then the trims and responses that stay, and the undo steps.
+  type Drag = Awaited<ReturnType<typeof drag>>;
+  const saved = 'Change IR level';
+  const rows: [string, (drag: Drag, trim: number) => unknown, (trim: number) => Session, string[]][] = [
+    ['release', held => held.release(), trim => linked(a, trim), [saved]],
+    ['blur', held => act(() => { held.node.blur(); }), trim => linked(a, trim), [saved]],
+    ['back where it was', async held => {
+      await act(() => { ir.getTrim('left')!.set(1); });
+      await held.release();
+    }, () => linked(a, 10), []],
+    ['Escape', () => user.keyboard('{Escape}'), () => linked(a, 10), []],
+    ['pointer cancel', held => held.cancel(), () => linked(a, 10), []],
+    ['undo', () => user.keyboard('{Control>}z{/Control}'), () => linked(a, 10), []],
+    ['the Undo button', () => user.click(screen.getByRole('button', { name: 'Undo' })),
+      () => linked(a, 10), []],
+    ['redo', () => user.keyboard('{Control>}y{/Control}'), trim => linked(a, trim), [saved]],
+    ['clear', () => act(() => ir.clear('left')), () => none, ['Use built-in cabinet', saved]],
+    ['unlink', () => act(() => ir.link(false)), trim => apart(a, trim, a, trim), ['Unlink cabinets', saved]],
+    ['Reset', () => act(reset), () => none, ['Reset amp', saved]],
+    ['restore', () => restore(linked(b, 20)), () => linked(b, 20), []],
+    ['a restore of the same', () => restore(linked(a, 10)), () => linked(a, 10), []],
+    ['replacement', () => act(() => { state.irLeft.set(c); }), () => linked(c, 10), []],
+    ['a failed call', async held => {
+      mockNative('previewIrTrim', () => { throw new Error('gone'); });
+      await held.move(7);
+      mockNative('previewIrTrim', hear);
+    }, () => linked(a, 10), []],
+    ['unmount', () => editor.unmount(), () => linked(a, 10), []],
+  ];
+  const timers = vi.getTimerCount();
+  for (const [name, exit, after, undo] of rows) {
+    await restore(linked(a, 10));
+    const held = await drag(50, 30);
+    const trim = Math.round(ir.getTrim('left')!.get() * 10);
+    expect(trim, name).not.toBe(10);
+    expect(heard().at(-1), name).toEqual([3, 11, 11, trim]);
+    await exit(held, trim);
+    expect(session(), name).toEqual(after(trim));
+    if (name !== 'a failed call') {
+      expect(heard().filter(said => said !== 'write').at(-1), name).toEqual(withdrawn);
+    }
+    // Nothing goes on, whatever the mouse still does.
+    heard();
+    await held.move(20);
+    await held.release();
+    await advanceTime(1000);
+    expect(heard(), name).toEqual([]);
+    expect(vi.getTimerCount(), name).toBe(timers);
+    expect(session(), name).toEqual(after(trim));
+    expect(steps(), name).toEqual(undo);
+    if (name === 'unmount') editor = await render(<App />);
+  }
+
+  // A file that lands ends the drag's step first, and so is dropped.
+  await restore(linked(a, 10));
+  const request = await ask();
+  const held = await drag(20, 10);
+  const trim = Math.round(ir.getTrim('left')!.get() * 10);
+  await request.answer(mono(c, 30));
+  expect(session()).toEqual(linked(a, trim));
+  expect(line()).toBe(changed);
+  expect(heard().at(-1)).toEqual(withdrawn);
+  await held.release();
+});
+
+test('wheel_and_arrows_share_gesture_order', async () => {
+  clock();
+  await render(<App />);
+  const user = userEvent.setup();
+  const { heard } = listen();
+  const writes = () => heard().filter(said => said === 'write').length;
+  const wheel = () => user.wheel(level(), { deltaY: -1 });
+  const arrow = async () => { level().focus(); await user.keyboard('{ArrowUp}'); };
+  for (const turn of [wheel, arrow]) {
+    await restore(linked(a, 10));
+    heard();
+    // Turned on and on, it is one step, and written 250 ms after the last tick.
+    for (let i = 0; i < 5; i++) {
+      await turn();
+      await advanceTime(200);
+    }
+    expect(session()).toEqual(linked(a, 10));
+    expect(writes()).toBe(0);
+    await advanceTime(60);
+    expect(writes()).toBe(1);
+    const once = session();
+    expect(once.irLeftTrim).toBeGreaterThan(10);
+    expect(steps()).toEqual(['Change IR level']);
+
+    // The next is a step of its own.
+    await turn();
+    await advanceTime(300);
+    expect(steps()).toEqual(['Change IR level', 'Change IR level']);
+    await act(() => { history.undo(); });
+    expect(session()).toEqual(once);
+
+    // Undo is there for the first step ever, though History has yet to hear of it.
+    for (const undo of [
+      () => user.click(screen.getByRole('button', { name: 'Undo' })),
+      () => user.keyboard('{Control>}z{/Control}'),
+    ]) {
+      await restore(linked(a, 10));
+      expect(screen.getByRole('button', { name: 'Undo' }).accessibility.state?.disabled).toBe(true);
+      await turn();
+      expect(history.canUndo()).toBe(false);
+      expect(screen.getByRole('button', { name: 'Undo' }).accessibility.state?.disabled).not.toBe(true);
+      await undo();
+      expect(session()).toEqual(linked(a, 10));
+      expect(history.redoLabel()).toBe('Change IR level');
+      await advanceTime(300);
+      expect(session()).toEqual(linked(a, 10));
+      expect(steps()).toEqual([]);
+      expect(history.canRedo()).toBe(true);
+    }
+
+    // Another action comes after it, and leaves it alone.
+    for (const [label, before, press] of [
+      ['Use built-in cabinet', apart(a, 10, b, 20), 'Use built-in cabinet'],
+      ['Link cabinets', apart(a, 10, b, 20), 'Link cabinets'],
+      ['Unlink cabinets', linked(a, 10), 'Unlink cabinets'],
+      ['Reset amp', linked(a, 10), 'Reset'],
+      [expect.stringMatching(/^Load /) as string, linked(a, 10), 'Next preset'],
+    ] as const) {
+      await restore(before);
+      await turn();
+      await user.click(screen.getByRole('button', { name: press, exact: true }));
+      const after = session();
+      await advanceTime(300);
+      expect(session()).toEqual(after);
+      expect(steps()).toEqual([label, 'Change IR level']);
+      await act(() => { history.undo(); });
+      expect(session().irLeftTrim).toBeGreaterThan(10);
+      expect({ ...session(), irLeftTrim: 10 }).toEqual(before);
+    }
+
+    // A file asked for right after it still lands: the level was there first.
+    await restore(linked(a, 10));
+    await turn();
+    const request = await ask();
+    await advanceTime(300);
+    await request.answer(mono(c, 30));
+    expect(session()).toEqual(linked(c, 30));
+    expect(steps()).toEqual(['Load IR', 'Change IR level']);
+  }
+
+  // The one side's level is kept when the other's response goes.
+  await restore(apart(a, 10, b, 20));
+  await user.click(screen.getByRole('button', { name: 'Cabinet side: left' }));
+  await wheel();
+  await act(() => ir.clear('left'));
+  expect(session()).toMatchObject({ irLeft: [], irRight: b });
+  expect(state.irRightTrim.get()).toBeGreaterThan(20);
+});
+
+test('trim_does_not_rebuild_kernels', async () => {
+  clock();
+  await render(<App />);
+  await restore(linked(a, 10));
+  await settle();
+  told();
+  const control = ir.getTrim('left')!;
+  await act(() => { control.beginGesture(); control.set(-5); });
+  await advanceTime(500);
+  await act(() => { control.endGesture(); });
+  await settle();
+  expect(state.irLeftTrim.get()).toBe(-50);
+  await act(() => { history.undo(); });
+  await settle();
+  expect(told()).toEqual([]);
 });

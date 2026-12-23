@@ -1,8 +1,9 @@
+import { parsers, type RangeParameter } from '@soundor/components';
 import { history } from 'soundor:history';
 import { environment, getHostState, subscribeHostState } from 'soundor:host';
-import { chooseIr, loadIr, syncIrs, type IrResult, type IrSide } from 'soundor:native';
+import { chooseIr, loadIr, previewIrTrim, syncIrs, type IrResult, type IrSide } from 'soundor:native';
 import { state } from 'soundor:state';
-import { closeGestures } from './gestures';
+import { closeGestures, track } from './gestures';
 
 // The cabinets the state holds, what the player does with them, and how each
 // runtime asks for a file. Every action is one History step and writes all six
@@ -24,6 +25,9 @@ type Cabinets =
 const builtIn: Cabinet = { kind: 'builtIn' };
 
 const MAX_NAME = 120;
+/** The trims there are, in tenths of a dB: the processing plays any other as 0. */
+const MIN_TRIM = -360;
+const MAX_TRIM = 120;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 /**
@@ -52,8 +56,7 @@ export function irName(words: readonly number[]): string | null {
 
 function cabinet(words: readonly number[], trim: number): Cabinet {
   const response = readResponse(words);
-  // The processing plays a trim out of its range as 0, too.
-  return response ? { kind: 'response', response, trim: trim >= -360 && trim <= 120 ? trim : 0 } : builtIn;
+  return response ? { kind: 'response', response, trim: trim >= MIN_TRIM && trim <= MAX_TRIM ? trim : 0 } : builtIn;
 }
 
 /** What the state's fields amount to, in any combination an older or damaged session has. */
@@ -107,14 +110,16 @@ type Notices = Readonly<Record<IrSide, string>>;
 const silence: Notices = { left: '', right: '' };
 let notices = silence;
 const readers = new Set<() => void>();
+const wakeReaders = () => readers.forEach(reader => reader());
 
 function tell(next: Partial<Notices>) {
   notices = { ...notices, ...next };
-  readers.forEach(reader => reader());
+  wakeReaders();
 }
 
 export const getNotices = () => notices;
-export function subscribeNotices(reader: () => void) {
+/** Tells of what is here and not in the state: the notices and a trim being changed. */
+export function subscribe(reader: () => void) {
   readers.add(reader);
   return () => { readers.delete(reader); };
 }
@@ -163,6 +168,7 @@ function reconcile() {
   const now = look();
   if (now.every((value, i) => same(value, seen[i]))) return;
   seen = now;
+  cancelTrim();
   invalidateLoad();
   tell(silence);
 }
@@ -172,14 +178,159 @@ const owns = (owner: Owner) => {
   return loading.kind !== 'idle' && loading.owner === owner;
 };
 
-function commit(label: string, value: Cabinets) {
-  closeGestures(() => {
-    // Before the fields' subscribers hear of it.
-    invalidateLoad();
-    history.transaction(label, () => writeCabinets(value));
-    seen = look();
-  });
+/** One step of the player's: whatever `write` changes of the cabinets. */
+function record(label: string, write: () => void) {
+  // Before the fields' subscribers hear of it.
+  invalidateLoad();
+  history.transaction(label, write);
+  seen = look();
 }
+
+/** `value` makes them of what is there once every open gesture is recorded, a trim's too. */
+const commit = (label: string, value: () => Cabinets) =>
+  closeGestures(() => {
+    const next = value();
+    record(label, () => writeCabinets(next));
+  });
+
+// A trim being changed is heard through previewIrTrim alone: the state, which
+// carries every sample of the responses each time, is written once, at the end.
+
+type TrimGesture =
+  | { kind: 'idle' }
+  /** Trims in tenths of a dB, and the cabinets as they were when it began. */
+  | { kind: 'editing'; side: IrSide; initial: number; current: number; cabinets: Cabinets };
+type TrimEdit = Extract<TrimGesture, { kind: 'editing' }>;
+
+const resting: TrimGesture = { kind: 'idle' };
+let trimming: TrimGesture = resting;
+/** Milliseconds between two calls that keep a preview up: the processing drops it after 300 ms of audio. */
+const RENEWAL = 100;
+/** Set from the first move of a gesture to its end. */
+let renewal: ReturnType<typeof setInterval> | undefined;
+
+/** Whether a trim is not what the state says, which History does not know of yet. */
+export const trimChanged = () => trimming.kind === 'editing' && trimming.current !== trimming.initial;
+
+function preview({ side, current, cabinets }: TrimEdit) {
+  const { left, right } = sides(cabinets);
+  const id = (cabinet: Cabinet) => cabinet.kind === 'response' ? cabinet.response.id : 0;
+  const mask = cabinets.kind !== 'independent' ? 3 : side === 'left' ? 1 : 2;
+  try {
+    previewIrTrim(mask, id(left), id(right), current);
+  } catch (error) {
+    console.warn('Centish: a level could not be previewed', error);
+    cancelTrim();
+  }
+}
+
+/** Ends the gesture without a word to the processing. Returns whether that has a preview to end. */
+function leaveTrim(): boolean {
+  const previewed = renewal !== undefined;
+  clearInterval(renewal);
+  renewal = undefined;
+  trimming = resting;
+  // The control may still be held: its next gesture is one with another parameter.
+  trims = { left: trimOf('left'), right: trimOf('right') };
+  return previewed;
+}
+
+function withdraw() {
+  try {
+    previewIrTrim(0, 0, 0, 0);
+  } catch (error) {
+    // It ends by itself.
+    console.warn('Centish: a level preview could not be ended', error);
+  }
+}
+
+function beginTrim(side: IrSide): void {
+  finishTrim();
+  const cabinets = readCabinets();
+  const target = sides(cabinets)[side];
+  if (target.kind === 'builtIn') return;
+  trimming = { kind: 'editing', side, initial: target.trim, current: target.trim, cabinets };
+}
+
+function moveTrim(tenths: number): void {
+  // The cabinets may have changed without a word to anyone here yet.
+  reconcile();
+  if (trimming.kind === 'idle') return;
+  const mine = trimming;
+  mine.current = tenths;
+  renewal ??= setInterval(() => {
+    reconcile();
+    if (trimming === mine) preview(mine);
+  }, RENEWAL);
+  preview(mine);
+  wakeReaders();
+}
+
+/** Records the trim as one step, if it is another. */
+function finishTrim(): void {
+  reconcile();
+  if (trimming.kind === 'idle') return;
+  const { side, initial, current, cabinets } = trimming;
+  const previewed = leaveTrim();
+  try {
+    if (current !== initial) {
+      // Of what is left of a stereo pair, the left field is the right side's, too.
+      const own = side === 'right' && cabinets.kind === 'independent' && !state.irStereo.get();
+      record('Change IR level', () => (own ? state.irRightTrim : state.irLeftTrim).set(current));
+      say({ side, linked: cabinets.kind !== 'independent' }, '');
+    }
+  } finally {
+    // The processing has the new trim by now.
+    if (previewed) withdraw();
+    wakeReaders();
+  }
+}
+
+/** Back to the trim the state holds. */
+export function cancelTrim(): void {
+  if (trimming.kind === 'idle') return;
+  if (leaveTrim()) withdraw();
+  wakeReaders();
+}
+
+/**
+ * A side's trim in dB, as a control takes it. It is good for one gesture: when
+ * that is over, whoever ended it, there is another one (`trims`), and a control
+ * still held to this one, as by a drag that Undo ended, moves nothing.
+ */
+function trimOf(side: IrSide): RangeParameter {
+  const min = MIN_TRIM / 10;
+  const max = MAX_TRIM / 10;
+  const get = () => {
+    if (trimming.kind === 'editing' && trimming.side === side) return trimming.current / 10;
+    const cabinet = sides(readCabinets())[side];
+    return cabinet.kind === 'response' ? cabinet.trim / 10 : 0;
+  };
+  const parameter: RangeParameter = track({
+    // 0 is the response as it was recorded.
+    info: { label: 'Level', min, max, step: 0.1, default: 0 },
+    get,
+    subscribe(listener) {
+      const tell = () => listener(get());
+      const stops = [state.irLeftTrim, state.irRightTrim].map(field => field.subscribe(tell));
+      stops.push(subscribe(tell));
+      return () => stops.forEach(stop => stop());
+    },
+    beginGesture() { if (trims[side] === parameter) beginTrim(side); },
+    set(value) { if (trims[side] === parameter) moveTrim(Math.round(value * 10)); },
+    endGesture() { if (trims[side] === parameter) finishTrim(); },
+    toNormalized: (value = get()) => (value - min) / (max - min),
+    fromNormalized: value => Math.round((min + value * (max - min)) * 10) / 10,
+    // As the plugin's own parameters say it.
+    format: (value = get()) => `${value.toFixed(1)} dB`,
+    parse: parsers.number,
+  });
+  return parameter;
+}
+let trims: Readonly<Record<IrSide, RangeParameter>> = { left: trimOf('left'), right: trimOf('right') };
+
+/** What sets the level of the response on `side`, or null for the built-in cabinet, which has none. */
+export const getTrim = (side: IrSide) => sides(readCabinets())[side].kind === 'response' ? trims[side] : null;
 
 /** What a browser has and the plugin's runtime does not. */
 interface Page {
@@ -263,7 +414,7 @@ function accept(owner: Owner, result: IrResult): void {
         discard(owner, result);
         return;
       }
-      commit('Load IR', withFile(owner, result));
+      commit('Load IR', () => withFile(owner, result));
       say(owner, remarks(owner, result));
     });
   }
@@ -276,6 +427,8 @@ function accept(owner: Owner, result: IrResult): void {
  */
 export async function load(side: IrSide): Promise<void> {
   reconcile();
+  // A trim the wheel has just changed is no change since this request.
+  finishTrim();
   const owner: Owner = { side, linked: state.irLinked.get() };
   latest = owner;
   unanswered.add(owner);
@@ -292,16 +445,15 @@ export async function load(side: IrSide): Promise<void> {
 
 export function clear(side: IrSide): void {
   const owner: Owner = { side, linked: state.irLinked.get() };
-  commit('Use built-in cabinet', replace(side, builtIn));
+  commit('Use built-in cabinet', () => replace(side, builtIn));
   say(owner, '');
 }
 
 /** Both sides keep what the left one plays. */
 export function link(linked: boolean): void {
-  const value = readCabinets();
-  const { left } = sides(value);
-  if (linked) commit('Link cabinets', { kind: 'linked', left });
-  else if (value.kind === 'linked') commit('Unlink cabinets', { kind: 'independent', left, right: left });
+  const left = () => sides(readCabinets()).left;
+  if (linked) commit('Link cabinets', () => ({ kind: 'linked', left: left() }));
+  else if (state.irLinked.get()) commit('Unlink cabinets', () => ({ kind: 'independent', left: left(), right: left() }));
   tell(silence);
 }
 
@@ -350,6 +502,7 @@ export function follow(): () => void {
   sync();
   return () => {
     following = false;
+    cancelTrim();
     invalidateLoad();
     unanswered.clear();
     notices = silence;
