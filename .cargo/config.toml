@@ -1,0 +1,6 @@
+# LLVM's SLP vectorizer packs what the valves' circuit has just written singly,
+# and the processor seems to wait for each such read: about a quarter of the
+# amp's time on a fast core, with the same sound. The loop vectorizer stays on
+# for the convolver. Measured on x86-64 only. A RUSTFLAGS variable replaces this.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "no-vectorize-slp"]
