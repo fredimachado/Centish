@@ -71,12 +71,16 @@ With **Double** off you hear the left side only. **CAB** off bypasses the cabine
 
 ## Processor time
 
-Loaded responses cost processor time mostly at high sample rates. We measured on one Windows PC, with buffers of 128 samples and **Double** on.
+Loaded responses cost processor time mostly at high sample rates. We measured on one Windows PC whose processor has fast and slow cores, with buffers of 128 samples and **Double** on. At 192 kHz a buffer has to be ready in 667 µs. These are median times:
 
-- At 48 kHz, the difference could not be told from chance.
-- At 192 kHz, two 200 ms responses added 50 to 80 µs to each buffer of 667 µs.
+| Core | 8x, built-in cabinet | 8x, two 200 ms responses | 4x, two 200 ms responses |
+| --- | --- | --- | --- |
+| Fast | 364 µs | 393 µs | 230 µs |
+| Slow | 707 µs | 790 µs | 453 µs |
 
-At 192 kHz with **Double** on and **Oversampling** at 8x, that PC was too slow even without a response, and so was Centish 0.11.0. At 4x it kept up with two responses. If you get clicks at 192 kHz with **Double** on, set **Oversampling** to 4x.
+At 8x, a slow core is too slow even without a response. A fast core has time to spare, and so do both at 4x, though now and then a buffer still came late on that PC. Your DAW and system choose the core. If you get clicks at 192 kHz with **Double** on, set **Oversampling** to 4x.
+
+At 48 kHz a buffer has 2,667 µs, and two responses added 12 to 23 µs.
 
 ## Undo, Reset, presets and A/B
 
