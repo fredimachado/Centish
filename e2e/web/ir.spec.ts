@@ -26,6 +26,18 @@ test.beforeEach(async ({ page, browserName }) => {
   });
 });
 
+/** Serves the page's scripts with these changes. Before it is opened. */
+const rewrite = (page: Page, changes: readonly (readonly [RegExp, string])[]) => page.route('**/*.js', async route => {
+  const response = await route.fetch();
+  const body = changes.reduce((text, [from, to]) => text.replace(from, to), await response.text());
+  await route.fulfill({ response, body });
+});
+/** For the system's own font, one as wide as many a Linux has: this one of Windows and macOS, or that one itself. */
+const wideFont = [/system-ui(?=,)/g, 'Verdana, DejaVu Sans'] as const;
+const systemFonts = [['', []], [' with a wide system font', [wideFont]]] as const;
+const title = (page: Page) => page.getByText('STUDIO PREAMP', { exact: true });
+const setInWideFont = (page: Page) => expect(title(page)).toHaveCSS('font-family', /^Verdana/);
+
 const load = (page: Page) => page.getByRole('button', { name: 'Load IR', exact: true });
 /** The strip's file inputs in the document: the page has others of its own. */
 const inputs = (page: Page) => page.locator('input[type=file][accept=".wav,audio/wav"]');
@@ -474,16 +486,13 @@ test('a level is heard while it moves, and not after', async ({ page, browserNam
 });
 
 // What a file dialog answers with, no browser does: the strip takes these for its own words of a file it cannot read.
-test('strip_fits_supported_sizes', async ({ page, browserName }) => {
+for (const [system, changes] of systemFonts) test(`strip_fits_supported_sizes${system}`, async ({ page, browserName }) => {
   test.setTimeout(90_000);
   needsWebAudio(browserName);
   await listen(page);
-  await page.route('**/*.js', async route => {
-    const response = await route.fetch();
-    const own = /(["'`])The file could not be loaded\.\1/g;
-    await route.fulfill({ response, body: (await response.text()).replace(own, 'globalThis.answer') });
-  });
+  await rewrite(page, [[/(["'`])The file could not be loaded\.\1/g, 'globalThis.answer'], ...changes]);
   await page.goto('./');
+  if (changes.length) await setInWideFont(page);
   const name = 'Größter Lautsprecher 4x12 30 cm off axis '.repeat(3).slice(0, 110);
   const click = Float32Array.of(0.5, 0.2);
   await choose(page, `${name}.wav`, wav(48_000, click, click));
@@ -525,4 +534,64 @@ test('strip_fits_supported_sizes', async ({ page, browserName }) => {
       }), `${width}: ${answer}`).toEqual({ above: true, below: true, beside: true, first: true });
     }
   }
+});
+
+/** The name in the strip as it is drawn: its letters, and whether they are all in the room there is for them. */
+const drawn = (page: Page, name: string) => page.getByLabel(`cabinet: ${name}`).or(page.getByLabel(`cabinets: ${name}`))
+  .evaluate(node => {
+    const letters = document.createRange();
+    letters.selectNodeContents(node);
+    const room = node.closest('.sd-node')!.parentElement!.getBoundingClientRect();
+    return { text: node.textContent, fits: letters.getBoundingClientRect().right <= room.right + 1 };
+  });
+
+for (const [system, changes] of systemFonts) test(`an ordinary name is there whole, and a long one to its end${system}`, async ({ page }) => {
+  await rewrite(page, changes);
+  // At this size of the page, the editor has its own of 1200.
+  await page.goto('./');
+  if (changes.length) await setInWideFont(page);
+  const names = [
+    ['4x12 V30 SM57 edge', /^4x12 V30 SM57 edge$/],
+    // Letters the bundled font does not have.
+    ['キャビネット'.repeat(6), /^キャビネ.*….*ネット$/],
+  ] as const;
+  for (const [name, wanted] of names) {
+    await choose(page, `${name}.wav`, wav(48_000, click));
+    for (const linked of ['true', 'false']) {
+      await expect(cabinetLink(page)).toHaveAttribute('aria-pressed', linked);
+      await expect(slider(page)).toBeVisible();
+      await expect.poll(() => drawn(page, name), linked).toEqual({ text: expect.stringMatching(wanted) as unknown, fits: true });
+      await cabinetLink(page).click();
+    }
+  }
+});
+
+test('a name is measured in the font it is drawn in, however late that comes', async ({ page }) => {
+  await rewrite(page, [wideFont]);
+  await page.goto('./');
+  const name = 'Größter Lautsprecher 4x12 30 cm off axis '.repeat(3).slice(0, 110);
+  await choose(page, `${name}.wav`, wav(48_000, click));
+  await stored(page, saved => saved.irLeft?.length);
+  await expect.poll(() => drawn(page, name)).toEqual({ text: expect.stringContaining('…') as unknown, fits: true });
+  const prompt = await drawn(page, name);
+
+  let arrive!: () => void;
+  const late = new Promise<void>(resolve => { arrive = resolve; });
+  await page.route('**/*.ttf', async route => { await late; await route.continue(); });
+  const asked = page.waitForRequest('**/*.ttf');
+  await page.reload();
+  await asked;
+  // A strip that did not wait for it would be drawn and measured by then.
+  await page.evaluate(async () => { for (let frame = 0; frame < 30; frame++) await new Promise(requestAnimationFrame); });
+  arrive();
+  await expect(title(page)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => drawn(page, name)).toEqual(prompt);
+
+  // Without it, the strip is there all the same, and measures in what it has.
+  await page.unroute('**/*.ttf');
+  await page.route('**/*.ttf', route => route.abort());
+  await page.reload();
+  await expect(title(page)).toBeVisible();
+  await expect.poll(() => drawn(page, name)).toEqual({ text: expect.stringContaining('…') as unknown, fits: true });
 });

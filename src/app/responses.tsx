@@ -1,5 +1,5 @@
 import { Button, SegmentedControl, Slider, Toggle } from '@soundor/components';
-import { ThemeProvider, useTheme } from '@soundor/components/theme';
+import { defaultTheme, ThemeProvider, useTheme } from '@soundor/components/theme';
 import { StyleSheet, Text, View, useParameter, useStateValue } from '@soundor/react';
 import {
   useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject,
@@ -201,17 +201,20 @@ export function Responses() {
   </View>;
 }
 
+/** What has to fit is in the bundled font: a system's own may be far wider than that of Windows, as on Linux. */
+const fontFamily = defaultTheme.font.sans;
+
 const s = StyleSheet.create({
   responses: { flex: 1, height: 65, marginHorizontal: -6, flexDirection: 'row', alignItems: 'center', gap: 10 },
   texts: { flex: 1 },
   first: { height: 20, flexDirection: 'row', alignItems: 'center', gap: 8 },
   sides: { padding: 1 },
   side: { height: 16, minWidth: 23, paddingHorizontal: 0 },
-  both: { fontSize: 11, fontWeight: 'bold', letterSpacing: 0.4, color: '#b1b8bc' },
+  both: { fontFamily, fontSize: 11, fontWeight: 'bold', letterSpacing: 0.4, color: '#b1b8bc' },
   nameBox: { flex: 1, alignItems: 'flex-start', overflow: 'hidden' },
-  name: { fontSize: 13, lineHeight: 18, fontWeight: 'bold', color: '#fffdf5' },
+  name: { fontFamily, fontSize: 13, lineHeight: 18, fontWeight: 'bold', color: '#fffdf5' },
   rulerBox: { position: 'absolute', width: 10000, alignItems: 'flex-start', opacity: 0 },
-  status: { marginTop: 2, fontSize: 11, lineHeight: 13, color: '#b1b8bc' },
+  status: { marginTop: 2, fontFamily, fontSize: 11, lineHeight: 13, color: '#b1b8bc' },
   // Four lines of it fit, where the ordinary size has room for three.
   small: { marginTop: 0, fontSize: 10, lineHeight: 11 },
   about: { color: '#e1e0d9' },
