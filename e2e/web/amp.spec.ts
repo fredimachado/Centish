@@ -856,7 +856,7 @@ const setupIds = ['input', 'gate', 'output', 'cab', 'double', 'spread', 'oversam
 function checkedWebDocument(value: unknown, store: WebStore): WebDocument {
   readSnapshot(JSON.stringify(value));
   if (!record(value) || value.version !== 1 || value.kind !== (store === 'presets' ? 'preset' : 'project')
-    || (value.schema !== 3 && value.schema !== 4) || !record(value.parameters) || !record(value.state)
+    || (value.schema !== 3 && value.schema !== 5) || !record(value.parameters) || !record(value.state)
     || !record(value.plugin) || value.plugin.id !== 'local.fredi.centish'
     || typeof value.plugin.version !== 'string' || value.plugin.version === '') {
     throw new Error('Invalid web fixture envelope, kind or plugin');
@@ -867,7 +867,7 @@ function checkedWebDocument(value: unknown, store: WebStore): WebDocument {
   if (compareSide !== undefined && compareSide !== 'a' && compareSide !== 'b') throw new Error('Invalid comparison side');
   if (compareOther !== undefined && compareOther !== null && !record(compareOther)) throw new Error('Invalid hidden setup');
   for (const [left, right] of inputPairs) {
-    if (!Object.hasOwn(parameters, left) || (schema === 4 && !Object.hasOwn(parameters, right))) {
+    if (!Object.hasOwn(parameters, left) || (schema === 5 && !Object.hasOwn(parameters, right))) {
       throw new Error(`Missing Input source ${left}`);
     }
   }
@@ -954,7 +954,7 @@ async function writeWebDocument(page: Page, store: WebStore, key: string, docume
 
 function schema3Document(current: WebDocument): WebDocument {
   checkedWebDocument(current, current.kind === 'preset' ? 'presets' : 'storage');
-  if (current.schema !== 4) throw new Error('Expected an actual current save');
+  if (current.schema !== 5) throw new Error('Expected an actual current save');
   if (current.kind === 'project' && !record(current.state.compareOther)) throw new Error('Missing historical hidden setup');
   const older = structuredClone(current);
   older.schema = 3;
@@ -1021,7 +1021,7 @@ async function saveWebPreset(page: Page, name: string) {
   await page.keyboard.press('Enter');
   await expect(dialog).toBeHidden();
   await expect(presetMenu(page, name)).toBeVisible();
-  const project = await committedProject(page, { schema: 4, preset: { source: 'user', name } });
+  const project = await committedProject(page, { schema: 5, preset: { source: 'user', name } });
   if (!record(project.preset) || typeof project.preset.id !== 'string') throw new Error('Missing saved preset ID');
   const key = project.preset.id;
   return { key, document: await readWebDocument(page, 'presets', key) };
@@ -1073,13 +1073,13 @@ test('the built web application migrates a schema 3 user preset', async ({ page 
   await expect(storage.getByRole('menuitem', { name: 'Historical Web Input', exact: true })).toBeVisible();
   await storage.getByRole('menuitem', { name: 'Independent Web Input', exact: true }).click();
   await expect(presetMenu(storage, 'Independent Web Input')).toBeVisible();
-  await committedProject(storage, { schema: 4, parameters: { ...otherInput, ...rightInput } });
+  await committedProject(storage, { schema: 5, parameters: { ...otherInput, ...rightInput } });
   await presetMenu(storage, 'Independent Web Input').click();
   await storage.getByRole('menuitem', { name: 'Historical Web Input', exact: true }).click();
   await expect(presetMenu(storage, 'Historical Web Input')).toBeVisible();
   await expectLeftControls(storage, leftInput);
   const verified = await saveWebPreset(storage, 'Verified Historical Input');
-  expect(verified.document).toMatchObject({ version: 1, kind: 'preset', schema: 4, parameters: matchingInputs(leftInput) });
+  expect(verified.document).toMatchObject({ version: 1, kind: 'preset', schema: 5, parameters: matchingInputs(leftInput) });
   const unchanged = await readWebDocument(storage, 'presets', historical.key);
   expect(unchanged).toEqual(older);
   await test.info().attach('historical-preset-readback', {
@@ -1095,7 +1095,7 @@ test('the built web application migrates the saved session and hidden comparison
   await page.getByRole('button', { name: /^Preset menu: / }).click();
   await page.getByRole('menuitem', { name: 'Singing Lead', exact: true }).click();
   const current = await committedProject(page, {
-    schema: 4, preset: { id: 'lead' }, state: { compareSide: 'b', compareOther: { preset: { id: 'clean' } } },
+    schema: 5, preset: { id: 'lead' }, state: { compareSide: 'b', compareOther: { preset: { id: 'clean' } } },
   });
   Object.assign(current.parameters, otherInput);
   Object.assign(current.state.compareOther!, leftInput);
@@ -1109,11 +1109,11 @@ test('the built web application migrates the saved session and hidden comparison
   await expect(compare.getByRole('radio', { name: 'B', exact: true })).toHaveAttribute('aria-checked', 'true');
   await expect(presetMenu(storage, 'Singing Lead, modified')).toBeVisible();
   await expectLeftControls(storage, otherInput);
-  // Cab is outside both A/B snapshots; its edit identifies a newly committed schema-4 project.
+  // Cab is outside both A/B snapshots; its edit identifies a newly committed schema-5 project.
   const cab = storage.getByRole('button', { name: 'Cab', exact: true });
   await cab.click();
   const migrated = await committedProject(storage, {
-    schema: 4, parameters: { ...matchingInputs(otherInput), cab: !current.parameters.cab },
+    schema: 5, parameters: { ...matchingInputs(otherInput), cab: !current.parameters.cab },
     state: { compareSide: 'b', compareOther: matchingInputs(leftInput) },
   });
   expect(migrated.parameters).toEqual({ ...older.parameters, ...matchingInputs(otherInput), cab: !current.parameters.cab });
@@ -1123,19 +1123,19 @@ test('the built web application migrates the saved session and hidden comparison
   await expect(presetMenu(storage, 'Clean Rhythm, modified')).toBeVisible();
   await expectLeftControls(storage, leftInput);
   await committedProject(storage, {
-    schema: 4, preset: { id: 'clean' }, parameters: matchingInputs(leftInput),
+    schema: 5, preset: { id: 'clean' }, parameters: matchingInputs(leftInput),
     state: { compareSide: 'a', compareOther: { ...matchingInputs(otherInput), preset: { id: 'lead' } } },
   });
   await compare.getByRole('radio', { name: 'B', exact: true }).click();
   await expect(presetMenu(storage, 'Singing Lead, modified')).toBeVisible();
-  await committedProject(storage, { schema: 4, parameters: matchingInputs(otherInput), state: { compareSide: 'b', compareOther: matchingInputs(leftInput) } });
+  await committedProject(storage, { schema: 5, parameters: matchingInputs(otherInput), state: { compareSide: 'b', compareOther: matchingInputs(leftInput) } });
   await storage.reload();
   await expect(presetMenu(storage, 'Singing Lead, modified')).toBeVisible();
   await expectLeftControls(storage, otherInput);
   await expect(compare.getByRole('radio', { name: 'B', exact: true })).toHaveAttribute('aria-checked', 'true');
   await cab.click();
   const reloaded = await committedProject(storage, {
-    schema: 4, parameters: { ...matchingInputs(otherInput), cab: current.parameters.cab },
+    schema: 5, parameters: { ...matchingInputs(otherInput), cab: current.parameters.cab },
     state: { compareSide: 'b', compareOther: matchingInputs(leftInput) },
   });
   expect(reloaded).toEqual({ ...migrated, parameters: { ...migrated.parameters, cab: current.parameters.cab } });
@@ -1149,7 +1149,7 @@ test('web migration fixtures contain only historical Input members', async ({ pa
   await page.goto('./');
   const saved = await saveWebPreset(page, 'Web Fixture Source');
   await page.getByRole('radiogroup', { name: 'Compare A/B', exact: true }).getByRole('radio', { name: 'B', exact: true }).click();
-  const current = await committedProject(page, { schema: 4, state: { compareSide: 'b', compareOther: { preset: { id: saved.key } } } });
+  const current = await committedProject(page, { schema: 5, state: { compareSide: 'b', compareOther: { preset: { id: saved.key } } } });
   Object.assign(current.parameters, otherInput);
   Object.assign(current.state.compareOther!, leftInput);
   const sourcePreset = structuredClone(saved.document);
@@ -1161,8 +1161,8 @@ test('web migration fixtures contain only historical Input members', async ({ pa
   expect(historicalPreset.parameters).toMatchObject(leftInput);
   expect(historicalProject.parameters).toMatchObject(otherInput);
   expect(historicalProject.state.compareOther).toMatchObject(leftInput);
-  expect(current.schema).toBe(4);
-  expect(sourcePreset.schema).toBe(4);
+  expect(current.schema).toBe(5);
+  expect(sourcePreset.schema).toBe(5);
   for (const [, right] of inputPairs) {
     expect(current.parameters).toHaveProperty(right);
     expect(current.state.compareOther).toHaveProperty(right);

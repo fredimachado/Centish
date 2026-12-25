@@ -23,6 +23,17 @@ runs:
   steps:
     - shell: bash
       run: npm run build:vst3
+    # Linux: soundor.config.ts links the plugin with -z nodelete (why is in
+    # tools/linux-pin.ts). Without it a host can crash when it quits, so a
+    # bundle that lacks it stops here, before it is zipped or goes into Live.
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        so=.soundor/dist/vst3/Centish.vst3/Contents/x86_64-linux/Centish.so
+        if ! readelf -d "$so" | grep 'FLAGS_1.*NODELETE'; then
+          echo "::error::$so is not linked with -z nodelete, so a host can crash when it quits"
+          exit 1
+        fi
     # With a Developer ID identity (the apple-signing action): sign for
     # distribution with the hardened runtime, then notarize and staple, before
     # the bundle is zipped.

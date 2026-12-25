@@ -698,7 +698,7 @@ test('saved independent Input settings restore without an editor', async () => {
     await plugin.parameter(`${label} R`).set({ plain: aRight[i]! });
   }
   const saved = await plugin.host.getState();
-  expect(readSnapshot(Buffer.from(saved.component).toString('utf8')).schema).toBe(4);
+  expect(readSnapshot(Buffer.from(saved.component).toString('utf8')).schema).toBe(5);
   await plugin.host.recreate();
   await plugin.host.setState(saved);
   await expectInputs(plugin, aLeft, aRight);

@@ -2,8 +2,10 @@ import { Fader, Knob, SegmentedControl } from '@soundor/components';
 import { ThemeProvider } from '@soundor/components/theme';
 import { Image, Pressable, StyleSheet, Text, View, useParameter } from '@soundor/react';
 import type { Parameter } from 'soundor:parameters';
-import type { ReactNode } from 'react';
+import type { UiNode } from 'soundor:ui';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { parameters as p, closeGestures } from './gestures';
+import { Responses } from './responses';
 import rack from '../../assets/rack.svg';
 import dial from '../../assets/dial.svg';
 import lever from '../../assets/lever.svg';
@@ -133,12 +135,35 @@ export function Rack() {
   </View>;
 }
 
+/**
+ * A line in the system's own font, in smaller letters where it would be wider
+ * than `width`, so that it takes no room from what is beside it.
+ */
+function Fitted({ children, width, style }: {
+  children: string; width: number; style: { readonly fontSize: number; readonly letterSpacing: number };
+}) {
+  const text = useRef<UiNode>(null);
+  const [fontSize, setFontSize] = useState(style.fontSize);
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(([entry]) => {
+      const scale = Math.min(1, width / entry!.contentRect.width);
+      // In quarters: Soundor sets a line too high in a browser at a size that is no round binary fraction.
+      setFontSize(size => Math.floor(4 * size * scale) / 4);
+    });
+    watch.observe(text.current!);
+    return () => watch.disconnect();
+  }, [width]);
+  return <Text ref={text} style={[style, { fontSize, letterSpacing: style.letterSpacing * fontSize / style.fontSize }]}>
+    {children}
+  </Text>;
+}
+
 export function CabinetStrip() {
   return <View style={s.strip}>
-    <Text style={s.title}>STUDIO PREAMP</Text>
+    {/* The widths are just over those in Windows' Segoe UI. */}
+    <Fitted width={253} style={s.title}>STUDIO PREAMP</Fitted>
     <View style={s.separator} />
-    <Text style={s.caption}>5-BAND GRAPHIC EQ</Text>
-    <View style={{ flex: 1 }} />
+    <Responses />
     <Image source={cabinet} style={{ width: 43, height: 38 }} />
     <Switch parameter={p.cab}>{on => <View style={s.cab}>
       <View style={[s.bezel, on ? s.latched : s.released]}>
@@ -150,7 +175,7 @@ export function CabinetStrip() {
       </View>
     </View>}</Switch>
     <View style={s.separator} />
-    <Text style={s.caption}>OVERSAMPLING</Text>
+    <Fitted width={116} style={s.caption}>OVERSAMPLING</Fitted>
     <SegmentedControl style={{ alignSelf: 'center' }} parameter={p.oversampling} size="sm"
       styles={{ segment: { minWidth: 44, paddingHorizontal: 8 } }} />
   </View>;

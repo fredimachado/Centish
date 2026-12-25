@@ -4,6 +4,11 @@ import { webRuntime } from '@soundor/web-runtime';
 
 import { factoryPresets, neutralInputEq } from './factory-presets';
 import manifest from './package.json' with { type: 'json' };
+import { pinOnLinux } from './tools/linux-pin';
+
+// Linux only: a host can crash on quit without this (tools/linux-pin.ts says
+// why). Soundor's builder evaluates this config in the process that links.
+pinOnLinux(process.platform, process.env);
 
 const dial = (label: string, value = 5) => ({
   type: 'float32', label, min: 0, max: 10, step: 0.1, default: value,
@@ -29,6 +34,11 @@ const boostOptions = [
 ] as const;
 
 const INPUT_EQ_Q_MAX = 4;
+
+// A saved impulse response, as lib/src/ir.rs packs it: a header, the file's
+// name and up to 200 ms at 192 kHz of its samples. A session document may hold
+// 100,000 values in all, on every runtime, or none of it loads: two of these fit.
+const IR_WORDS = 38_434;
 
 const inputEqOptions = [
   { value: 'peaking',   label: 'Peaking' },
@@ -105,6 +115,12 @@ const leftInputParameters = {
   },
 } as const;
 
+// The crates of macOS's file dialog come without a license file, and Soundor
+// does not build without one. It asks for two that are not compiled in: dispatch2,
+// optional in objc2-core-foundation, and objc2-uniform-type-identifiers, which
+// only rfd has a use for.
+const objc2 = { license: 'MIT', file: './licenses/objc2.md' };
+
 export default defineSoundorConfig({
   plugin: {
     id: 'local.fredi.centish',
@@ -127,8 +143,21 @@ export default defineSoundorConfig({
     },
     // The amp starts in mono. Reserve a second output for switching Double live.
     defaultLayout: 'guitar',
-    // What the valve stages take to recover after the hardest drive.
-    tail: { mode: 'fixed', seconds: 0.5 },
+    // What the valve stages take to recover after the hardest drive (0.5 s),
+    // then the length of a loaded impulse response.
+    tail: { mode: 'dynamic' },
+  },
+  licenses: {
+    crates: {
+      block2: objc2,
+      dispatch2: objc2,
+      objc2,
+      'objc2-app-kit': objc2,
+      'objc2-core-foundation': objc2,
+      'objc2-encode': objc2,
+      'objc2-foundation': objc2,
+      'objc2-uniform-type-identifiers': objc2,
+    },
   },
   // Resizable, drawn larger or smaller with its layout intact: a DAW can resize it
   // and Centish Live's Size list scales it, from three quarters to three times.
@@ -144,15 +173,63 @@ export default defineSoundorConfig({
   // The same amp in the browser: its Rust crate runs as WebAssembly in an
   // AudioWorklet, and web/inputs.ts lists what can feed it.
   runtimes: [vst3Runtime(), webRuntime({ inputs: './web/inputs.ts' })],
-  native: { streams: {
-    inputPeak: { type: 'float32' },
-    outputPeak: { type: 'float32' },
-    gateGain: { type: 'float32' },
-  } },
+  native: {
+    types: {
+      IrSide: { enum: ['left', 'right'] },
+      // A file ready to play. `state` is what irLeft or irRight is to hold, and
+      // `right` what irRight is, for both channels of a stereo file. `stereo` says
+      // that the file has two, if only its left one was asked for. `trim` matches
+      // it to the built-in cabinet, in tenths of a dB, as far as a trim goes:
+      // `clamped` when that is not far enough. `error` is empty when it worked, or
+      // was cancelled.
+      IrResult: { struct: {
+        loaded: 'boolean', state: 'buffer<uint32>', truncated: 'boolean', error: 'string',
+        right: 'buffer<uint32>', stereo: 'boolean', trim: 'int16', clamped: 'boolean',
+      } },
+    },
+    // They return the state for the editor to set: what a controller sets itself
+    // is not recorded in the VST3's History.
+    methods: {
+      // Asks for a WAV with the system's file dialog (VST3 and Centish Live). Both
+      // channels of a stereo file are read for `linked` cabinets, else its left one.
+      chooseIr: { args: { side: 'IrSide', linked: 'boolean' }, returns: 'IrResult', async: true },
+      // Takes a WAV's bytes: what a browser's file input gives.
+      loadIr: {
+        args: { side: 'IrSide', linked: 'boolean', name: 'string', wav: 'buffer<uint8>' },
+        returns: 'IrResult', async: true,
+      },
+      // Prepares what the state holds, after any change of it, for the rates in
+      // use and the editor's: a browser's processing cannot tell its own. 0: unknown.
+      syncIrs: { args: { rate: 'float64' } },
+      // A trim, in tenths of a dB, heard while the player still moves it, which the
+      // state is not told until the end. `mask` says whose: 1 the left's, 2 the
+      // right's, 3 both, as linked cabinets and stereo pairs have it; 0 ends it.
+      // `left` and `right` are the ids of the responses meant. It ends by itself
+      // unless it is said again: hold it by a call every 100 ms or so.
+      previewIrTrim: { args: { mask: 'uint32', left: 'uint32', right: 'uint32', trim: 'int16' } },
+    },
+    // Kernels for the rates in use, for a state that changes while playing.
+    resources: {
+      irLeftKernel: { type: 'buffer<float32>' },
+      irRightKernel: { type: 'buffer<float32>' },
+      // What previewIrTrim said last: the number of the call, then its arguments, as
+      // the bits they have. Empty for none.
+      irTrimPreview: { type: 'buffer<int32>' },
+    },
+    streams: {
+      inputPeak: { type: 'float32' },
+      outputPeak: { type: 'float32' },
+      gateGain: { type: 'float32' },
+      // What the cabinets play: the left's and the right's response (0 is the
+      // built-in one), then a set of flags each: 1 it is being faded to, 2 the
+      // state's waits for its kernel, 4 the state's is damaged.
+      irPlayback: { type: 'buffer<uint32>', maxLength: 4 },
+    },
+  },
   // Settings of the amp's front panel: what a preset and an A/B setup hold.
   presets: factoryPresets,
   schema: {
-    version: 4,
+    version: 5,
     types: {
       CompareSide: { enum: ['a', 'b'] },
       // The EQ parameter's option values.
@@ -187,6 +264,19 @@ export default defineSoundorConfig({
     state: {
       compareSide: { type: 'CompareSide', default: 'a' },
       compareOther: { type: 'CompareSnapshot?', default: null },
+      // The cabinets' impulse responses, embedded; empty is the built-in one.
+      // Session settings like Cab and Double, so presets and A/B leave them alone.
+      irLeft: { type: 'uint32[]', maxLength: IR_WORDS, default: [], audio: true },
+      irRight: { type: 'uint32[]', maxLength: IR_WORDS, default: [], audio: true },
+      // What each response is turned up by, in tenths of a dB: -360 to 120, and
+      // anything else plays as 0. The built-in cabinet has no trim.
+      irLeftTrim: { type: 'int16', default: 0, audio: true },
+      irRightTrim: { type: 'int16', default: 0, audio: true },
+      // Both voices play irLeft at irLeftTrim; the right's stay stored.
+      irLinked: { type: 'boolean', default: true, audio: true },
+      // Unlinked, the two are the channels of one file: they change together, both
+      // at irLeftTrim.
+      irStereo: { type: 'boolean', default: false, audio: true },
     },
     // The front panel of the preamp the amp is modelled on, then Centish's own.
     // The defaults are the settings matched to the reference recording.

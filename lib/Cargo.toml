@@ -16,6 +16,53 @@ name = "plugin"
 # by `soundor gen` (which `soundor dev` and `soundor build` run), from the
 # installed soundor package: run it once before `cargo test` or `cargo check`.
 soundor = { path = "../.soundor/generated/rust/soundor" }
+rustfft = "6.4.1"
+
+# The system's file dialog. Soundor 0.23 has none, and its editor takes no dropped files.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+
+# macOS's own (src/dialog/macos.rs). libc keeps the plugin mapped behind it.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc = "0.2"
+objc2 = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3"
+default-features = false
+features = [
+    "std",
+    "block2",
+    "NSApplication",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSResponder",
+    "NSSavePanel",
+    "NSWindow",
+]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3"
+default-features = false
+features = ["std", "NSThread"]
+
+# Writes the tests' WAV files, independently of ir.rs's reader.
+[dev-dependencies]
+hound = "3.5.1"
+
+# Its report of private files is tested.
+[[example]]
+name = "ir_bench"
+test = true
+
+# Its check of the trim through the whole amp.
+[[example]]
+name = "ir_level"
+test = true
 
 # soundor dev's builds, and tests: optimized enough to process audio in real
 # time, still with debug assertions and symbols.

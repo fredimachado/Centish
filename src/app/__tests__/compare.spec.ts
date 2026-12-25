@@ -304,10 +304,13 @@ test('a current session restores both boost and input EQ setups', () => {
   };
   const report = testState.restore({
     version: 1,
-    schema: 4,
+    schema: 5,
     preset: { source: 'factory', id: 'lead', name: lead.entry.name },
     parameters: { ...b, input: 3, cab: false },
-    state: { compareSide: 'b', compareOther: a },
+    state: {
+      compareSide: 'b', compareOther: a,
+      irLeft: [], irRight: [], irLeftTrim: 0, irRightTrim: 0, irLinked: true, irStereo: false,
+    },
   });
 
   expect(report).toMatchObject({ ignored: [] });
