@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { damage, feed, hear, heardFrames, holdUp, leaveOut, levels, listen, loudest, measurePlayback, opening, wav } from './ir-audio';
 
 // Impulse responses in the web build: a file picked in the page, played by the
@@ -574,32 +575,56 @@ for (const [system, changes] of systemFonts) test(`an ordinary name is there who
   }
 });
 
-test('a name is measured in the font it is drawn in, however late that comes', async ({ page }) => {
+/** The faces of the bundled fonts, by what is in them: a build gives the files other names. */
+const faces = ['Geist-Bold', 'Geist-Medium', 'Geist-Regular', 'GeistMono-Bold', 'GeistMono-Regular'].map(name =>
+  [name, readFileSync(new URL(`../../node_modules/@soundor/components/assets/geist/${name}.ttf`, import.meta.url))] as const);
+
+// 'late' comes when the test says so.
+for (const [what, fate] of [
+  ['they all come late', () => 'late'],
+  ['its own comes late and another one is lost', face => face === 'Geist-Bold' ? 'late' : face === 'GeistMono-Regular' ? 'lost' : 'prompt'],
+  ['its own comes late and another one never answers', face => face === 'Geist-Bold' ? 'late' : face === 'GeistMono-Regular' ? 'silent' : 'prompt'],
+  ['they are all lost', () => 'lost'],
+] as [string, (face: string) => 'prompt' | 'late' | 'lost' | 'silent'][]) test(`a name fits in the font it is drawn in: ${what}`, async ({ page }) => {
   await rewrite(page, [wideFont]);
   await page.goto('./');
+  await setInWideFont(page);
+  await page.evaluate(() => document.fonts.ready);
   const name = 'Größter Lautsprecher 4x12 30 cm off axis '.repeat(3).slice(0, 110);
   await choose(page, `${name}.wav`, wav(48_000, click));
-  await stored(page, saved => saved.irLeft?.length);
+  // "L+R" would be another width in another font as well, and the room for the name with it.
+  await cabinetLink(page).click();
+  await stored(page, saved => saved.irLeft?.length && !saved.irLinked);
   await expect.poll(() => drawn(page, name)).toEqual({ text: expect.stringContaining('…') as unknown, fits: true });
-  const prompt = await drawn(page, name);
+  const right = await drawn(page, name);
 
   let arrive!: () => void;
   const late = new Promise<void>(resolve => { arrive = resolve; });
-  await page.route('**/*.ttf', async route => { await late; await route.continue(); });
-  const asked = page.waitForRequest('**/*.ttf');
-  await page.reload();
-  await asked;
-  // A strip that did not wait for it would be drawn and measured by then.
-  await page.evaluate(async () => { for (let frame = 0; frame < 30; frame++) await new Promise(requestAnimationFrame); });
-  arrive();
-  await expect(title(page)).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
-  await expect.poll(() => drawn(page, name)).toEqual(prompt);
+  const seen = new Set<string>();
+  await page.route('**/*.ttf', async route => {
+    const response = await route.fetch();
+    const body = await response.body();
+    const face = faces.find(([, file]) => file.equals(body))![0];
+    seen.add(face);
+    const what = fate(face);
+    if (what === 'silent') return;
+    if (what === 'late') await late;
+    await (what === 'lost' ? route.abort() : route.fulfill({ response, body }));
+  });
+  await page.reload({ waitUntil: 'commit' });
+  // The editor waits for none of them, and works.
+  const inTheOther = () => expect.poll(async () => {
+    const { text, fits } = await drawn(page, name);
+    return fits && text!.length < right.text!.length ? 'fits' : text;
+  }).toBe('fits');
+  await inTheOther();
+  await expect.poll(() => seen.size).toBe(faces.length);
+  await cabinetLink(page).click();
+  await expect(cabinetLink(page)).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(cabinetLink(page)).toHaveAttribute('aria-pressed', 'false');
+  await inTheOther();
 
-  // Without it, the strip is there all the same, and measures in what it has.
-  await page.unroute('**/*.ttf');
-  await page.route('**/*.ttf', route => route.abort());
-  await page.reload();
-  await expect(title(page)).toBeVisible();
-  await expect.poll(() => drawn(page, name)).toEqual({ text: expect.stringContaining('…') as unknown, fits: true });
+  arrive();
+  if (fate('Geist-Bold') === 'late') await expect.poll(() => drawn(page, name)).toEqual(right);
 });

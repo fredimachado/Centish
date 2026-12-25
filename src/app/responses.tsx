@@ -109,11 +109,14 @@ function Name({ children: name, label }: { children: string; label: string }) {
     const letters = Array.from(name);
     const cut = (kept: number) => kept === letters.length ? name
       : `${letters.slice(0, Math.ceil(kept / 2)).join('')}…${letters.slice(letters.length - Math.floor(kept / 2)).join('')}`;
-    // Tells of the room there is now, and of each change of it.
-    const watch = new ResizeObserver(([entry]) => {
+    // Tells of the room there is now and of each change of it, and of another font
+    // in the ruler: a browser's bundled one may come long after the name is there.
+    const watch = new ResizeObserver(() => {
+      const room = box.current!.getBoundingClientRect().width;
+      const resting = ruler.current!.text;
       const fits = (text: string) => {
         ruler.current!.text = text;
-        return ruler.current!.getBoundingClientRect().width <= entry!.contentRect.width;
+        return ruler.current!.getBoundingClientRect().width <= room;
       };
       let [least, most] = [0, letters.length];
       while (least < most) {
@@ -121,15 +124,17 @@ function Name({ children: name, label }: { children: string; label: string }) {
         if (fits(cut(kept))) least = kept;
         else most = kept - 1;
       }
-      ruler.current!.text = '';
+      ruler.current!.text = resting;
       setFitted({ name, text: cut(least) });
     });
     watch.observe(box.current!);
+    watch.observe(ruler.current!);
     return () => watch.disconnect();
   }, [name]);
   return <View ref={box} style={s.nameBox}>
     <Text accessibilityLabel={label} style={s.name}>{fitted.name === name ? fitted.text : name}</Text>
-    <View style={s.rulerBox}><Text ref={ruler} accessible={false} style={s.name} /></View>
+    {/* The ruler rests on a text of its own: whoever looks for the name finds it once. */}
+    <View style={s.rulerBox}><Text ref={ruler} accessible={false} style={s.name}>{`${name}…`}</Text></View>
   </View>;
 }
 
