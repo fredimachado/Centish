@@ -667,6 +667,7 @@ test('strip_fits_supported_sizes', async () => {
   };
   const names = {
     letters: 'W'.repeat(120), words: 'Größter Lautsprecher 4×12, 30 cm off axis, '.repeat(3).slice(0, 100), 'no spaces': 'キャビネット'.repeat(6), short: 'V30',
+    ordinary: '4x12 V30 SM57 edge',
   };
   const sides = { irLinked: false, irLeftTrim: -360, irRightTrim: -360 };
   for (const [width, height] of [[900, 576], [1200, 768], [2100, 1344], [3600, 2304]] as const) {
@@ -711,7 +712,7 @@ test('strip_fits_supported_sizes', async () => {
         // A name is there whole, or shows that it goes on.
         const text = nodes.find(node => node.accessibility?.['name'] === whole)!.text!;
         if (what !== 'built-in') {
-          expect(text, why).toMatch(kind === 'short' ? /^V30$/ : /^.{4,}….{4,}$/);
+          expect(text, why).toMatch(kind === 'short' || kind === 'ordinary' ? new RegExp(`^${name}$`) : /^.{4,}….{4,}$/);
           expect(name.startsWith(text.split('…')[0]!) && name.endsWith(text.split('…').at(-1)!), why).toBe(true);
         }
       }
