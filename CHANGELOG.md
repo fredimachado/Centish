@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/fredimachado/Centish/compare/v0.11.0...v0.12.0) (2026-12-25)
+
+
+### Features
+
+* load your own cabinet impulse responses ([#26](https://github.com/fredimachado/Centish/issues/26)) ([aa86f99](https://github.com/fredimachado/Centish/commit/aa86f99aa447f0b3b7ff85cf8bdc01d5a38f2a9e))
+
 ## [0.11.0](https://github.com/fredimachado/Centish/compare/v0.10.0...v0.11.0) (2026-12-22)
 
 
