@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/fredimachado/Centish/compare/v0.12.0...v0.12.1) (2026-12-25)
+
+
+### Performance Improvements
+
+* cut the amp's processor time by 11 to 29% ([#28](https://github.com/fredimachado/Centish/issues/28)) ([479a841](https://github.com/fredimachado/Centish/commit/479a8416db2a25d6dce0603c39d61cbfc17f1806))
+
 ## [0.12.0](https://github.com/fredimachado/Centish/compare/v0.11.0...v0.12.0) (2026-12-25)
 
 
