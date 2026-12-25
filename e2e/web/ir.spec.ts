@@ -577,7 +577,7 @@ for (const [system, changes] of systemFonts) test(`an ordinary name is there who
 
 /** The faces of the bundled fonts, by what is in them: a build gives the files other names. */
 const faces = ['Geist-Bold', 'Geist-Medium', 'Geist-Regular', 'GeistMono-Bold', 'GeistMono-Regular'].map(name =>
-  [name, readFileSync(new URL(`../../node_modules/@soundor/components/assets/geist/${name}.ttf`, import.meta.url))] as const);
+  [name, readFileSync(new URL(`../assets/geist/${name}.ttf`, import.meta.resolve('@soundor/components')))] as const);
 
 // 'late' comes when the test says so.
 for (const [what, fate] of [
