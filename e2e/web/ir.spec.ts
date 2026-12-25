@@ -36,7 +36,15 @@ const rewrite = (page: Page, changes: readonly (readonly [RegExp, string])[]) =>
 const wideFont = [/system-ui(?=,)/g, 'Verdana, DejaVu Sans'] as const;
 const systemFonts = [['', []], [' with a wide system font', [wideFont]]] as const;
 const title = (page: Page) => page.getByText('STUDIO PREAMP', { exact: true });
-const setInWideFont = (page: Page) => expect(title(page)).toHaveCSS('font-family', /^Verdana/);
+/** That the title, at its full size and with its spacing, is really wider there than the 253 points it has. */
+async function setInWideFont(page: Page) {
+  const width = await title(page).evaluate(node => {
+    const context = document.createElement('canvas').getContext('2d')!;
+    context.font = `italic 900 31px ${getComputedStyle(node).fontFamily}`;
+    return context.measureText('STUDIO PREAMP').width - 0.8 * 'STUDIO PREAMP'.length;
+  });
+  expect(width, 'This machine has no wide font').toBeGreaterThan(253);
+}
 
 const load = (page: Page) => page.getByRole('button', { name: 'Load IR', exact: true });
 /** The strip's file inputs in the document: the page has others of its own. */
