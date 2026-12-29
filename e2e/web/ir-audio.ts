@@ -27,8 +27,9 @@ interface Recording {
   frames: number;
   times: number[];
   starts: number[];
-  /** The frame the next `measurePlayback` begins at. */
+  /** The frame the next `measurePlayback` begins at, and how late a quantum was due until then (ms). */
   mark: number;
+  due: number;
 }
 type Listening = Window & { recording?: Recording };
 
@@ -82,7 +83,7 @@ function install({ sampleRate, seconds, quantum }: Setup) {
       : new Live({ sampleRate, ...(silent && { sinkId: { type: 'none' } }) });
     const recording: Recording = {
       context, clock: offline ? 'offline, paced' : silent ? 'no sink' : 'the default device',
-      samples: new Float32Array(seconds * sampleRate), frames: 0, times: [], starts: [], mark: 0,
+      samples: new Float32Array(seconds * sampleRate), frames: 0, times: [], starts: [], mark: 0, due: Infinity,
     };
     (window as Listening).recording = recording;
     const resume = 'startRendering' in context
@@ -238,10 +239,14 @@ export const leaveOut = (page: Page, frames: number) => page.evaluate(frames => 
  * quantum that comes twice, and two that were never rendered.
  */
 export const damage = (page: Page) => page.evaluate(quantum => {
-  const { samples, starts, frames } = (window as Listening).recording!;
+  const { samples, starts, times, frames, context: { sampleRate } } = (window as Listening).recording!;
   const last = frames / quantum;
   samples.copyWithin((last - 60) * quantum, (last - 61) * quantum, (last - 60) * quantum);
-  for (let i = last - 30; i < last; i += 1) starts[i]! += 2 * quantum;
+  // Their time passes all the same: what comes after them is not early.
+  for (let i = last - 30; i < last; i += 1) {
+    starts[i]! += 2 * quantum;
+    times[i]! += 2000 * quantum / sampleRate;
+  }
 }, QUANTUM);
 
 /** Holds the audio thread up once, for so many milliseconds. */
@@ -269,7 +274,8 @@ export async function measurePlayback(page: Page): Promise<PlaybackProbe> {
       if (gap >= shortest) { gaps += 1; longestGapFrames = Math.max(longestGapFrames, gap); }
       gap = 0;
     };
-    let due = Infinity;
+    // From the last call on: the first quantum since may be the late one.
+    let { due } = recording;
     for (let at = from; at < to; at += quantum) {
       const n = at / quantum;
       const late = times[n]! - 1000 * starts[n]! / sampleRate;
@@ -285,6 +291,7 @@ export async function measurePlayback(page: Page): Promise<PlaybackProbe> {
       }
     }
     close();
+    recording.due = due;
     return { sampleRate, frames: to - from, gaps, longestGapFrames, missedDeadlines };
   }, QUANTUM);
   if (!probe?.frames) throw new Error(`No sound to measure: ${await situation(page)}`);
