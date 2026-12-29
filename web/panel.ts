@@ -77,7 +77,10 @@ function build(): void {
     saveDevice(kind, select.value ? { id: select.value, label: select.selectedOptions[0]?.textContent ?? '' } : undefined);
   let meter: ChannelMeter | undefined;
   let frame = 0;
+  // Opening a device takes a while: whatever was asked for since is what counts.
+  let asked = 0;
   const stopMeter = () => {
+    asked += 1;
     cancelAnimationFrame(frame);
     meter?.stop();
     meter = undefined;
@@ -85,17 +88,19 @@ function build(): void {
   // Shows each channel's level, so the player can see which input carries the guitar.
   const startMeter = async () => {
     stopMeter();
+    const mine = asked;
     channelList.replaceChildren();
     channelNote.textContent = 'Play your guitar and pick the channel that moves.';
     let current: ChannelMeter;
     try {
       current = await openChannelMeter(input.value || undefined);
-      if (!dialog.open) {
+      if (mine !== asked || !dialog.open) {
         current.stop();
         return;
       }
       meter = current;
     } catch {
+      if (mine !== asked) return;
       channel.replaceChildren(element('option', { value: 'mix', textContent: 'All channels mixed' }));
       channelNote.textContent = 'Allow the microphone to see the interface’s channels.';
       return;

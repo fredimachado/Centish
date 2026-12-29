@@ -464,6 +464,74 @@ test.describe('devices and latency', () => {
       .toBeGreaterThan(-60);
   });
 
+  // Makes listing devices take a while, and opening one longer; keeps every stream opened.
+  const slowDevices = (page: Page) => page.addInitScript(() => {
+    const devices = navigator.mediaDevices;
+    const list = devices.enumerateDevices.bind(devices);
+    const open = devices.getUserMedia.bind(devices);
+    const wait = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    const streams: MediaStream[] = [];
+    Object.assign(window, { streams });
+    devices.enumerateDevices = async () => {
+      await wait(200);
+      return list();
+    };
+    devices.getUserMedia = async (wanted) => {
+      const stream = await open(wanted);
+      streams.push(stream);
+      await wait(600);
+      return stream;
+    };
+  });
+  const liveStreams = (page: Page) => page.evaluate(() => (window as unknown as { streams: MediaStream[] }).streams
+    .filter((stream) => stream.getTracks().some((track) => track.readyState === 'live')).length);
+
+  test('a device chosen while another one opens is the only one listened to', async ({ page }) => {
+    await slowDevices(page);
+    await page.goto('./');
+    await page.getByRole('button', { name: 'Devices' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Devices and latency' });
+    const input = dialog.getByLabel('Input device');
+    await expect.poll(() => input.locator('option').count()).toBeGreaterThan(1);
+    await input.selectOption({ index: 1 });
+    await input.selectOption({ index: 0 });
+    const meter = dialog.getByRole('meter', { name: 'Channel 1 level' });
+    await expect(meter).toHaveCount(1);
+    // Long enough for every device asked for to have opened.
+    await page.waitForTimeout(1000);
+    await expect(meter).toHaveCount(1);
+    expect(await liveStreams(page)).toBe(1);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => liveStreams(page)).toBe(0);
+  });
+
+  test('closing the Devices panel while it opens leaves no device listened to', async ({ page }) => {
+    await slowDevices(page);
+    await page.goto('./');
+    const devices = page.getByRole('button', { name: 'Devices' });
+    const dialog = page.getByRole('dialog', { name: 'Devices and latency' });
+    const close = dialog.getByRole('button', { name: 'Close' });
+    // While it lists the devices.
+    await devices.click();
+    await close.click();
+    await page.waitForTimeout(1000);
+    expect(await liveStreams(page)).toBe(0);
+
+    // While a device opens, and the panel is opened again at once.
+    await devices.click();
+    await page.waitForFunction(() => (window as unknown as { streams: MediaStream[] }).streams
+      .some((stream) => stream.getTracks().some((track) => track.readyState === 'live')));
+    await close.click();
+    await devices.click();
+    const meter = dialog.getByRole('meter', { name: 'Channel 1 level' });
+    await expect(meter).toHaveCount(1);
+    await page.waitForTimeout(1000);
+    await expect(meter).toHaveCount(1);
+    expect(await liveStreams(page)).toBe(1);
+    await close.click();
+    await expect.poll(() => liveStreams(page)).toBe(0);
+  });
+
   test('a channel choice hears only that channel, and the mix hears them all', async ({ page }) => {
     await page.goto('./');
     const levels = await page.evaluate(async () => {
