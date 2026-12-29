@@ -61,13 +61,10 @@ static int chooseBuffer (int requested, const Array<int>& available, int preferr
 // own aspect ratio), and the controls below it are drawn at the same zoom.
 static const int windowScales[] { 75, 100, 125, 150, 175, 200, 250, 300 };
 
+// Dragging the editor's own resize handle gives the sizes between them.
 static int chooseScale (int requested)
 {
-    int best = 100;
-    for (int pct : windowScales)
-        if (std::abs (pct - requested) < std::abs (best - requested))
-            best = pct;
-    return requested > 0 ? best : 100;
+    return requested > 0 ? jlimit (75, 300, requested) : 100;
 }
 
 // The audio device to open: the saved one if it is installed, else the only one
@@ -366,7 +363,7 @@ static String checkRecall (Player& first)
         || chooseBuffer (256, { 64, 128 }, 128) != 128
         || chooseBuffer (0, { 64, 128 }, 128) != 128)
         return "FAIL: audio buffer selection";
-    if (chooseScale (0) != 100 || chooseScale (100) != 100 || chooseScale (140) != 150
+    if (chooseScale (0) != 100 || chooseScale (100) != 100 || chooseScale (140) != 140 || chooseScale (20) != 75
         || chooseScale (1000) != 300 || chooseScale (-5) != 100)
         return "FAIL: window size selection";
     if (chooseDriver ({ "A", "B" }, "B") != "B" || chooseDriver ({ "A" }, String()) != "A"
@@ -635,7 +632,6 @@ public:
             scale.addItem ("Size " + String (pct) + "%", pct);
         for (int pct : windowScales)
             scale.setItemEnabled (pct, pct <= fits);
-        scale.setSelectedId (player.scale, dontSendNotification);
         scale.onChange = [this]
         {
             player.scale = scale.getSelectedId();
@@ -704,7 +700,22 @@ public:
 
     // The hosted editor takes the plug-in's own size when it first shows, so the
     // chosen size is applied again once the window is up.
-    void refit() { fitScale(); }
+    void refit()
+    {
+        fitScale();
+        following = true;
+    }
+
+    // Dragging the editor's own resize handle resizes just the editor. The window
+    // and the controls go with it.
+    void childBoundsChanged (Component* child) override
+    {
+        if (! following || child != editor.get())
+            return;
+        zoom = (float) editor->getWidth() / (float) editorSize.x;
+        player.scale = roundToInt (zoom * 100.0f);
+        fitWindow (editor->getHeight());
+    }
 
     // The window follows the panel's new size a moment later, so it is centred then.
     void recentre()
@@ -718,9 +729,6 @@ public:
 
     void resized() override
     {
-        const auto zoom = (float) player.scale / 100.0f;
-        if (editor)
-            editor->setBounds (0, 0, roundToInt ((float) editorSize.x * zoom), roundToInt ((float) editorSize.y * zoom));
         controls.setTransform (AffineTransform::scale (zoom));
         controls.setBounds (0, editorSize.y, panelWidth(), stripHeight);
         layoutControls();
@@ -736,25 +744,32 @@ private:
     // its own, so the desktop's scale turns it into the units the window is sized in.
     int largestFit() const
     {
-        int best = windowScales[0];
-        if (const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay())
-            for (int pct : windowScales)
-            {
-                const auto zoom = (float) pct / 100.0f;
-                const auto area = display->userArea.toFloat() / (float) display->scale;
-                if ((float) panelWidth() * zoom <= area.getWidth()
-                    && (float) (editorSize.y + stripHeight) * zoom + 80.0f <= area.getHeight())
-                    best = pct;
-            }
-        return best;
+        const auto* display = Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        if (display == nullptr)
+            return 100;
+        const auto area = display->userArea.toFloat() / (float) display->scale;
+        const auto fits = jmin (area.getWidth() / (float) panelWidth(),
+                                (area.getHeight() - 80.0f) / (float) (editorSize.y + stripHeight));
+        return chooseScale (jmax (1, (int) (100.0f * fits)));
     }
 
-    // The panel's size at the chosen zoom: the editor and the controls scale together.
+    // The panel at the chosen size: the editor and the controls scale together.
     void fitScale()
     {
-        const auto zoom = (float) player.scale / 100.0f;
-        setSize (roundToInt ((float) panelWidth() * zoom),
-                 roundToInt ((float) (editorSize.y + stripHeight) * zoom));
+        const ScopedValueSetter<bool> chosenHere (following, false);
+        zoom = (float) player.scale / 100.0f;
+        const auto height = roundToInt ((float) editorSize.y * zoom);
+        if (editor)
+            editor->setBounds (0, 0, roundToInt ((float) editorSize.x * zoom), height);
+        fitWindow (height);
+    }
+
+    void fitWindow (int editorHeight)
+    {
+        scale.setSelectedId (player.scale, dontSendNotification);
+        if (scale.getSelectedId() != player.scale)
+            scale.setText ("Size " + String (player.scale) + "%", dontSendNotification);
+        setSize (roundToInt ((float) panelWidth() * zoom), editorHeight + roundToInt ((float) stripHeight * zoom));
         resized();
     }
 
@@ -804,6 +819,8 @@ private:
     Player& player;
     std::unique_ptr<AudioProcessorEditor> editor;
     Point<int> editorSize { 824, 324 }; // At 100%, as the plug-in opens it.
+    float zoom = 1.0f;
+    bool following = false; // Whether a new editor size is the player's doing.
     Component controls;
     Label info;
     Label driverLabel;
