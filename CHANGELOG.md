@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.2](https://github.com/fredimachado/Centish/compare/v0.12.1...v0.12.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* listen only to the input device chosen last in the browser version ([#31](https://github.com/fredimachado/Centish/issues/31)) ([c707f6b](https://github.com/fredimachado/Centish/commit/c707f6bbec56220470dfded194f35a1dc54b9dc1))
+
 ## [0.12.1](https://github.com/fredimachado/Centish/compare/v0.12.0...v0.12.1) (2026-12-25)
 
 
